@@ -1,5 +1,9 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { PERMISSIONS } from '@nventra/types';
+import {
+  EXPLICIT_GRANT_PERMISSIONS,
+  PERMISSIONS,
+  type PermissionKey,
+} from '@nventra/types';
 import { PrismaService } from '../prisma/prisma.service';
 
 // Roles this deep are meant to always hold every permission that exists —
@@ -68,7 +72,11 @@ export class PermissionsSyncService implements OnModuleInit {
 
     for (const role of roles) {
       const grantedIds = new Set(role.permissions.map((p) => p.permissionId));
-      const missing = allPermissions.filter((p) => !grantedIds.has(p.id));
+      const missing = allPermissions.filter(
+        (p) =>
+          !grantedIds.has(p.id) &&
+          !EXPLICIT_GRANT_PERMISSIONS.has(p.key as PermissionKey),
+      );
       if (missing.length === 0) continue;
 
       await this.prisma.rolePermission.createMany({

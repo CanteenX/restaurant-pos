@@ -4,6 +4,7 @@ import {
   CONTROL_PERMISSIONS,
   controlPermissionSatisfied,
   DEFAULT_ROLE_PERMISSIONS,
+  EXPLICIT_GRANT_PERMISSIONS,
   PERMISSIONS,
   permissionSatisfied,
 } from '@nventra/types';
@@ -44,8 +45,12 @@ describe('Control permission registry', () => {
     const posKeys = PERMISSIONS.map(({ key }) => key);
     expect(posKeys).toContain('staff.manage');
     expect(posKeys.filter((key) => key.startsWith('cc.'))).toEqual([]);
-    expect(DEFAULT_ROLE_PERMISSIONS.OWNER).toEqual(posKeys);
-    expect(DEFAULT_ROLE_PERMISSIONS.ADMINISTRATOR).toEqual(posKeys);
+    expect(DEFAULT_ROLE_PERMISSIONS.OWNER).toEqual(
+      posKeys.filter((key) => !EXPLICIT_GRANT_PERMISSIONS.has(key)),
+    );
+    expect(DEFAULT_ROLE_PERMISSIONS.ADMINISTRATOR).toEqual(
+      posKeys.filter((key) => !EXPLICIT_GRANT_PERMISSIONS.has(key)),
+    );
     for (const keys of Object.values(DEFAULT_ROLE_PERMISSIONS)) {
       expect(keys.every((key) => posKeys.includes(key))).toBe(true);
     }
