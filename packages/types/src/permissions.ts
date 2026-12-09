@@ -23,6 +23,7 @@ export const PERMISSIONS = [
   { key: "menu.manage", label: "Manage Menu", category: "Menu" },
   { key: "inventory.manage", label: "Manage Inventory", category: "Inventory" },
   { key: "reports.access", label: "Access Reports", category: "Reports" },
+  { key: "reports.bills.read", label: "Read Settled Bills", category: "Reports" },
   { key: "users.manage", label: "Manage Users", category: "Admin" },
   { key: "reports.financial.view", label: "View Financial Reports", category: "Reports" },
   { key: "data.export", label: "Export Data", category: "Reports" },
@@ -48,6 +49,9 @@ export const PERMISSIONS = [
 ] as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
+
+// Financial projections requiring an explicit grant even for built-in roles.
+export const EXPLICIT_GRANT_PERMISSIONS: ReadonlySet<PermissionKey> = new Set(["reports.bills.read"]);
 
 // A "manage" permission always includes its read-only counterpart, so roles
 // that predate the *.view keys (and custom roles) keep working unchanged.
@@ -91,8 +95,8 @@ export type StaffRole = (typeof STAFF_ROLES)[number];
 // permission remains individually toggleable afterward (stored per-role in
 // the DB, this is just the initial grant set).
 export const DEFAULT_ROLE_PERMISSIONS: Record<StaffRole, PermissionKey[]> = {
-  OWNER: PERMISSIONS.map((p) => p.key),
-  ADMINISTRATOR: PERMISSIONS.map((p) => p.key),
+  OWNER: PERMISSIONS.map((p) => p.key).filter((key) => !EXPLICIT_GRANT_PERMISSIONS.has(key)),
+  ADMINISTRATOR: PERMISSIONS.map((p) => p.key).filter((key) => !EXPLICIT_GRANT_PERMISSIONS.has(key)),
   RESTAURANT_MANAGER: [
     "sales.view", "orders.create", "orders.edit", "orders.cancel", "orders.accept",
     "discounts.apply", "discounts.unlimited", "bills.print", "bills.resendReceipt", "tables.manage", "tables.view", "menu.manage", "menu.view",

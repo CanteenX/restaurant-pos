@@ -14,6 +14,7 @@ import { useI18n } from "@/lib/i18n/context";
 import { cn } from "@/lib/utils";
 import { DayHourHeatmap, TableHeatmap } from "@/components/reports/heatmap";
 import { PriceVarianceTable } from "@/components/reports/price-variance-table";
+import { BillSearchPanel } from "@/components/reports/bill-search-panel";
 import { SchedulesPanel } from "@/components/reports/schedules-panel";
 
 interface CatalogEntry {
@@ -35,6 +36,10 @@ export default function ReportsPage() {
   const { branchId } = useBranch();
   const { data: me } = useCurrentUser();
   const canExport = hasPermission(me?.user, "data.export");
+  const canReadBills = (["reports.access", "dashboard.sales.view", "reports.bills.read"] as const)
+    .every((permission) => hasPermission(me?.user, permission));
+  const [showBills, setShowBills] = useState(false);
+  const viewingBills = showBills && canReadBills && !!branchId;
   const [key, setKey] = useState("sales-daily");
   const [range, setRange] = useState(() => ({
     from: iso(new Date(Date.now() - 29 * 86_400_000)),
@@ -49,7 +54,7 @@ export default function ReportsPage() {
   const { data, isLoading, error } = useQuery({
     queryKey: ["reports", key, branchId, range.from, range.to],
     queryFn: () => api.get<ReportResult>(`/reports/${key}?${qs}`),
-    enabled: !!branchId && range.from <= range.to,
+    enabled: !!branchId && range.from <= range.to && !viewingBills,
     retry: false,
   });
 
@@ -64,6 +69,8 @@ export default function ReportsPage() {
 
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
         <nav className="flex flex-col gap-4 print:hidden" aria-label={t("reports.title")}>
+          {canReadBills && <Button type="button" variant={viewingBills ? "default" : "outline"}
+            aria-pressed={viewingBills} onClick={() => setShowBills(true)}>{t("reports.bills.title")}</Button>}
           {groups.map((g) => (
             <div key={g} className="flex flex-col gap-1">
               <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{g}</p>
@@ -73,10 +80,10 @@ export default function ReportsPage() {
                   <button
                     key={c.key}
                     type="button"
-                    onClick={() => setKey(c.key)}
+                    onClick={() => { setShowBills(false); setKey(c.key); }}
                     className={cn(
                       "rounded-lg px-3 py-1.5 text-left text-sm transition-colors",
-                      key === c.key ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-secondary",
+                      !viewingBills && key === c.key ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-secondary",
                     )}
                   >
                     {c.title}
@@ -86,6 +93,8 @@ export default function ReportsPage() {
           ))}
         </nav>
 
+        {viewingBills && branchId && me?.user ?
+          <BillSearchPanel key={JSON.stringify([me.user.id, branchId])} branchId={branchId} userId={me.user.id} /> :
         <div className="flex min-w-0 flex-col gap-4">
           <div className="flex flex-wrap items-center gap-2 print:hidden">
             <Input type="date" className="w-40" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} />
@@ -153,7 +162,7 @@ export default function ReportsPage() {
               titles={Object.fromEntries((catalog ?? []).map((c) => [c.key, c.title]))}
             />
           )}
-        </div>
+        </div>}
       </div>
     </div>
   );
