@@ -60,7 +60,9 @@ test('execution trace detects a migration moved before the stock guard', () => {
 test('CasaOS runs the updater copied into the backend image at its absolute path', () => {
   const compose = readFileSync('casaos/docker-compose.yml', 'utf8');
   const dockerfile = readFileSync('apps/backend/Dockerfile', 'utf8');
-  const runtime = dockerfile.slice(dockerfile.indexOf('FROM node:22-alpine AS runtime'));
+  const runtime = dockerfile.split(/^(?=FROM[ \t])/im)
+    .find((stage) => /^FROM[ \t]+\S+[ \t]+AS[ \t]+runtime\b/im.test(stage));
+  assert.ok(runtime, 'backend Dockerfile runtime stage');
   const dest = runtime.match(/WORKDIR (\S+)[\s\S]*?COPY updater\/server.js (\.\/\S+)/);
   assert.ok(dest);
   const expected = require('node:path').posix.resolve(dest[1], dest[2]);
