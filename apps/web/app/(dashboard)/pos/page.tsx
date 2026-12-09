@@ -312,7 +312,12 @@ function PosPageInner() {
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 overflow-hidden lg:grid-cols-[1fr_360px]">
           <Card className="flex min-h-0 flex-col overflow-hidden p-3 sm:p-5">
-            <BarcodeScanner key={branchId ?? "no-branch"} branchId={branchId} disabled={!!activeOrder || !!pickerItem} onSelect={handleSelect} />
+            <BarcodeScanner
+              key={JSON.stringify([branchId, orderType, tableId, existingOrder?.id, activeOrder?.id])}
+              branchId={branchId}
+              disabled={!!activeOrder || !!pickerItem}
+              onSelect={handleSelect}
+            />
             <div className="min-h-0 flex-1"><ProductGrid branchId={branchId} onSelect={handleSelect} /></div>
           </Card>
 

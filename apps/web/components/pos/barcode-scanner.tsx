@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { MenuItem } from "@/hooks/use-menu";
 import { findBarcodeMatch } from "@/lib/barcode-scan";
 import { useI18n } from "@/lib/i18n/context";
@@ -18,7 +18,7 @@ export function BarcodeScanner({ branchId, disabled, onSelect }: {
   const inFlight = useRef(false);
   const disabledRef = useRef(disabled);
   useLayoutEffect(() => { disabledRef.current = disabled; }, [disabled]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     current.current = true;
     return () => { current.current = false; };
   }, []);
@@ -72,7 +72,8 @@ export function BarcodeScanner({ branchId, disabled, onSelect }: {
         className="h-11 rounded-md border border-input bg-background px-3 text-sm"
         value={code}
         maxLength={128}
-        disabled={!branchId || disabled || busy}
+        disabled={!branchId || disabled}
+        readOnly={busy}
         onChange={(event) => setCode(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.nativeEvent.isComposing) {
