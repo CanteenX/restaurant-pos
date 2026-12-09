@@ -1,0 +1,32 @@
+# One replacement service for the Nventra demo's drain-first rollout.
+services:
+  - type: web
+    name: nventra-pos-demo-api-report-bills
+    runtime: docker
+    plan: free
+    region: singapore
+    repo: https://github.com/CanteenX/restaurant-pos
+    branch: master
+    autoDeployTrigger: off
+    dockerContext: .
+    dockerfilePath: ./apps/backend/Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromService: { type: web, name: nventra-pos-demo-api-rfnf, envVarKey: DATABASE_URL }
+      - key: JWT_SECRET
+        fromService: { type: web, name: nventra-pos-demo-api-rfnf, envVarKey: JWT_SECRET }
+      - key: UPDATER_TOKEN
+        fromService: { type: web, name: nventra-pos-demo-api-rfnf, envVarKey: UPDATER_TOKEN }
+      - key: CORS_ORIGIN
+        fromService: { type: web, name: nventra-pos-demo-api-rfnf, envVarKey: CORS_ORIGIN }
+      - key: COOKIE_SECURE
+        fromService: { type: web, name: nventra-pos-demo-api-rfnf, envVarKey: COOKIE_SECURE }
+      - key: TRUST_PROXY
+        fromService: { type: web, name: nventra-pos-demo-api-rfnf, envVarKey: TRUST_PROXY }
+      - key: UPLOADS_DIR
+        fromService: { type: web, name: nventra-pos-demo-api-rfnf, envVarKey: UPLOADS_DIR }
+      - key: LOCAL_BACKUP_ROOT
+        fromService: { type: web, name: nventra-pos-demo-api-rfnf, envVarKey: LOCAL_BACKUP_ROOT }
+      - key: NODE_ENV
+        fromService: { type: web, name: nventra-pos-demo-api-rfnf, envVarKey: NODE_ENV }
