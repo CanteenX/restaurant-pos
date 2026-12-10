@@ -34,14 +34,14 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
   }
 
   const onDelete = () => {
-    if (!confirm(`Delete ${customer.name ?? "this customer"}? This cannot be undone.`)) return;
+    if (!confirm(t("customers.detail.confirmDelete", { name: customer.name ?? t("customers.detail.unnamed") }))) return;
     deleteCustomer.mutate(customer.id, {
       onSuccess: () => {
-        toast.success(`${customer.name ?? "Customer"} deleted`);
+        toast.success(t("customers.detail.deleted", { name: customer.name ?? t("customers.detail.unnamed") }));
         router.replace("/customers");
       },
       onError: (err) =>
-        toast.error(err instanceof ApiError ? err.message : "Could not delete customer"),
+        toast.error(err instanceof ApiError ? err.message : t("customers.detail.deleteFailed")),
     });
   };
 

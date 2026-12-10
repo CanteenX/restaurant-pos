@@ -101,7 +101,7 @@ export function RefundDialog({
             />
           </div>
           <div className="flex flex-col gap-2">
-            <Label>{t("orders.refund.methodLabel")}</Label>
+            <Label>{t("orders.refund.method")}</Label>
             <PaymentMethodButtons methods={METHODS} value={method} onChange={setMethod} label={t("orders.refund.method")} />
           </div>
           <div className="flex flex-col gap-2">

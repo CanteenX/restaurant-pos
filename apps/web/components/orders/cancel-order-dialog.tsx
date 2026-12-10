@@ -17,7 +17,12 @@ import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
 import { useCancelOrder } from "@/hooks/use-orders";
 import { ApiError } from "@/lib/api";
 
-const REASONS = ["Guest left", "Wrong order", "Duplicate order", "Out of stock"];
+const REASON_KEYS = [
+  "orders.cancelDialog.guestLeft",
+  "orders.cancelDialog.wrongOrder",
+  "orders.cancelDialog.duplicate",
+  "orders.cancelDialog.outOfStock",
+] as const;
 
 // Replaces the browser confirm(): that dialog is silently suppressed on
 // kiosk/PWA tablets, which made "Cancel order" look like it did nothing.
@@ -104,9 +109,9 @@ export function CancelOrderDialog({
               placeholder={t("orders.cancelDialog.placeholder")}
             />
             <div className="flex flex-wrap gap-1.5">
-              {REASONS.map((r) => (
-                <Button key={r} type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => setReason(r)}>
-                  {r}
+              {REASON_KEYS.map((key) => (
+                <Button key={key} type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => setReason(t(key))}>
+                  {t(key)}
                 </Button>
               ))}
             </div>
