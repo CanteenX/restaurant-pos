@@ -22,6 +22,7 @@ import {
   SyncChange,
 } from './outbox';
 import { syncTable } from './tables';
+import { syncOrderRoots } from './order-roots';
 
 export interface ApplyResult {
   applied: number;
@@ -196,6 +197,33 @@ export class SyncApplier {
           retry: [],
         };
         await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = '${LOCK_WAIT}'`);
+        try {
+          const roots = await syncOrderRoots(tx, slice);
+          if (
+            roots.size > 0 &&
+            (opts.receiver !== 'hq' || opts.branches.length > 0)
+          ) {
+            const scope =
+              opts.receiver === 'hq'
+                ? Prisma.sql`AND "branchId" IN (${Prisma.join(opts.branches)})`
+                : Prisma.empty;
+            await tx.$queryRaw`
+              SELECT id FROM orders
+              WHERE id IN (${Prisma.join([...roots])}) ${scope}
+              ORDER BY id FOR UPDATE
+            `;
+            const fresh = await syncOrderRoots(tx, slice);
+            if ([...fresh].some((id) => !roots.has(id))) {
+              throw new Contended(
+                'An order child changed parents while acquiring locks',
+              );
+            }
+          }
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          throw isContended(msg) ? new Contended(msg) : e;
+        }
+
         const done: SyncChange[] = [];
         for (const c of slice) {
           await tx.$executeRawUnsafe('SAVEPOINT sp');
