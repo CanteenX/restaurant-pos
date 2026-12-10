@@ -300,12 +300,19 @@ describe('Razorpay UPI QR (e2e, mock server)', () => {
     expect(await prisma.payment.count({ where: { orderId } })).toBe(0);
   });
 
-  it('marks the attempt FAILED (no payment) when Razorpay is unreachable', async () => {
+  it('keeps an ambiguous network attempt reserved without recording a payment', async () => {
     const orderId = await newOrder(80);
     process.env.RAZORPAY_API_BASE = 'http://127.0.0.1:9';
     try {
       const a = (await attempt(orderId).expect(201)).body;
-      expect(a).toMatchObject({ status: 'FAILED', failureCode: 'NETWORK' });
+      expect(a).toMatchObject({
+        status: 'CREATED',
+        externalId: null,
+        failureCode: 'NETWORK',
+      });
+      const prior = (await attempt(orderId).expect(201)).body;
+      expect(prior).toMatchObject({ id: a.id });
+      expect(await prisma.payment.count({ where: { orderId } })).toBe(0);
     } finally {
       process.env.RAZORPAY_API_BASE = mock.url;
     }
@@ -338,6 +345,32 @@ describe('Razorpay UPI QR (e2e, mock server)', () => {
       await connect(MOCK_KEY_SECRET);
       await setEnabled(true);
       await owner.post(`${HUB}/razorpay/test`).expect(201);
+    });
+
+    it('withholds staff checkout while a gateway reservation is starting or settling', async () => {
+      const orderId = await newOrder(90);
+      const a = (await attempt(orderId).expect(201)).body;
+
+      await prisma.gatewayPayment.update({
+        where: { id: a.id },
+        data: { externalId: null, status: 'CREATED' },
+      });
+      await cash(orderId, 90, { overrideOpenGatewayQr: true }).expect(409);
+      const duplicate = (await attempt(orderId).expect(201)).body;
+      expect(duplicate).toMatchObject({
+        id: a.id,
+        externalId: null,
+        status: 'CREATED',
+      });
+      expect(await prisma.gatewayPayment.count({ where: { orderId } })).toBe(1);
+
+      await prisma.gatewayPayment.update({
+        where: { id: a.id },
+        data: { externalId: a.externalId, status: 'SUCCEEDED' },
+      });
+      await cash(orderId, 90, { overrideOpenGatewayQr: true }).expect(409);
+      await attempt(orderId).expect(409);
+      expect(await prisma.payment.count({ where: { orderId } })).toBe(0);
     });
 
     it('still reports the open QR to the till and takes an override', async () => {

@@ -29,7 +29,7 @@ import { MarketingService } from '../marketing/marketing.service';
 import { WebhooksService } from '../webhooks/webhooks.service';
 import { ReceiptEmailService } from './receipt-email.service';
 import { IntegrationOutboxService } from '../../integration-hub/outbox/integration-outbox.service';
-import { gatewayQrOpenSince } from '../../integration-hub/payments/payment-gateway';
+import { unsettledGatewayReservation } from '../../integration-hub/payments/payment-gateway';
 import { resolveProfile } from './escpos/encoder';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
@@ -1427,8 +1427,13 @@ export class OrdersService {
   // The figures a bill would settle at right now - what the Print Bill button
   // and the payment summary show. Read-only: nothing is saved, no status
   // changes, so it can be run any number of times.
-  async previewBill(branchId: string, orderId: string, adj: BillPreviewDto) {
-    const order = await this.prisma.order.findFirst({
+  async previewBill(
+    branchId: string,
+    orderId: string,
+    adj: BillPreviewDto,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
+    const order = await db.order.findFirst({
       where: { id: orderId, branchId },
       include: { items: true, payments: true, customer: true },
     });
@@ -1467,6 +1472,7 @@ export class OrdersService {
       order,
       adj,
       customerId,
+      db,
     );
     const entry = locked
       ? order.discountType
@@ -1543,6 +1549,11 @@ export class OrdersService {
     /** Set only by PaymentGatewayService when settling money that already moved. */
     fromGatewaySettlement = false,
   ) {
+    if (!fromGatewaySettlement && dto.requestId?.startsWith('gw_')) {
+      throw new BadRequestException(
+        'This checkout request ID is reserved for online settlement',
+      );
+    }
     const result = await (async () => {
       try {
         return await this.prisma.$transaction(async (tx) => {
@@ -1996,14 +2007,20 @@ export class OrdersService {
     const live = await db.gatewayPayment.findMany({
       where: {
         orderId,
-        status: { in: ['CREATED', 'PENDING'] },
-        externalId: { not: null },
-        settlementError: null,
-        createdAt: { gt: gatewayQrOpenSince() },
+        ...unsettledGatewayReservation(),
       },
-      select: { id: true, provider: true, amount: true },
+      select: { id: true, externalId: true, status: true, amount: true },
     });
     if (live.length === 0) return null;
+    if (
+      live.some(
+        (attempt) => !attempt.externalId || attempt.status === 'SUCCEEDED',
+      )
+    ) {
+      throw new ConflictException(
+        'An online payment is starting or settling. Wait for it to reconcile before taking another payment.',
+      );
+    }
     if (!dto.overrideOpenGatewayQr) {
       throw new ConflictException(
         `A payment QR for ${live[0].amount.toFixed(2)} is still open on this bill - wait for it to be paid or to expire, or confirm the guest is paying another way`,
