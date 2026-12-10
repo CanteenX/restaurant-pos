@@ -205,6 +205,7 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
     );
   });
 
+  const demoOwnerPassword = 'Password123!';
   const detail = async (id: string) =>
     (await owner.get(`/orders/${id}${q}`).expect(200)).body;
   const tableStatus = async (id: string) => {
@@ -255,7 +256,7 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
     const ownerAgent = request.agent(app.getHttpServer());
     await ownerAgent
       .post('/api/v1/auth/login')
-      .send({ email: 'owner@demo.local', password: 'Password123!' })
+      .send({ email: 'owner@demo.local', password: demoOwnerPassword })
       .expect(201);
     agents.OWNER = ownerAgent;
     ownerId = (
@@ -835,6 +836,17 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
         .send({ status: 'AVAILABLE' }).expect(409);
       expect(await tableStatus(tableId)).toBe('OCCUPIED');
       expect((await detail(activeOrder.id)).status).toBe('OPEN');
+    });
+
+    it('refuses to delete a live order without writing a deletion audit', async () => {
+      const activeOrder = await newOnline();
+      await owner.post(`/orders/delete-bulk${q}`)
+        .send({ orderIds: [activeOrder.id], password: demoOwnerPassword })
+        .expect(400);
+      expect((await detail(activeOrder.id)).status).toBe('OPEN');
+      expect(await prisma.auditLog.count({
+        where: { entityId: activeOrder.id, action: 'order.deleted' },
+      })).toBe(0);
     });
 
     it('records a part payment, locks the bill and leaves the table occupied', async () => {

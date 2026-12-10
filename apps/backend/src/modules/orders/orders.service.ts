@@ -775,32 +775,33 @@ export class OrdersService {
     }
 
     const ids = [...new Set(orderIds)];
-    const orders = await this.prisma.order.findMany({
-      where: { id: { in: ids }, branchId },
-      include: { items: true, payments: true },
-    });
-    if (orders.length !== ids.length) {
-      throw new NotFoundException('Some selected transactions no longer exist');
-    }
-    const live = orders.filter(
-      (o) => !['PAID', 'CANCELLED'].includes(o.status),
-    );
-    if (live.length > 0) {
-      throw new BadRequestException(
-        `Only finished transactions can be deleted — ${live
-          .map((o) => `#${o.orderNumber}`)
-          .join(', ')} still in progress`,
-      );
-    }
-
-    const invoiced = await this.verifactu.ordersWithRecords(ids);
-    if (invoiced.length > 0) {
-      throw new BadRequestException(
-        'Sales with a VERI*FACTU invoice cannot be deleted - the fiscal log must keep them. Refund the sale instead.',
-      );
-    }
-
     await this.prisma.$transaction(async (tx) => {
+      await lockOrdersWithTables(tx, ids, [branchId]);
+      const orders = await tx.order.findMany({
+        where: { id: { in: ids }, branchId },
+        include: { items: true, payments: true },
+      });
+      if (orders.length !== ids.length) {
+        throw new NotFoundException('Some selected transactions no longer exist');
+      }
+      const live = orders.filter(
+        (o) => !['PAID', 'CANCELLED'].includes(o.status),
+      );
+      if (live.length > 0) {
+        throw new BadRequestException(
+          `Only finished transactions can be deleted — ${live
+            .map((o) => `#${o.orderNumber}`)
+            .join(', ')} still in progress`,
+        );
+      }
+
+      const invoiced = await this.verifactu.ordersWithRecords(ids, tx);
+      if (invoiced.length > 0) {
+        throw new BadRequestException(
+          'Sales with a VERI*FACTU invoice cannot be deleted - the fiscal log must keep them. Refund the sale instead.',
+        );
+      }
+
       await tx.auditLog.createMany({
         data: orders.map((o) => ({
           userId: actor.id,
