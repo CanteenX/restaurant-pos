@@ -56,7 +56,7 @@ import { ReferralsService } from '../referrals/referrals.service';
 import { VerifactuService } from '../verifactu/verifactu.service';
 
 import { checkoutFingerprint } from './checkout-fingerprint';
-import { lockOrders } from './order-lock';
+import { lockOrders, lockOrdersWithTables, lockTables } from './order-lock';
 
 const KOT_FORWARD_STATUSES = [
   'ACCEPTED',
@@ -373,6 +373,15 @@ export class OrdersService {
     const orderNumber = await this.nextOrderNumber(branchId);
 
     const order = await this.prisma.$transaction(async (tx) => {
+      if (dto.tableId) {
+        await lockTables(tx, [dto.tableId], [branchId]);
+        const table = await tx.table.findFirst({
+          where: { id: dto.tableId, floor: { branchId } },
+          select: { id: true },
+        });
+        if (!table)
+          throw new BadRequestException('Table is invalid for this branch');
+      }
       const created = await tx.order.create({
         data: {
           branchId,
@@ -1092,7 +1101,12 @@ export class OrdersService {
     dto: UpdateOrderDto,
   ) {
     const { order, moving } = await this.prisma.$transaction(async (tx) => {
-      await lockOrders(tx, branchId, orderId);
+      await lockOrdersWithTables(
+        tx,
+        [orderId],
+        [branchId],
+        dto.tableId ? [dto.tableId] : [],
+      );
       const order = await this.editableOrder(branchId, orderId, tx);
 
       if (dto.customerId) {
@@ -2567,14 +2581,13 @@ export class OrdersService {
     branchId: string,
     kotId: string,
   ) {
-    const [row] = await tx.$queryRaw<{ id: string }[]>`
-      SELECT o.id FROM orders o
-      JOIN kots k ON k."orderId" = o.id
-      WHERE k.id = ${kotId} AND o."branchId" = ${branchId}
-      FOR UPDATE OF o
-    `;
-    if (!row) throw new NotFoundException('KOT not found');
-    return row.id;
+    const kot = await tx.kot.findFirst({
+      where: { id: kotId, order: { branchId } },
+      select: { orderId: true },
+    });
+    if (!kot) throw new NotFoundException('KOT not found');
+    await lockOrders(tx, branchId, kot.orderId);
+    return kot.orderId;
   }
 
   async updateKotStatus(

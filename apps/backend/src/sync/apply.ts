@@ -1,4 +1,6 @@
+import { ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { lockOrdersWithTables } from '../modules/orders/order-lock';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   columnsToWrite,
@@ -199,19 +201,23 @@ export class SyncApplier {
         await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = '${LOCK_WAIT}'`);
         try {
           const roots = await syncOrderRoots(tx, slice);
-          if (
-            roots.size > 0 &&
-            (opts.receiver !== 'hq' || opts.branches.length > 0)
-          ) {
-            const scope =
-              opts.receiver === 'hq'
-                ? Prisma.sql`AND "branchId" IN (${Prisma.join(opts.branches)})`
-                : Prisma.empty;
-            await tx.$queryRaw`
-              SELECT id FROM orders
-              WHERE id IN (${Prisma.join([...roots])}) ${scope}
-              ORDER BY id FOR UPDATE
-            `;
+          const tables = new Set<string>();
+          for (const change of slice) {
+            if (change.tbl === 'tables' && typeof change.pk.id === 'string')
+              tables.add(change.pk.id);
+            if (
+              change.tbl === 'orders' &&
+              typeof change.row?.tableId === 'string'
+            )
+              tables.add(change.row.tableId);
+          }
+          if (roots.size > 0 || tables.size > 0) {
+            await lockOrdersWithTables(
+              tx,
+              [...roots],
+              opts.receiver === 'hq' ? opts.branches : undefined,
+              [...tables],
+            );
             const fresh = await syncOrderRoots(tx, slice);
             if ([...fresh].some((id) => !roots.has(id))) {
               throw new Contended(
@@ -221,7 +227,9 @@ export class SyncApplier {
           }
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
-          throw isContended(msg) ? new Contended(msg) : e;
+          throw e instanceof ConflictException || isContended(msg)
+            ? new Contended(msg)
+            : e;
         }
 
         const done: SyncChange[] = [];
