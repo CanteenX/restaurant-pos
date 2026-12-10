@@ -29,6 +29,7 @@ import { AuditService } from './../src/audit/audit.service';
 import { BackupService } from './../src/backup/backup.service';
 import { PrismaService } from './../src/prisma/prisma.service';
 import { dumpDatabase, restoreDatabase } from './../src/backup/pg-exec';
+import * as uploadsSwap from './../src/backup/swap-uploads';
 import { pgEnvFromUrl } from './../src/backup/pg-env';
 
 const run = process.env.BACKUP_DRILL_E2E ? describe : describe.skip;
@@ -80,6 +81,7 @@ run('Backup restore drill (e2e)', () => {
   let menuId: string;
   let scratch: string;
   let restoreUrl: string;
+  const originalUploads = process.env.UPLOADS_DIR;
 
   const snapshot = async () => ({
     counts: await counts(),
@@ -193,6 +195,12 @@ run('Backup restore drill (e2e)', () => {
     );
 
     process.env.DATABASE_URL = drillUrl.toString();
+    process.env.UPLOADS_DIR = path.join(scratch, 'uploads');
+    fs.mkdirSync(process.env.UPLOADS_DIR, { recursive: true });
+    fs.writeFileSync(
+      path.join(process.env.UPLOADS_DIR, 'fixture.txt'),
+      'Snapshot upload',
+    );
     process.env.S3_BACKUP_ENDPOINT = 'http://s3.drill.invalid';
     process.env.S3_BACKUP_BUCKET = 'drill';
     process.env.S3_BACKUP_ACCESS_KEY_ID = 'drill';
@@ -220,7 +228,16 @@ run('Backup restore drill (e2e)', () => {
     const migrationCount = await prisma.$queryRaw<
       { count: bigint }[]
     >`SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL`;
-    expect(Number(migrationCount[0].count)).toBe(69);
+    const migrationDirs = fs
+      .readdirSync(path.join(cwd, 'prisma/migrations'), { withFileTypes: true })
+      .filter(
+        (entry) =>
+          entry.isDirectory() &&
+          fs.existsSync(
+            path.join(cwd, 'prisma/migrations', entry.name, 'migration.sql'),
+          ),
+      );
+    expect(Number(migrationCount[0].count)).toBe(migrationDirs.length);
     await prisma.$executeRawUnsafe(
       'CREATE TABLE drill_probe (id serial PRIMARY KEY, other serial NOT NULL, note text NOT NULL)',
     );
@@ -266,6 +283,8 @@ run('Backup restore drill (e2e)', () => {
     await app?.close();
     process.env.DATABASE_URL = originalUrl;
     delete process.env.DATABASE_RESTORE_URL;
+    if (originalUploads === undefined) delete process.env.UPLOADS_DIR;
+    else process.env.UPLOADS_DIR = originalUploads;
     for (const k of [
       'ENDPOINT',
       'BUCKET',
@@ -372,10 +391,77 @@ run('Backup restore drill (e2e)', () => {
     expect(await counts()).toEqual(before);
     await assertRestoredText();
     const again = await login();
+    const backups = await again.get('/api/v1/backups').expect(200);
+    expect(backups.body).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: backupId,
+          status: 'VERIFIED',
+          s3KeyDb: catalogue.s3KeyDb,
+          sha256: catalogue.sha256,
+        }),
+      ]),
+    );
     const items = await again
       .get('/api/v1/menu/items?branchId=demo-branch')
       .expect(200);
     expect(items.body.length).toBe(before.menuItems);
+  }, 120_000);
+
+  it('does not promote restored metadata when the snapshot restores another bucket', async () => {
+    const config = {
+      endpoint: 'http://s3.drill.invalid',
+      bucket: 'previous-drill-bucket',
+      accessKeyId: 'fixture-access',
+      secretAccessKey: 'fixture-secret',
+    };
+    await prisma.backupConfig.create({ data: config });
+    try {
+      const a = await login();
+      const res = await a.post('/api/v1/backups').expect(201);
+      const id = (res.body as { id: string }).id;
+      await prisma.backupConfig.update({
+        where: { id: 'singleton' },
+        data: { bucket: 'current-drill-bucket' },
+      });
+      await a
+        .post(`/api/v1/backups/${id}/restore`)
+        .send({ confirm: 'RESTORE' })
+        .expect(201);
+      expect(
+        await prisma.backupConfig.findUnique({ where: { id: 'singleton' } }),
+      ).toMatchObject({ bucket: config.bucket });
+      expect(await prisma.backup.findUnique({ where: { id } })).toMatchObject({
+        status: 'FAILED',
+        s3KeyDb: null,
+        failureReason: expect.stringMatching(/configuration/),
+      });
+    } finally {
+      await prisma.backupConfig.deleteMany();
+    }
+  }, 120_000);
+
+  it('does not promote restored metadata when the uploads swap fails', async () => {
+    const a = await login();
+    const res = await a.post('/api/v1/backups').expect(201);
+    const id = (res.body as { id: string }).id;
+    const swap = jest
+      .spyOn(uploadsSwap, 'swapUploads')
+      .mockRejectedValueOnce(new Error('fixture upload swap failure'));
+    try {
+      await a
+        .post(`/api/v1/backups/${id}/restore`)
+        .send({ confirm: 'RESTORE' })
+        .expect(500);
+      expect(swap).toHaveBeenCalledTimes(1);
+      expect(await prisma.backup.findUnique({ where: { id } })).toMatchObject({
+        status: 'FAILED',
+        s3KeyDb: null,
+        failureReason: expect.stringMatching(/restore did not complete/),
+      });
+    } finally {
+      swap.mockRestore();
+    }
   }, 120_000);
 
   it('refuses a role with database CREATE privilege before deleting rows', async () => {
