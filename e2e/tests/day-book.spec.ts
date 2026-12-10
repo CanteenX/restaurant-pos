@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("day book shows scoped totals, allows authorized order detail and handles narrowing", async ({ page }) => {
   const day = "2026-12-10";
+  let currency = "INR";
   const entry = {
     source: "PAYMENT", id: "entry", day, occurredAt: "2026-12-10T12:00:00Z", tender: "CASH",
     orderId: "day-book-test-order", orderNumber: "DAY-TEST-001", amountPaise: 1200, anomaly: false,
@@ -10,7 +11,7 @@ test("day book shows scoped totals, allows authorized order detail and handles n
     const from = new URL(route.request().url()).searchParams.get("from");
     if (from !== day) return route.fulfill({ status: 413, json: { message: "Day book result exceeds its limit. Narrow the date range." } });
     return route.fulfill({ json: {
-      asOf: "2026-12-10T12:30:00Z", timezone: "Asia/Kolkata", currency: "INR", partial: true,
+      asOf: "2026-12-10T12:30:00Z", timezone: "Asia/Kolkata", currency, partial: true,
       entries: [entry], totals: { tenders: { CASH: 1200 } },
     } });
   });
@@ -36,6 +37,9 @@ test("day book shows scoped totals, allows authorized order detail and handles n
   await expect(detail.getByText("1 × Day book fixture")).toBeVisible();
   await expect(detail.getByRole("button", { name: /edit|approve|cancel|refund/i })).toHaveCount(0);
   await page.keyboard.press("Escape");
+  currency = "₹";
+  await page.getByRole("button", { name: "Show day book" }).click();
+  await expect(page.getByRole("cell", { name: "12.00", exact: true })).toBeVisible();
   await page.getByLabel("From business date").fill("2026-12-01");
   await page.getByRole("button", { name: "Show day book" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Narrow the date range" })).toBeVisible();

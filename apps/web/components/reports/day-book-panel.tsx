@@ -42,7 +42,11 @@ export function DayBookPanel({ branchId, userId, canExport, canViewOrders }: {
   });
   const result = query.isError ? undefined : query.data;
   const currency = result?.currency ?? "INR";
-  const formatter = new Intl.NumberFormat(locale, { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // Older settings accepted free-text currency labels that Intl cannot use.
+  const formatter = new Intl.NumberFormat(locale, {
+    ...(/^[A-Za-z]{3}$/.test(currency) ? { style: "currency", currency } : {}),
+    minimumFractionDigits: 2, maximumFractionDigits: 2,
+  });
   const money = (paise: number) => formatter.format(paise / 100);
   const instant = (value: string) => new Intl.DateTimeFormat(locale, {
     dateStyle: "medium", timeStyle: "short", timeZone: result?.timezone,
