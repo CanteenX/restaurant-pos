@@ -55,6 +55,7 @@ import {
 import { ReferralsService } from '../referrals/referrals.service';
 import { VerifactuService } from '../verifactu/verifactu.service';
 
+import { checkoutFingerprint } from './checkout-fingerprint';
 import { lockOrders } from './order-lock';
 
 const KOT_FORWARD_STATUSES = [
@@ -1554,6 +1555,9 @@ export class OrdersService {
         'This checkout request ID is reserved for online settlement',
       );
     }
+    const fingerprint = dto.requestId
+      ? checkoutFingerprint(dto, userId, fromGatewaySettlement)
+      : null;
     const result = await (async () => {
       try {
         return await this.prisma.$transaction(async (tx) => {
@@ -1564,6 +1568,21 @@ export class OrdersService {
           });
           if (!order) throw new NotFoundException('Order not found');
 
+          if (dto.requestId && fingerprint) {
+            const result = await tx.checkoutAttemptResult.findUnique({
+              where: {
+                orderId_requestId: { orderId, requestId: dto.requestId },
+              },
+            });
+            if (result) {
+              if (result.fingerprint !== fingerprint) {
+                throw new ConflictException(
+                  'This checkout request ID already belongs to another payment request',
+                );
+              }
+              return { replay: result.response };
+            }
+          }
           // A retry of an attempt that already went through gets that result back.
           if (dto.requestId) {
             const replay = order.payments.some(
@@ -1642,18 +1661,43 @@ export class OrdersService {
 
           const response = async (
             settlement: ReturnType<typeof settlePayments>,
-          ) => ({
-            updated: await tx.order.findFirstOrThrow({
+          ) => {
+            const updated = await tx.order.findFirstOrThrow({
               where: { id: orderId, branchId },
               include: { payments: true, table: true },
-            }),
-            tableId: order.tableId,
-            effectiveCustomerId,
-            settlement,
-            stockSkipped,
-            bill,
-            paid,
-          });
+            });
+            const checkout = {
+              ...updated,
+              settlement: {
+                amountDue: bill.totalDue,
+                amountPaid: round2(paid + settlement.paidNow),
+                balanceDue: settlement.balanceAfter,
+                changeDue: settlement.changeDue,
+                fullyPaid: settlement.fullyPaid,
+              },
+            };
+            if (dto.requestId && fingerprint) {
+              await tx.checkoutAttemptResult.create({
+                data: {
+                  orderId,
+                  requestId: dto.requestId,
+                  fingerprint,
+                  response: JSON.parse(
+                    JSON.stringify(checkout),
+                  ) as Prisma.InputJsonObject,
+                },
+              });
+            }
+            return {
+              updated,
+              checkout,
+              tableId: order.tableId,
+              effectiveCustomerId,
+              settlement,
+              stockSkipped,
+              bill,
+            };
+          };
 
           let actualPointsRedeemed = order.loyaltyPointsRedeemed;
           let loyaltyDiscountAmount = Number(order.loyaltyDiscountAmount);
@@ -1908,7 +1952,7 @@ export class OrdersService {
       settlement,
       stockSkipped,
       bill,
-      paid,
+      checkout,
     } = result;
 
     if (stockSkipped.length > 0) {
@@ -1978,16 +2022,7 @@ export class OrdersService {
         })),
       });
     }
-    return {
-      ...updated,
-      settlement: {
-        amountDue: bill.totalDue,
-        amountPaid: round2(paid + settlement.paidNow),
-        balanceDue: settlement.balanceAfter,
-        changeDue: settlement.changeDue,
-        fullyPaid: settlement.fullyPaid,
-      },
-    };
+    return checkout;
   }
 
   // Current settlement state of an order, for answering a replayed request.
