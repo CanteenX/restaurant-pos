@@ -1,5 +1,6 @@
 "use client";
 
+import { useI18n } from "@/lib/i18n/context";
 import { Check, MessageCircle, Pencil, Phone, X } from "lucide-react";
 import { useState } from "react";
 import { StatusNote, useNoteToast } from "@/components/ui/status-note";
@@ -35,6 +36,7 @@ export function OrderDetailDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { t } = useI18n();
   const { data: order, isLoading } = useOrder(branchId, open ? orderId : null);
   const accept = useAcceptOrder(branchId);
   const reject = useRejectOrder(branchId);
@@ -46,7 +48,7 @@ export function OrderDetailDialog({
   const [cancelOpen, setCancelOpen] = useState(false);
   const [declineOpen, setDeclineOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
-  const customerName = order?.guestName ?? order?.customer?.name ?? "Walk-in guest";
+  const customerName = order?.guestName ?? order?.customer?.name ?? t("orders.detail.walkIn");
   const pending = order?.status === "OPEN" && order?.acceptance === "PENDING";
   const canCancel = order?.status === "OPEN" && !pending;
   const run = (fn: () => Promise<unknown>, done: string) =>
@@ -69,7 +71,7 @@ export function OrderDetailDialog({
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            {order ? `Order #${order.orderNumber}` : "Order details"}
+            {order ? t("orders.detail.title", { number: order.orderNumber }) : t("orders.detail.loading")}
             {order && <ChannelBadge channel={order.channel} />}
           </DialogTitle>
         </DialogHeader>
@@ -86,10 +88,10 @@ export function OrderDetailDialog({
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <TypeBadge type={order.type} />
               <Badge variant="secondary" className="font-normal">
-                {pending ? "Awaiting acceptance" : order.acceptance === "REJECTED" ? "Rejected" : order.status}
+                {pending ? t("orders.detail.pending") : order.acceptance === "REJECTED" ? t("orders.detail.rejected") : order.status}
               </Badge>
               {order.table && (
-                <span>Table {order.table.name ?? order.table.number}</span>
+                <span>{t("orders.detail.table", { table: order.table.name ?? order.table.number })}</span>
               )}
             </div>
 
@@ -120,15 +122,15 @@ export function OrderDetailDialog({
 
             <div className="flex flex-col gap-1 rounded-lg bg-secondary/40 px-3 py-2">
               <div className="flex items-center justify-between text-muted-foreground">
-                <span>Subtotal</span>
+                <span>{t("orders.detail.subtotal")}</span>
                 <span className="tabular-nums">{formatCurrency(order.subtotal)}</span>
               </div>
               <div className="flex items-center justify-between text-muted-foreground">
-                <span>Tax</span>
+                <span>{t("orders.detail.tax")}</span>
                 <span className="tabular-nums">{formatCurrency(order.taxAmount)}</span>
               </div>
               <div className="flex items-center justify-between font-medium text-foreground">
-                <span>Total</span>
+                <span>{t("orders.detail.total")}</span>
                 <span className="tabular-nums">{formatCurrency(order.totalAmount)}</span>
               </div>
             </div>
@@ -158,7 +160,7 @@ export function OrderDetailDialog({
                   </div>
                 </>
               ) : (
-                <p className="text-xs text-muted-foreground">No phone number on file.</p>
+                <p className="text-xs text-muted-foreground">{t("orders.detail.noPhone")}</p>
               )}
             </div>
 
@@ -209,7 +211,7 @@ export function OrderDetailDialog({
                 )}
                 {canCancelRole ? (
                   <Button variant="destructive" className="flex-1" onClick={() => setCancelOpen(true)}>
-                    <X className="mr-1.5 h-4 w-4" /> Cancel order
+                    <X className="mr-1.5 h-4 w-4" /> {t("orders.cancelDialog.submit")}
                   </Button>
                 ) : (
                   <p className="flex-1 self-center text-xs text-muted-foreground">

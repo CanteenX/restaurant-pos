@@ -1,5 +1,6 @@
 "use client";
 
+import { useI18n } from "@/lib/i18n/context";
 import { ArrowLeft, CreditCard, Gift, Pencil, Star, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -20,6 +21,7 @@ import { ApiError } from "@/lib/api";
 import { formatCurrency } from "@/lib/format";
 
 export default function CustomerDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { t } = useI18n();
   const { id } = use(params);
   const { branchId } = useBranch();
   const { data: customer, isLoading } = useCustomer(branchId, id);
@@ -52,20 +54,20 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
             className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            Customers
+            {t("customers.detail.back")}
           </Link>
           <h1 className="mt-2 text-[32px] font-semibold tracking-tight text-foreground">
-            {customer.name ?? "Unnamed customer"}
+            {customer.name ?? t("customers.detail.unnamed")}
           </h1>
           <p className="text-sm text-muted-foreground">
             {[customer.phone, customer.email, customer.address].filter(Boolean).join(" · ") ||
-              "No contact info on file"}
+              t("customers.detail.noContact")}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => setIsEditing(true)}>
             <Pencil className="h-3.5 w-3.5" />
-            Edit
+            {t("customers.detail.edit")}
           </Button>
           <Button
             variant="outline"
@@ -74,7 +76,7 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
             onClick={onDelete}
           >
             <Trash2 className="h-3.5 w-3.5" />
-            Delete
+            {t("customers.detail.delete")}
           </Button>
         </div>
       </div>
@@ -85,7 +87,7 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
             <Star className="h-5 w-5" />
           </div>
           <div>
-            <p className="text-xs text-muted-foreground">Loyalty points</p>
+            <p className="text-xs text-muted-foreground">{t("customers.detail.points")}</p>
             <p className="text-xl font-semibold tabular-nums text-foreground">
               {customer.loyaltyPoints}
             </p>
@@ -96,7 +98,7 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
             <Gift className="h-5 w-5" />
           </div>
           <div>
-            <p className="text-xs text-muted-foreground">Store credit</p>
+            <p className="text-xs text-muted-foreground">{t("customers.detail.credit")}</p>
             <p className="text-xl font-semibold tabular-nums text-foreground">
               {formatCurrency(customer.walletBalance)}
             </p>
@@ -107,7 +109,7 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
             <CreditCard className="h-5 w-5" />
           </div>
           <div>
-            <p className="text-xs text-muted-foreground">Gift cards</p>
+            <p className="text-xs text-muted-foreground">{t("customers.detail.giftCards")}</p>
             <p className="text-xl font-semibold tabular-nums text-foreground">
               {customer.giftCards.length}
             </p>
@@ -118,7 +120,7 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
       {customer.allergies && (
         <Card className="p-5">
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Allergies
+            {t("customers.detail.allergies")}
           </p>
           <p className="mt-1 text-sm text-destructive">{customer.allergies}</p>
         </Card>
@@ -131,7 +133,7 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
 
       {customer.giftCards.length > 0 && (
         <Card className="flex flex-col gap-3 p-5">
-          <h2 className="text-[18px] font-medium text-foreground">Gift cards</h2>
+          <h2 className="text-[18px] font-medium text-foreground">{t("customers.detail.giftCards")}</h2>
           <div className="flex flex-col divide-y divide-border">
             {customer.giftCards.map((gc) => (
               <div key={gc.id} className="flex items-center justify-between py-2 text-sm">
@@ -146,7 +148,7 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
       )}
 
       <Card className="flex flex-col gap-3 p-5">
-        <h2 className="text-[18px] font-medium text-foreground">Order history</h2>
+        <h2 className="text-[18px] font-medium text-foreground">{t("customers.detail.history")}</h2>
         {customer.orders.length > 0 ? (
           <div className="flex flex-col divide-y divide-border">
             {customer.orders.map((o) => (
@@ -164,7 +166,7 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ id: s
             ))}
           </div>
         ) : (
-          <p className="py-4 text-sm text-muted-foreground">No paid orders yet.</p>
+          <p className="py-4 text-sm text-muted-foreground">{t("customers.detail.empty")}</p>
         )}
       </Card>
 

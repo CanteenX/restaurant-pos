@@ -149,3 +149,59 @@ test.describe("menu import @375", () => {
     await expect(page.locator("main")).not.toContainText("Import CSV");
   });
 });
+
+for (const size of SIZES) {
+  test.describe(`customer and order dialogs @${size.width}`, () => {
+    test.use({ viewport: size });
+
+    test("localizes customer cards and order dialogs in Hindi and English", async ({ page }) => {
+      await page.route("**/api/v1/customers/hindi-customer?**", (route) =>
+        route.fulfill({ json: {
+          id: "hindi-customer", name: "QA Customer", loyaltyPoints: 10, walletBalance: "0",
+          orders: [], giftCards: [], addresses: [],
+        } }),
+      );
+      const order = {
+        id: "hindi-order", orderNumber: "HINDI-QA", type: "TAKEAWAY", status: "OPEN",
+        acceptance: "ACCEPTED", items: [], totalAmount: "100", subtotal: "100", taxAmount: "0",
+      };
+      await page.route("**/api/v1/orders/hindi-order?**", (route) => route.fulfill({ json: order }));
+      await page.route("**/api/v1/dashboard/summary?**", (route) => route.fulfill({ json: {
+        todayRevenue: 100, todayOrders: 1, channels: { online: 0, offline: 1 },
+        tables: { available: 0, occupied: 0, reserved: 0, cleaning: 0, outOfService: 0 },
+        kitchenQueue: { new: 0, accepted: 0, preparing: 0, ready: 0 },
+        pendingPayments: { count: 0, balance: 0 },
+        lowStock: 0, customers: 1, employees: 0, unpaidPayrollRuns: 0,
+        recentOrders: [{ ...order, billedAt: "2026-12-10T12:00:00Z" }],
+      } }));
+
+      async function verify(locale: "hi" | "en") {
+        const hi = locale === "hi";
+        await page.evaluate((lang) => localStorage.setItem("nodedr-locale", lang), locale);
+        await page.goto("/customers/hindi-customer");
+        const main = page.getByRole("main");
+        await expect(main.getByRole("heading", { name: "QA Customer" })).toBeVisible();
+        await expect(main.getByRole("heading", { name: hi ? "ऑर्डर का इतिहास" : "Order history" })).toBeVisible();
+        await expect(main.getByRole("heading", { name: hi ? "डिलीवरी के पते" : "Delivery addresses" })).toBeVisible();
+        await expect(main.getByText(hi ? "लॉयल्टी पॉइंट" : "Loyalty points", { exact: true })).toBeVisible();
+
+        await page.goto("/dashboard");
+        await page.getByRole("button", { name: /#HINDI-QA/ }).click();
+        const detail = page.getByRole("dialog", { name: hi ? "ऑर्डर #HINDI-QA" : "Order #HINDI-QA" });
+        await expect(detail.getByText(hi ? "उप-योग" : "Subtotal", { exact: true })).toBeVisible();
+        await detail.getByRole("button", { name: hi ? "ऑर्डर रद्द करें" : "Cancel order", exact: true }).click();
+        const cancel = page.getByRole("dialog", { name: hi ? "ऑर्डर #HINDI-QA रद्द करें?" : "Cancel order #HINDI-QA?" });
+        await expect(cancel.getByLabel(hi ? "कारण" : "Reason", { exact: true })).toBeVisible();
+
+        await page.goto("/dashboard");
+        await page.getByRole("button", { name: hi ? "ऑर्डर HINDI-QA का रिफंड" : "Refund order HINDI-QA", exact: true }).click();
+        const refund = page.getByRole("dialog", { name: hi ? "ऑर्डर #HINDI-QA का रिफंड" : "Refund order #HINDI-QA" });
+        await expect(refund.getByLabel(hi ? "राशि (अधिकतम 100)" : "Amount (max 100)")).toHaveValue("100");
+      }
+
+      await page.goto("/dashboard");
+      await verify("hi");
+      await verify("en");
+    });
+  });
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useI18n } from "@/lib/i18n/context";
 import { formatCustomerAddress } from "@nventra/types";
 import { MapPin, Pencil, Plus, Star, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -44,6 +45,7 @@ export function AddressesCard({
   customerId: string;
   addresses: CustomerAddress[];
 }) {
+  const { t } = useI18n();
   const [editing, setEditing] = useState<CustomerAddress | "new" | null>(null);
   const update = useUpdateAddress(branchId, customerId);
   const remove = useDeleteAddress(branchId, customerId);
@@ -55,7 +57,7 @@ export function AddressesCard({
   return (
     <Card className="flex flex-col gap-3 p-5">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-[18px] font-medium text-foreground">Delivery addresses</h2>
+        <h2 className="text-[18px] font-medium text-foreground">{t("customers.detail.addresses")}</h2>
         <Button size="sm" variant="outline" onClick={() => setEditing("new")}>
           <Plus className="h-3.5 w-3.5" />
           Add address

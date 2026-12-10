@@ -1,5 +1,6 @@
 "use client";
 
+import { useI18n } from "@/lib/i18n/context";
 import { Users } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,7 @@ import { isPlausibleReferralCode, normalizeReferralCode, referralStatusLabel } f
 import { toast } from "@/lib/toast";
 
 export function ReferralCard({ branchId, customerId }: { branchId: string | null; customerId: string }) {
+  const { t } = useI18n();
   const { data, isLoading, isError } = useCustomerReferrals(branchId, customerId);
   const apply = useApplyReferralCode(branchId);
   const [code, setCode] = useState("");
@@ -23,17 +25,17 @@ export function ReferralCard({ branchId, customerId }: { branchId: string | null
     e.preventDefault();
     setError(null);
     if (!isPlausibleReferralCode(code)) {
-      setError("Enter a valid referral code (6–12 letters or digits)");
+      setError(t("customers.referral.invalid"));
       return;
     }
     apply.mutate(
       { customerId, code: normalizeReferralCode(code) },
       {
         onSuccess: (r) => {
-          toast.success(r.referrerName ? `Referred by ${r.referrerName}` : "Referral code applied");
+          toast.success(r.referrerName ? `Referred by ${r.referrerName}` : t("customers.referral.applied"));
           setCode("");
         },
-        onError: (err) => setError(err instanceof ApiError ? err.message : "Could not apply code"),
+        onError: (err) => setError(err instanceof ApiError ? err.message : t("customers.referral.applyFailed")),
       },
     );
   };
@@ -42,7 +44,7 @@ export function ReferralCard({ branchId, customerId }: { branchId: string | null
     <Card className="flex flex-col gap-3 p-5" data-testid="referral-card">
       <div className="flex items-center gap-2">
         <Users className="h-4 w-4 text-muted-foreground" aria-hidden />
-        <h2 className="text-[18px] font-medium text-foreground">Referrals</h2>
+        <h2 className="text-[18px] font-medium text-foreground">{t("customers.detail.referral")}</h2>
       </div>
       {data.usedCode ? (
         <p className="text-sm text-foreground" data-testid="referral-used">
@@ -53,7 +55,7 @@ export function ReferralCard({ branchId, customerId }: { branchId: string | null
       ) : (
         <form onSubmit={onApply} className="flex flex-col gap-2">
           <label htmlFor="referral-code" className="text-xs text-muted-foreground">
-            Have a referral code?
+            {t("customers.referral.haveCode")}
           </label>
           <div className="flex gap-2">
             <Input
@@ -63,7 +65,7 @@ export function ReferralCard({ branchId, customerId }: { branchId: string | null
               className="font-mono uppercase"
             />
             <Button type="submit" size="sm" disabled={apply.isPending}>
-              {apply.isPending ? "Applying…" : "Apply"}
+              {apply.isPending ? t("customers.referral.applying") : t("customers.referral.apply")}
             </Button>
           </div>
           {error && (
@@ -75,10 +77,10 @@ export function ReferralCard({ branchId, customerId }: { branchId: string | null
       )}
       <div>
         <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          Customers referred
+          {t("customers.referral.customers")}
         </p>
         {data.made.length === 0 ? (
-          <p className="mt-1 text-xs text-muted-foreground">No referrals yet.</p>
+          <p className="mt-1 text-xs text-muted-foreground">{t("customers.referral.none")}</p>
         ) : (
           <ul className="mt-1 flex flex-col divide-y divide-border" data-testid="referral-list">
             {data.made.map((r) => (
