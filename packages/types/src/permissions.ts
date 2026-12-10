@@ -52,7 +52,10 @@ export const PERMISSIONS = [
 export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
 
 // Financial projections requiring an explicit grant even for built-in roles.
-export const EXPLICIT_GRANT_PERMISSIONS: ReadonlySet<PermissionKey> = new Set(["reports.bills.read"]);
+export const EXPLICIT_GRANT_PERMISSIONS: ReadonlySet<PermissionKey> = new Set([
+  "reports.bills.read",
+  "accounting.daybook.view",
+]);
 
 // A "manage" permission always includes its read-only counterpart, so roles
 // that predate the *.view keys (and custom roles) keep working unchanged.

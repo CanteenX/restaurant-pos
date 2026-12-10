@@ -60,6 +60,13 @@ describe('accounting day book (PostgreSQL)', () => {
     restaurantId = owner.restaurantId;
     branchId = (await db.branch.findFirstOrThrow({ where: { restaurantId } }))
       .id;
+    const dayBookPermission = await db.permission.findUniqueOrThrow({
+      where: { key: 'accounting.daybook.view' },
+    });
+    await main.get(path).query({ branchId, from: day, to: day }).expect(403);
+    await db.userPermissionOverride.create({
+      data: { userId: mainId, permissionId: dayBookPermission.id, effect: 'GRANT' },
+    });
     siblingId = (
       await db.branch.create({ data: { restaurantId, name: 'Other branch' } })
     ).id;

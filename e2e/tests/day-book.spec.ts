@@ -1,6 +1,12 @@
 import { expect, test } from "@playwright/test";
 
 test("day book shows scoped totals, allows authorized order detail and handles narrowing", async ({ page }) => {
+  await page.route("**/api/v1/auth/me", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (body.user?.permissions) body.user.permissions.push("accounting.daybook.view");
+    await route.fulfill({ response, json: body });
+  });
   const day = "2026-12-10";
   let currency = "INR";
   const entry = {
@@ -44,4 +50,14 @@ test("day book shows scoped totals, allows authorized order detail and handles n
   await page.getByRole("button", { name: "Show day book" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Narrow the date range" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Export CSV" })).toHaveCount(0);
+});
+
+test("the default owner cannot open or query the Day Book", async ({ page }) => {
+  await page.goto("/reports");
+  await expect(page.getByRole("heading", { name: "Reports", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Accounting day book" })).toHaveCount(0);
+  const response = await page.request.get("/api/v1/accounting/day-book", {
+    params: { branchId: "demo-branch", from: "2026-12-10", to: "2026-12-10" },
+  });
+  expect(response.status()).toBe(403);
 });
