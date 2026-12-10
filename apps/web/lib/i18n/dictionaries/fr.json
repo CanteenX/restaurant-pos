@@ -2018,7 +2018,7 @@
   "dayBook.partial": "Cet instantané est incomplet car vos droits limitent les sources visibles.",
   "dayBook.empty": "Aucune transaction visible sur cette période.",
   "dayBook.date": "Date d’activité",
-  "dayBook.source": "Source",
+  "dayBook.source": "Provenance",
   "dayBook.details": "Détails",
   "dayBook.amount": "Montant",
   "dayBook.payment": "Paiement",

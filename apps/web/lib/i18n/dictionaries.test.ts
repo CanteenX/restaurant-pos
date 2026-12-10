@@ -14,7 +14,7 @@ const enKeys = Object.keys(en).sort();
 // that are also correct French ("Tables", "Marketing", "Total").
 const SAME_IN_FRENCH = new Set(["Nventra POS", "QR", "Priya", "Tables", "Marketing", "Total",
   "Table {number}", "KOT / PDF", "KOT (Bluetooth)", "coupon {code}", "{count} pts", "Tare (g)", "Portion",
-  "Budget", "Budgets", "GST", "Tally", "Date", "Description", "yourshop@okbank", "https://s3.example.com", "auto",
+  "Budget", "Budgets", "GST", "UPI", "Tally", "Date", "Description", "yourshop@okbank", "https://s3.example.com", "auto",
   "https://example.com/pos-hook", "{count} exception", "{count} exceptions", "Total {amount}",
   "WhatsApp", "~{minutes} min", "Menu", "Photo",
   "zones", "Copies", "Coupons", "Happy hour", "Type", "CODE", "Audience", "Message",
