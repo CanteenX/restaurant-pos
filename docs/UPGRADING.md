@@ -373,3 +373,20 @@ setup job runs the identity rename before applying the new roles.
 - To check the upgrade path yourself: `scripts/test-db-identity-upgrade.sh`
   starts a throwaway old-identity Postgres with demo data, upgrades it, and
   checks the data, the healthcheck and the login.
+
+
+## Moving an unversioned install to a published release
+
+The in-app updater refuses to replace containers tagged `latest`, `dev`, or
+any other unversioned tag. It cannot establish that the replacement is newer.
+Before switching manually, identify the running image IDs and the source
+revision used to build them. Review the target release's database compatibility
+and back up and verify both the database and uploads. Test the upgrade using a
+copy of that data in a separate Compose project. If the source revision or a
+supported database path cannot be established, keep the original deployment
+running and validate a migration or export/import path first.
+
+Use the published-image Compose procedure above once compatibility is verified.
+Keep the original images and backup available. If migrations have run, do not
+restart the old application against the changed database unless its
+compatibility is documented. Use the tested recovery procedure instead.
