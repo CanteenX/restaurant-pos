@@ -13,7 +13,11 @@ export async function staffInviteCases(t: TestContext, db: PrismaClient, root: s
   const makeSession = async (staffId: string, age = 0) => {
     const raw = randomBytes(32).toString('base64url');
     const digest = createHmac('sha256', key).update('session\0' + raw).digest('hex');
-    await db.staffSession.create({ data: { digest, staffId, verifiedAt: new Date(Date.now() - age),
+    const [{ databaseTime }] = await db.$queryRaw<{ databaseTime: Date }[]>`SELECT clock_timestamp() AS "databaseTime"`;
+    // Both the API and the database validate the factor time. Fixture databases
+    // may run in a VM whose clock is slightly behind the host.
+    const verifiedAt = new Date(Math.min(Date.now(), databaseTime.getTime()) - age);
+    await db.staffSession.create({ data: { digest, staffId, verifiedAt,
       expiresAt: new Date(Date.now() + 600_000) } });
     return '__Host-control_staff=' + raw;
   };

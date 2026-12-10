@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import type { TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { base32Decode, hotp, stepAt } from '@nventra/types/dist/node/totp';
 import { compare } from 'bcrypt';
 import { createControlApi } from '../bootstrap.js';
@@ -38,7 +39,20 @@ export async function operatorCases(t: TestContext, db: PrismaClient, fixtureUrl
   const sqlFile = (file: string) => execFileSync(process.execPath,
     [require.resolve('prisma/build/index.js'), 'db', 'execute', '--file', 'operator/' + file, '--schema', 'prisma/schema.prisma'],
     { env: { ...process.env, CONTROL_DATABASE_URL: fixtureUrl }, stdio: 'ignore', timeout: 30_000 });
-  await db.$executeRaw`CREATE ROLE control_staff_operator NOLOGIN`;
+  await t.test('operator install fails atomically before the role storage exists', async () => {
+    await db.$executeRaw`CREATE ROLE control_staff_operator NOLOGIN`;
+    await db.$executeRaw`ALTER TABLE control.staff_role RENAME TO fixture_hidden_staff_role`;
+    try {
+      assert.throws(() => sqlFile('install.sql'));
+      const [state] = await db.$queryRaw<{ schema: boolean; provision: string | null; history: string | null }[]>`
+        SELECT has_schema_privilege('control_staff_operator','control','USAGE') AS schema,
+          to_regprocedure('control.provision_staff(text,text,text,text,bytea)')::text AS provision,
+          to_regclass('control.staff_proof_issuance')::text AS history`;
+      assert.deepEqual(state, { schema: false, provision: null, history: null });
+    } finally {
+      await db.$executeRaw`ALTER TABLE control.fixture_hidden_staff_role RENAME TO staff_role`;
+    }
+  });
   sqlFile('install.sql');
   await db.$executeRaw`CREATE ROLE cc295_operator_fixture LOGIN PASSWORD 'public_loopback_fixture' IN ROLE control_staff_operator`;
   const operator = new URL(fixtureUrl);
@@ -103,6 +117,47 @@ export async function operatorCases(t: TestContext, db: PrismaClient, fixtureUrl
       assert.deepEqual(await db.staffEnrollmentProof.findUnique({ where: { staffId: staff.id } }), issued);
     } finally { await db.$executeRaw`ALTER TABLE control.audit_event DROP CONSTRAINT fixture_provision_fail`; }
   });
+  await t.test('provisioning waits for role edits and uses the committed role grants', async () => {
+    const role = await db.staffRole.create({
+      data: { key: 'operator-role-race', name: 'Role edit fixture', grants: ['cc.audit.read', 'cc.staff.read'] },
+    });
+    const concurrentEmail = 'operator-role-race@example.test';
+    const { passwordHash } = await db.staff.findUniqueOrThrow({ where: { email }, select: { passwordHash: true } });
+    const proofDigest = createHash('sha256').update('operator-role-race-fixture').digest();
+    const expected = ['cc.staff.read'];
+    let reportPid!: (pid: number) => void;
+    const workerPid = new Promise<number>((resolve) => { reportPid = resolve; });
+    let worker: Promise<number> | undefined;
+    try {
+      await db.$transaction(async (editor) => {
+        await editor.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('control.staff_roles'))`;
+        worker = db.$transaction(async (provisioner) => {
+          await provisioner.$executeRaw`SET LOCAL ROLE cc295_operator_fixture`;
+          const [{ pid }] = await provisioner.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+          reportPid(pid);
+          return provisioner.$executeRaw`SELECT control.provision_staff(
+            'create', ${concurrentEmail}, ${passwordHash}, ${role.key}, ${proofDigest})`;
+        }, { timeout: 10_000 });
+        const pid = await Promise.race([workerPid, worker.then(() => {
+          throw new Error('provisioning ended before reporting its backend');
+        })]);
+        let waiting = false;
+        for (let attempt = 0; attempt < 100 && !waiting; attempt++) {
+          const [state] = await editor.$queryRaw<{ waiting: boolean }[]>`
+            SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = ${pid} AND locktype = 'advisory' AND NOT granted) AS waiting`;
+          waiting = state.waiting;
+          if (!waiting) await delay(10);
+        }
+        assert.ok(waiting, 'provisioning never joined the role lock queue');
+        await editor.staffRole.update({ where: { id: role.id }, data: { grants: expected } });
+      }, { timeout: 10_000 });
+    } finally {
+      await worker;
+    }
+    const staff = await db.staff.findUniqueOrThrow({ where: { email: concurrentEmail } });
+    assert.deepEqual([staff.roleId, staff.grants], [role.id, expected]);
+    assert.equal(await db.auditEvent.count({ where: { action: 'staff.provision', subjectId: staff.id } }), 1);
+  });
   await t.test('operator-owned enrollment requires independent proof, reissue invalidates previous challenges and sessions', async () => {
     const origin = 'https://operator.example.test';
     const { app } = await createControlApi({ CONTROL_API_PORT: '4002', CONTROL_DATABASE_URL: runtime.toString(),
@@ -136,6 +191,8 @@ export async function operatorCases(t: TestContext, db: PrismaClient, fixtureUrl
       assert.equal((await session()).status, 401);
       assert.equal((await begin()).status, 401);
       sqlFile('uninstall.sql');
+      failure(run({ ...rotate, proof: resetProof }, operator.toString()));
+      assert.equal(await db.staff.count({ where: { email } }), 1);
       sqlFile('install.sql');
       failure(run({ ...rotate, proof }, operator.toString()));
       failure(run(rotate, operator.toString()));
