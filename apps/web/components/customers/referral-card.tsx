@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useApplyReferralCode, useCustomerReferrals } from "@/hooks/use-customers";
 import { ApiError } from "@/lib/api";
-import { isPlausibleReferralCode, normalizeReferralCode, referralStatusLabel } from "@/lib/referrals";
+import { isPlausibleReferralCode, normalizeReferralCode } from "@/lib/referrals";
 import { toast } from "@/lib/toast";
 
 export function ReferralCard({ branchId, customerId }: { branchId: string | null; customerId: string }) {
@@ -20,6 +20,12 @@ export function ReferralCard({ branchId, customerId }: { branchId: string | null
   const [error, setError] = useState<string | null>(null);
   if (isLoading) return <Skeleton className="h-32 rounded-2xl" />;
   if (isError || !data) return null;
+
+  const statusLabel = (status: string) => {
+    if (status === "PENDING") return t("customers.referral.pending");
+    if (status === "REWARDED") return t("customers.referral.rewarded");
+    return status;
+  };
 
   const onApply = (e: React.FormEvent) => {
     e.preventDefault();
@@ -32,7 +38,7 @@ export function ReferralCard({ branchId, customerId }: { branchId: string | null
       { customerId, code: normalizeReferralCode(code) },
       {
         onSuccess: (r) => {
-          toast.success(r.referrerName ? `Referred by ${r.referrerName}` : t("customers.referral.applied"));
+          toast.success(r.referrerName ? t("customers.referral.from", { name: r.referrerName }) : t("customers.referral.applied"));
           setCode("");
         },
         onError: (err) => setError(err instanceof ApiError ? err.message : t("customers.referral.applyFailed")),
@@ -48,9 +54,10 @@ export function ReferralCard({ branchId, customerId }: { branchId: string | null
       </div>
       {data.usedCode ? (
         <p className="text-sm text-foreground" data-testid="referral-used">
-          Referred by {data.usedCode.referrer.name ?? "a customer"} with code{" "}
-          <span className="font-mono">{data.usedCode.code}</span> ·{" "}
-          {referralStatusLabel(data.usedCode.status)}
+          {t("customers.referral.withCode", {
+            name: data.usedCode.referrer.name ?? t("customers.referral.unnamed"),
+            code: data.usedCode.code,
+          })} · {statusLabel(data.usedCode.status)}
         </p>
       ) : (
         <form onSubmit={onApply} className="flex flex-col gap-2">
@@ -85,8 +92,8 @@ export function ReferralCard({ branchId, customerId }: { branchId: string | null
           <ul className="mt-1 flex flex-col divide-y divide-border" data-testid="referral-list">
             {data.made.map((r) => (
               <li key={r.id} className="flex items-center justify-between py-2 text-sm">
-                <span>{r.referred.name ?? "Customer"}</span>
-                <span className="text-xs text-muted-foreground">{referralStatusLabel(r.status)}</span>
+                <span>{r.referred.name ?? t("customers.referral.unnamed")}</span>
+                <span className="text-xs text-muted-foreground">{statusLabel(r.status)}</span>
               </li>
             ))}
           </ul>

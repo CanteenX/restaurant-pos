@@ -161,6 +161,10 @@ for (const size of SIZES) {
           orders: [], giftCards: [], addresses: [],
         } }),
       );
+      await page.route("**/api/v1/referrals/customer/hindi-customer?**", (route) => route.fulfill({ json: {
+        usedCode: { referrer: { name: null }, code: "REF123", status: "PENDING" },
+        made: [{ id: "made", referred: { name: null }, status: "REWARDED" }],
+      } }));
       const order = {
         id: "hindi-order", orderNumber: "HINDI-QA", type: "TAKEAWAY", status: "OPEN",
         acceptance: "ACCEPTED", items: [], totalAmount: "100", subtotal: "100", taxAmount: "0",
@@ -184,6 +188,11 @@ for (const size of SIZES) {
         await expect(main.getByRole("heading", { name: hi ? "ऑर्डर का इतिहास" : "Order history" })).toBeVisible();
         await expect(main.getByRole("heading", { name: hi ? "डिलीवरी के पते" : "Delivery addresses" })).toBeVisible();
         await expect(main.getByText(hi ? "लॉयल्टी पॉइंट" : "Loyalty points", { exact: true })).toBeVisible();
+
+        await expect(main.getByTestId("referral-used")).toContainText(
+          hi ? "ग्राहक ने कोड REF123 से रेफ़र किया · पहले ऑर्डर की प्रतीक्षा" : "Referred by Customer with code REF123 · Waiting for first order",
+        );
+        await expect(main.getByTestId("referral-list")).toContainText(hi ? "इनाम मिला" : "Rewarded");
 
         await page.goto("/dashboard");
         await page.getByRole("button", { name: /#HINDI-QA/ }).click();
