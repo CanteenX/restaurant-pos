@@ -83,6 +83,94 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
     );
     return order;
   };
+  const race = process.env.CHECKOUT_RACE_E2E === '1' ? it : it.skip;
+
+  race(
+    'serializes distinct partial payments against the live balance',
+    async () => {
+      const order = await orders.createOrder(BRANCH, ownerId, {
+        type: 'TAKEAWAY',
+        items: [{ menuItemId, quantity: 2, modifierIds: [] }],
+      });
+
+      let releaseOrder!: () => void;
+      const holdOrder = new Promise<void>((resolve) => {
+        releaseOrder = resolve;
+      });
+      let orderLocked!: (pid: number) => void;
+      const locked = new Promise<number>((resolve) => {
+        orderLocked = resolve;
+      });
+      const locker = prisma.$transaction(
+        async (tx) => {
+          const [backend] = await tx.$queryRaw<{ pid: number }[]>`
+        SELECT pg_backend_pid() AS pid FROM orders
+        WHERE id = ${order.id} AND "branchId" = ${BRANCH}
+        FOR UPDATE
+      `;
+          orderLocked(backend.pid);
+          await holdOrder;
+        },
+        { timeout: 12_000 },
+      );
+
+      const submit = () =>
+        orders.checkout(BRANCH, order.id, ownerId, {
+          allowPartial: true,
+          requestId: randomUUID(),
+          payments: [{ method: 'CARD', amount: 120 }],
+        });
+      const results = Promise.race([
+        locked,
+        locker.then(() => {
+          throw new Error(
+            'Order lock transaction ended before acquiring the lock',
+          );
+        }),
+      ]).then(async (lockerPid) => {
+        const checkouts = Promise.allSettled([submit(), submit()]);
+        try {
+          // Observe both waiters in PostgreSQL, including a waiter queued
+          // behind the other checkout. Release only once both have arrived.
+          const deadline = Date.now() + 5_000;
+          let queued = 0;
+          while (Date.now() < deadline && queued < 2) {
+            const [row] = await prisma.$queryRaw<{ queued: number }[]>`
+            WITH RECURSIVE waiting(pid) AS (
+              SELECT ${lockerPid}::integer
+              UNION
+              SELECT activity.pid
+              FROM pg_stat_activity activity JOIN waiting w
+                ON w.pid = ANY(pg_blocking_pids(activity.pid))
+            )
+            SELECT (count(*) - 1)::integer AS queued FROM waiting
+          `;
+            queued = row.queued;
+            if (queued < 2)
+              await new Promise((resolve) => setTimeout(resolve, 15));
+          }
+          expect(queued).toBe(2);
+        } finally {
+          releaseOrder();
+          await locker;
+          await checkouts;
+        }
+        return checkouts;
+      });
+
+      const settled = await results;
+      expect(settled.map(({ status }) => status).sort()).toEqual([
+        'fulfilled',
+        'rejected',
+      ]);
+      const payments = await prisma.payment.findMany({
+        where: { orderId: order.id },
+      });
+      expect(payments.map((payment) => Number(payment.amount))).toEqual([120]);
+    },
+    18_000,
+  );
+
   const detail = async (id: string) =>
     (await owner.get(`/orders/${id}${q}`).expect(200)).body;
   const tableStatus = async (id: string) => {
