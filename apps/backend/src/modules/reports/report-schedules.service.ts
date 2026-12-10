@@ -5,13 +5,22 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { permissionSatisfied } from '@nventra/types';
+import {
+  effectivePermissions,
+  permissionInclude,
+} from '../../auth/effective-permissions';
 import type { ReportFrequency, ReportSchedule } from '@prisma/client';
 import { BranchTimeService } from '../../common/services/branch-time.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { EmailTemplatesService } from '../email/templates/email-templates.service';
 import { EXPORT_TYPES, isExportFormat, renderReport } from './export';
-import { REPORT_CATALOG, ReportsService } from './reports.service';
+import {
+  canViewReport,
+  REPORT_CATALOG,
+  ReportsService,
+} from './reports.service';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -73,6 +82,7 @@ export class ReportSchedulesService {
 
   async create(
     branchId: string,
+    creatorId: string,
     dto: {
       reportKey: string;
       frequency: ReportFrequency;
@@ -89,35 +99,118 @@ export class ReportSchedulesService {
     ];
     if (!recipients.length || recipients.some((r) => !EMAIL.test(r)))
       throw new BadRequestException('Enter valid recipient email addresses');
+    if (
+      !(await this.findAuthorizedCreator({
+        creatorId,
+        branchId,
+        reportKey: dto.reportKey,
+      }))
+    ) {
+      throw new BadRequestException(
+        'Assign the schedule creator to this branch before scheduling reports',
+      );
+    }
     return this.prisma.reportSchedule.create({
-      data: { branchId, ...dto, recipients },
+      data: { branchId, creatorId, ...dto, recipients },
     });
   }
 
-  async setActive(branchId: string, id: string, isActive: boolean) {
-    await this.get(branchId, id);
+  async setActive(
+    branchId: string,
+    id: string,
+    permissions: readonly string[],
+    isActive: boolean,
+  ) {
+    const schedule = await this.get(branchId, id, permissions);
+    if (isActive && !(await this.findAuthorizedCreator(schedule))) {
+      throw new BadRequestException(
+        'Schedule creator no longer has access. Recreate the schedule to resume delivery.',
+      );
+    }
     return this.prisma.reportSchedule.update({
       where: { id },
       data: { isActive },
     });
   }
 
-  async remove(branchId: string, id: string) {
-    await this.get(branchId, id);
+  async remove(branchId: string, id: string, permissions: readonly string[]) {
+    await this.get(branchId, id, permissions);
     await this.prisma.reportSchedule.delete({ where: { id } });
     return { ok: true };
   }
 
-  async get(branchId: string, id: string) {
+  private async get(
+    branchId: string,
+    id: string,
+    permissions: readonly string[],
+  ) {
     const s = await this.prisma.reportSchedule.findFirst({
       where: { id, branchId },
     });
-    if (!s) throw new NotFoundException('Schedule not found');
+    if (!s || !canViewReport(permissions, s.reportKey))
+      throw new NotFoundException('Schedule not found');
     return s;
+  }
+
+  private async findAuthorizedCreator(
+    schedule: Pick<ReportSchedule, 'creatorId' | 'branchId' | 'reportKey'>,
+  ) {
+    if (!schedule.creatorId) return null;
+    const creator = await this.prisma.user.findFirst({
+      where: {
+        id: schedule.creatorId,
+        isActive: true,
+        branches: { some: { branchId: schedule.branchId } },
+        restaurant: { branches: { some: { id: schedule.branchId } } },
+      },
+      include: permissionInclude,
+    });
+    if (!creator) return null;
+    const permissions = effectivePermissions(creator);
+    return permissionSatisfied(permissions, 'reports.access') &&
+      permissionSatisfied(permissions, 'data.export') &&
+      canViewReport(permissions, schedule.reportKey)
+      ? creator.id
+      : null;
+  }
+
+  private async assertDeliveryAuthority(schedule: ReportSchedule) {
+    if (await this.findAuthorizedCreator(schedule)) return;
+    const creator = schedule.creatorId
+      ? await this.prisma.user.findFirst({
+          where: {
+            id: schedule.creatorId,
+            restaurant: { branches: { some: { id: schedule.branchId } } },
+          },
+          select: { id: true },
+        })
+      : null;
+    const message =
+      'Schedule creator no longer has access. Recreate the schedule to resume delivery.';
+    await this.prisma.$transaction([
+      this.prisma.reportSchedule.update({
+        where: { id: schedule.id },
+        data: { isActive: false, lastError: message },
+      }),
+      this.prisma.auditLog.create({
+        data: {
+          userId: creator?.id,
+          action: 'report_schedule.delivery_denied',
+          entity: 'ReportSchedule',
+          entityId: schedule.id,
+          metadata: {
+            branchId: schedule.branchId,
+            reason: 'creator_authority_unavailable',
+          },
+        },
+      }),
+    ]);
+    throw new BadRequestException(message);
   }
 
   /** Send one schedule now (used by the cron tick and the "Send now" button). */
   async deliver(s: ReportSchedule, today: string) {
+    await this.assertDeliveryAuthority(s);
     if (!this.email.isConfigured())
       throw new BadRequestException(
         'Email is not set up: set SMTP_URL and SMTP_FROM on the server',
@@ -140,6 +233,7 @@ export class ReportSchedulesService {
       'report.from': from,
       'report.to': to,
     });
+    await this.assertDeliveryAuthority(s);
     const out = await this.email.sendEach(
       s.recipients.map((to_) => ({
         to: to_,
@@ -164,8 +258,8 @@ export class ReportSchedulesService {
     return out;
   }
 
-  async sendNow(branchId: string, id: string) {
-    const s = await this.get(branchId, id);
+  async sendNow(branchId: string, id: string, permissions: readonly string[]) {
+    const s = await this.get(branchId, id, permissions);
     const tz = await this.time.tzForBranch(branchId);
     const out = await this.deliver(s, this.localToday(tz).date);
     if ('skipped' in out)
