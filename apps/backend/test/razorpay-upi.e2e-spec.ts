@@ -355,6 +355,7 @@ describe('Razorpay UPI QR (e2e, mock server)', () => {
         where: { id: a.id },
         data: { externalId: null, status: 'CREATED' },
       });
+      await pastClose(a.id);
       await cash(orderId, 90, { overrideOpenGatewayQr: true }).expect(409);
       const duplicate = (await attempt(orderId).expect(201)).body;
       expect(duplicate).toMatchObject({
