@@ -10,6 +10,7 @@ import {
 import { Prisma, type GatewayPayment } from '@prisma/client';
 import type { CreateGatewayPaymentDto } from '@nventra/types';
 import { AuditService } from '../../audit/audit.service';
+import { lockOrders } from '../../modules/orders/order-lock';
 import { OrdersService } from '../../modules/orders/orders.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { ProviderContext } from '../providers/provider';
@@ -23,6 +24,7 @@ import {
   nextAttemptStatus,
   settlementRequest,
   toMinorUnits,
+  unsettledGatewayReservation,
   type GatewayMethod,
   type PaymentGatewayProvider,
   type PaymentStatusResult,
@@ -135,55 +137,69 @@ export class PaymentGatewayService {
     });
     if (prior) return this.replay(prior, branchId, dto);
 
-    // One payable QR per bill: a reloaded till (new key) gets the same QR
-    // back, and a different amount waits until the old QR is paid or expires.
-    const live = await this.refreshOpen(user.restaurantId, branchId, orderId);
-    const amount = await this.chargeableAmount(branchId, orderId, dto.amount);
-    if (live.length > 0) {
-      const same = live.find(
-        (a) =>
-          a.provider === gateway.key &&
-          a.method === dto.method &&
-          a.amount.equals(amount),
-      );
-      if (same) return this.view(same);
-      throw new ConflictException(
-        `A payment QR for ${live[0].amount.toFixed(2)} is still open on this bill - wait for it to be paid or to expire`,
-      );
-    }
-    let attempt: GatewayPayment;
-    try {
-      attempt = await this.prisma.gatewayPayment.create({
-        data: {
+    // Refresh may make network calls and settle money. Finish it before
+    // locking the order and re-reading the live reservations.
+    await this.refreshOpen(user.restaurantId, branchId, orderId);
+    const reservation = await this.prisma.$transaction(async (tx) => {
+      await lockOrders(tx, branchId, orderId);
+      const repeated = await tx.gatewayPayment.findUnique({
+        where: {
+          orderId_idempotencyKey: {
+            orderId,
+            idempotencyKey: dto.idempotencyKey,
+          },
+        },
+      });
+      if (repeated) return { existing: repeated };
+
+      const live = await tx.gatewayPayment.findMany({
+        where: {
           restaurantId: user.restaurantId,
           branchId,
           orderId,
-          provider: gateway.key,
-          method: dto.method,
-          amount,
-          idempotencyKey: dto.idempotencyKey,
-          createdById: user.id,
+          ...unsettledGatewayReservation(),
         },
+        orderBy: { createdAt: 'asc' },
       });
-    } catch (e) {
-      // The same key raced itself: answer with the winner.
-      if (
-        e instanceof Prisma.PrismaClientKnownRequestError &&
-        e.code === 'P2002'
-      ) {
-        const won = await this.prisma.gatewayPayment.findUniqueOrThrow({
-          where: {
-            orderId_idempotencyKey: {
-              orderId,
-              idempotencyKey: dto.idempotencyKey,
-            },
-          },
-        });
-        return this.replay(won, branchId, dto);
+      const amount = await this.chargeableAmount(
+        branchId,
+        orderId,
+        dto.amount,
+        tx,
+      );
+      if (live.length > 0) {
+        const same = live.find(
+          (attempt) =>
+            attempt.status !== 'SUCCEEDED' &&
+            attempt.provider === gateway.key &&
+            attempt.method === dto.method &&
+            attempt.amount.equals(amount),
+        );
+        if (same) return { existing: same };
+        throw new ConflictException(
+          'An online payment is still open or settling on this bill',
+        );
       }
-      throw e;
-    }
-    return this.view(await this.startAtGateway(gateway, ctx, attempt));
+      return {
+        attempt: await tx.gatewayPayment.create({
+          data: {
+            restaurantId: user.restaurantId,
+            branchId,
+            orderId,
+            provider: gateway.key,
+            method: dto.method,
+            amount,
+            idempotencyKey: dto.idempotencyKey,
+            createdById: user.id,
+          },
+        }),
+      };
+    });
+    if (reservation.existing)
+      return this.replay(reservation.existing, branchId, dto);
+    return this.view(
+      await this.startAtGateway(gateway, ctx, reservation.attempt),
+    );
   }
 
   /** The bill's payable QR, checked with the gateway first (for a reloaded till). */
@@ -254,7 +270,12 @@ export class PaymentGatewayService {
     branchId: string,
     dto: CreateGatewayPaymentDto,
   ) {
-    if (prior.branchId !== branchId || prior.provider !== dto.provider) {
+    if (
+      prior.branchId !== branchId ||
+      prior.provider !== dto.provider ||
+      prior.method !== dto.method ||
+      (dto.amount !== undefined && !prior.amount.equals(dto.amount))
+    ) {
       throw new ConflictException(
         'This idempotency key was already used for another payment',
       );
@@ -267,8 +288,9 @@ export class PaymentGatewayService {
     branchId: string,
     orderId: string,
     requested: number | undefined,
+    db: Prisma.TransactionClient,
   ): Promise<Prisma.Decimal> {
-    const order = await this.prisma.order.findFirst({
+    const order = await db.order.findFirst({
       where: { id: orderId, branchId },
       select: { status: true, acceptance: true },
     });
@@ -281,7 +303,7 @@ export class PaymentGatewayService {
         'This order has not been accepted yet - accept it before taking payment',
       );
     }
-    const bill = await this.orders.previewBill(branchId, orderId, {});
+    const bill = await this.orders.previewBill(branchId, orderId, {}, db);
     const balance = new Prisma.Decimal(bill.balanceDue).toDecimalPlaces(2);
     if (balance.lte(0)) throw new BadRequestException('Nothing left to pay');
     if (requested === undefined) return balance;
@@ -333,7 +355,7 @@ export class PaymentGatewayService {
       return this.prisma.gatewayPayment.update({
         where: { id: attempt.id },
         data: {
-          status: 'FAILED',
+          status: g.retryable ? 'CREATED' : 'FAILED',
           failureCode: g.code,
           failureMessage: g.message.slice(0, 300),
         },

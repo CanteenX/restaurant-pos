@@ -204,6 +204,20 @@ export function gatewayQrOpenSince(now = new Date()): Date {
   return new Date(now.getTime() - QR_BOUND_MS);
 }
 
+export function unsettledGatewayReservation(): Prisma.GatewayPaymentWhereInput {
+  return {
+    paymentId: null,
+    settlementError: null,
+    OR: [
+      {
+        status: { in: ['CREATED', 'PENDING'] },
+        createdAt: { gt: gatewayQrOpenSince() },
+      },
+      { status: 'SUCCEEDED' },
+    ],
+  };
+}
+
 /**
  * The status an attempt moves to when the gateway reports `incoming`, or null
  * when the report changes nothing. SUCCEEDED is final. A success reported
