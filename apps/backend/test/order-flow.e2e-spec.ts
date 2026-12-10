@@ -288,7 +288,7 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
     }
 
     const floors = (await owner.get(`/tables/floors${q}`).expect(200)).body;
-    for (const n of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']) {
+    for (const n of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I']) {
       const t = await owner
         .post(`/tables${q}`, {
           floorId: floors[0].id,
@@ -816,6 +816,25 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
       });
       expect(over.status).toBe(400);
       expect((await detail(order.id)).payments).toHaveLength(0);
+    });
+
+    it('keeps a table occupied when reservations change while a bill is open', async () => {
+      const tableId = tables.I;
+      const activeOrder = await newDineIn(tableId);
+      const reservation = await owner.post(`/reservations${q}`).send({
+        customerName: 'Table consistency fixture',
+        guestCount: 2,
+        reservedAt: new Date().toISOString(),
+        tableId,
+      }).expect(201);
+
+      expect(await tableStatus(tableId)).toBe('OCCUPIED');
+      await owner.patch(`/reservations/${reservation.body.id}/status${q}`)
+        .send({ status: 'CANCELLED' }).expect(200);
+      await owner.patch(`/tables/${tableId}/status${q}`)
+        .send({ status: 'AVAILABLE' }).expect(409);
+      expect(await tableStatus(tableId)).toBe('OCCUPIED');
+      expect((await detail(activeOrder.id)).status).toBe('OPEN');
     });
 
     it('records a part payment, locks the bill and leaves the table occupied', async () => {
