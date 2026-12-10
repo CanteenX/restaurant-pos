@@ -17,7 +17,6 @@ import type { ProviderContext } from '../providers/provider';
 import { getProvider } from '../providers/registry';
 import { decryptSecret } from '../secret-box';
 import {
-  GatewayError,
   gatewayQrPastClose,
   isPaymentGateway,
   mapGatewayError,
@@ -171,6 +170,7 @@ export class PaymentGatewayService {
         const same = live.find(
           (attempt) =>
             attempt.status !== 'SUCCEEDED' &&
+            !attempt.settlementError &&
             attempt.provider === gateway.key &&
             attempt.method === dto.method &&
             attempt.amount.equals(amount),
@@ -325,8 +325,9 @@ export class PaymentGatewayService {
     attempt: GatewayPayment,
   ): Promise<GatewayPayment> {
     const amountMinor = toMinorUnits(attempt.amount);
+    let created: Awaited<ReturnType<PaymentGatewayProvider['createPayment']>>;
     try {
-      const created = await gateway.createPayment(ctx, {
+      created = await gateway.createPayment(ctx, {
         attemptId: attempt.id,
         idempotencyKey: attempt.idempotencyKey,
         amountMinor,
@@ -334,33 +335,49 @@ export class PaymentGatewayService {
         method: attempt.method as GatewayMethod,
         description: `Order ${attempt.orderId}`,
       });
-      if (created.amountMinor !== amountMinor) {
-        throw new GatewayError(
-          'INVALID_REQUEST',
-          'The gateway reported a different amount',
-          false,
-        );
-      }
-      return await this.prisma.gatewayPayment.update({
-        where: { id: attempt.id },
-        data: {
-          externalId: created.externalId,
-          status: created.status,
-          action: created.action as unknown as Prisma.InputJsonValue,
-        },
-      });
     } catch (e) {
       const g = mapGatewayError(e);
       this.logger.warn(`gateway ${gateway.key} create failed: ${g.code}`);
-      return this.prisma.gatewayPayment.update({
-        where: { id: attempt.id },
-        data: {
-          status: g.retryable ? 'CREATED' : 'FAILED',
-          failureCode: g.code,
-          failureMessage: g.message.slice(0, 300),
-        },
+      return this.recordGatewayCreation(attempt, {
+        status: g.retryable ? 'CREATED' : 'FAILED',
+        failureCode: g.code,
+        failureMessage: g.message.slice(0, 300),
       });
     }
+    if (created.amountMinor !== amountMinor) {
+      // A remote payment resource exists. Keep the local amount reserved
+      // and retain the provider reference for reconciliation.
+      return this.recordGatewayCreation(attempt, {
+        externalId: created.externalId,
+        settlementError: 'Gateway amount must be reconciled before settlement',
+      });
+    }
+    // Persist outside the provider try/catch. A local write failure does not
+    // establish that the provider rejected the payment.
+    return this.recordGatewayCreation(attempt, {
+      externalId: created.externalId,
+      status: created.status,
+      action: created.action as unknown as Prisma.InputJsonValue,
+    });
+  }
+
+  private recordGatewayCreation(
+    attempt: GatewayPayment,
+    data: Prisma.GatewayPaymentUpdateManyMutationInput,
+  ): Promise<GatewayPayment> {
+    return this.prisma.$transaction(async (tx) => {
+      await lockOrders(tx, attempt.branchId, attempt.orderId);
+      await tx.gatewayPayment.updateMany({
+        where: {
+          id: attempt.id,
+          status: 'CREATED',
+          externalId: null,
+          paymentId: null,
+        },
+        data,
+      });
+      return tx.gatewayPayment.findUniqueOrThrow({ where: { id: attempt.id } });
+    });
   }
 
   async get(restaurantId: string, id: string) {

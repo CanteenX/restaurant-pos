@@ -2061,12 +2061,12 @@ export class OrdersService {
         orderId,
         ...unsettledGatewayReservation(),
       },
-      select: { id: true, externalId: true, status: true, amount: true },
+      select: { id: true, externalId: true, status: true, amount: true, settlementError: true },
     });
     if (live.length === 0) return null;
     if (
       live.some(
-        (attempt) => !attempt.externalId || attempt.status === 'SUCCEEDED',
+        (attempt) => !attempt.externalId || attempt.status === 'SUCCEEDED' || !!attempt.settlementError,
       )
     ) {
       throw new ConflictException(
