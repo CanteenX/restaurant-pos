@@ -1673,6 +1673,7 @@ model Order {
   items               OrderItem[]
   kots                Kot[]
   payments            Payment[]
+  checkoutAttempts    CheckoutAttemptResult[]
   gatewayPayments     GatewayPayment[]
   giftCardRedemptions GiftCardRedemption[]
   refunds             Refund[]
@@ -1877,6 +1878,18 @@ model WaitlistEntry {
 
   @@index([branchId, status])
   @@map("waitlist_entries")
+}
+
+model CheckoutAttemptResult {
+  orderId     String
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  requestId   String
+  fingerprint String
+  response    Json
+  createdAt   DateTime @default(now())
+
+  @@id([orderId, requestId])
+  @@map("checkout_attempt_results")
 }
 
 model Payment {

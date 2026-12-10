@@ -171,6 +171,40 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
     18_000,
   );
 
+  it('replays the original checkout response after later payments and rejects changed inputs', async () => {
+    const order = await orders.createOrder(BRANCH, ownerId, {
+      type: 'TAKEAWAY',
+      items: [{ menuItemId, quantity: 2, modifierIds: [] }],
+    });
+    const first = {
+      requestId: randomUUID(),
+      allowPartial: true,
+      payments: [{ method: 'CARD', amount: 120 }],
+    };
+    const original = await cashier
+      .post(`/orders/${order.id}/checkout${q}`, first)
+      .expect(201);
+    await cashier
+      .post(`/orders/${order.id}/checkout${q}`, {
+        requestId: randomUUID(),
+        payments: [{ method: 'CASH', amount: 80 }],
+      })
+      .expect(201);
+    const replay = await cashier
+      .post(`/orders/${order.id}/checkout${q}`, first)
+      .expect(201);
+    expect(replay.body).toEqual(original.body);
+    await cashier
+      .post(`/orders/${order.id}/checkout${q}`, {
+        ...first,
+        payments: [{ method: 'CARD', amount: 100 }],
+      })
+      .expect(409);
+    expect(await prisma.payment.count({ where: { orderId: order.id } })).toBe(
+      2,
+    );
+  });
+
   const detail = async (id: string) =>
     (await owner.get(`/orders/${id}${q}`).expect(200)).body;
   const tableStatus = async (id: string) => {
