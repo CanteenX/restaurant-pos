@@ -147,14 +147,28 @@ test('rejects a downgrade from an immutable pinned image source', async () => {
   assert.ok(!fd.log.some(entry => entry.startsWith('POST /images/create') || entry.includes('/stop')));
 });
 
-test('compares release components numerically and accepts development tags', async () => {
+test('compares release components numerically', async () => {
   const fd = fakeDocker({ images: [`${B}:1.10.0`, `${W}:1.10.0`] });
   fd.add('app-backend', `${B}:1.9.0`);
-  fd.add('app-web', `${W}:dev`);
+  fd.add('app-web', `${W}:1.9.0`);
   const up = createUpdater({ docker: fd.docker, targets: ['app-backend', 'app-web'], ...fast });
   await up.run('1.10.0');
   assert.equal(up.status.state, 'done', up.status.error);
 });
+
+for (const tag of ['latest', 'dev']) {
+  test(`refuses an update from ${tag} before pulling or stopping any target`, async () => {
+    const fd = fakeDocker({ images: [`${B}:1.10.0`, `${W}:1.10.0`] });
+    fd.add('app-backend', `${B}:1.9.0`);
+    fd.add('app-web', `${W}:${tag}`);
+    const up = createUpdater({ docker: fd.docker, targets: ['app-backend', 'app-web'], ...fast });
+    await up.run('1.10.0');
+    assert.equal(up.status.state, 'error');
+    assert.match(up.status.error, /cannot verify.*version/i);
+    assert.ok(!fd.log.some(entry => entry.startsWith('POST /images/create') || entry.includes('/stop')));
+    assert.ok(fd.running('app-backend') && fd.running('app-web'));
+  });
+}
 
 test('compares large numeric components without rounding and handles equal releases', async () => {
   const fd = fakeDocker();
