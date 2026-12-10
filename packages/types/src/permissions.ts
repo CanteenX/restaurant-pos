@@ -40,6 +40,7 @@ export const PERMISSIONS = [
   { key: "delivery.manage", label: "Manage Deliveries", category: "Delivery" },
   { key: "delivery.rider", label: "Use the Rider App (own deliveries)", category: "Delivery" },
   { key: "staff.manage", label: "Manage Staff Schedules, Leave & Payroll", category: "Staff" },
+  { key: "accounting.daybook.view", label: "View Accounting Day Book", category: "Accounting" },
   { key: "accounting.manage", label: "Manage Accounting", category: "Accounting" },
   { key: "expenses.approve", label: "Approve Expenses Above the Threshold", category: "Accounting" },
   { key: "petty_cash.manage", label: "Manage Petty Cash", category: "Accounting" },

@@ -75,3 +75,24 @@ export function localMinuteAndDay(instant: Date, tz: string) {
     day: days.indexOf(get('weekday')),
   };
 }
+
+export function businessDayBoundary(day: string, timezone: string): Date {
+  const candidate = +zonedDayStart(day, timezone);
+  if (
+    localDate(new Date(candidate), timezone) === day &&
+    localDate(new Date(candidate - 1), timezone) < day
+  ) {
+    return new Date(candidate);
+  }
+  // Some zones advance at midnight or skip an entire date. Locate the
+  // first observable instant at or after that date instead of using a
+  // nonexistent local midnight.
+  let before = candidate - 2 * 86_400_000;
+  let after = candidate + 2 * 86_400_000;
+  while (after - before > 1) {
+    const middle = Math.floor((before + after) / 2);
+    if (localDate(new Date(middle), timezone) < day) before = middle;
+    else after = middle;
+  }
+  return new Date(after);
+}
