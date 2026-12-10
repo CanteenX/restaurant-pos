@@ -8,6 +8,7 @@ import type { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { BranchTimeService } from '../src/common/services/branch-time.service';
 import { AccountingModule } from '../src/modules/accounting/accounting.module';
+import { PermissionsSyncService } from '../src/permissions/permissions-sync.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 const path = '/api/v1/accounting/day-book';
@@ -60,6 +61,23 @@ describe('accounting day book (PostgreSQL)', () => {
     restaurantId = owner.restaurantId;
     branchId = (await db.branch.findFirstOrThrow({ where: { restaurantId } }))
       .id;
+    const dayBookPermission = await db.permission.findUniqueOrThrow({
+      where: { key: 'accounting.daybook.view' },
+    });
+    const ownerQuery = { branchId, from: day, to: day };
+    await main.get(path).query(ownerQuery).expect(403);
+    await app.get(PermissionsSyncService).sync();
+    const defaultRoleGrants = await db.rolePermission.count({
+      where: {
+        permissionId: dayBookPermission.id,
+        role: { restaurantId, name: { in: ['OWNER', 'ADMINISTRATOR'] } },
+      },
+    });
+    expect(defaultRoleGrants).toBe(0);
+    await main.get(path).query(ownerQuery).expect(403);
+    await db.userPermissionOverride.create({
+      data: { userId: mainId, permissionId: dayBookPermission.id, effect: 'GRANT' },
+    });
     siblingId = (
       await db.branch.create({ data: { restaurantId, name: 'Other branch' } })
     ).id;

@@ -57,6 +57,13 @@ describe('Control permission registry', () => {
     expect(permissionSatisfied(['menu.manage'], 'menu.view')).toBe(true);
   });
 
+  it('requires an explicit Day Book grant for every default role', () => {
+    expect(EXPLICIT_GRANT_PERMISSIONS.has('accounting.daybook.view')).toBe(true);
+    for (const keys of Object.values(DEFAULT_ROLE_PERMISSIONS)) {
+      expect(keys).not.toContain('accounting.daybook.view');
+    }
+  });
+
   it('keeps roles out of code: no preset catalog is exported', () => {
     expect('CONTROL_ROLE_PRESETS' in types).toBe(false);
   });
