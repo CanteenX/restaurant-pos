@@ -302,6 +302,7 @@ model RolePermission {
 }
 
 model User {
+  createdReportSchedules ReportSchedule[]
   id           String     @id @default(cuid())
   restaurantId String
   restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
@@ -2589,6 +2590,8 @@ enum ReportFrequency {
 // operator's own SMTP server. Daily = yesterday, weekly = previous 7 days,
 // monthly = previous calendar month.
 model ReportSchedule {
+  creatorId String?
+  creator   User? @relation(fields: [creatorId], references: [id], onDelete: SetNull)
   id       String @id @default(cuid())
   branchId String
   branch   Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
@@ -2603,6 +2606,7 @@ model ReportSchedule {
   createdAt  DateTime        @default(now())
 
   @@index([branchId])
+  @@index([creatorId])
   @@map("report_schedules")
 }
 
