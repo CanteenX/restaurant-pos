@@ -669,21 +669,22 @@ export class OrdersService {
   }
 
   async acceptOrder(branchId: string, orderId: string, userId: string) {
-    const order = await this.prisma.order.findFirst({
-      where: { id: orderId, branchId },
-      include: { items: true },
-    });
-    if (!order) throw new NotFoundException('Order not found');
-    if (order.status !== 'OPEN' || order.acceptance !== 'PENDING') {
-      throw new ConflictException(
-        order.acceptance === 'ACCEPTED'
-          ? 'This order was already accepted'
-          : order.acceptance === 'REJECTED' || order.status === 'CANCELLED'
-            ? 'This order was already declined or cancelled'
-            : 'This order is not waiting for acceptance',
-      );
-    }
-    await this.prisma.$transaction(async (tx) => {
+    const order = await this.prisma.$transaction(async (tx) => {
+      await lockOrders(tx, branchId, orderId);
+      const order = await tx.order.findFirst({
+        where: { id: orderId, branchId },
+        include: { items: true },
+      });
+      if (!order) throw new NotFoundException('Order not found');
+      if (order.status !== 'OPEN' || order.acceptance !== 'PENDING') {
+        throw new ConflictException(
+          order.acceptance === 'ACCEPTED'
+            ? 'This order was already accepted'
+            : order.acceptance === 'REJECTED' || order.status === 'CANCELLED'
+              ? 'This order was already declined or cancelled'
+              : 'This order is not waiting for acceptance',
+        );
+      }
       // Compare-and-set: two staff tapping Accept at once (or a double tap)
       // must not both pass, or the kitchen would get the tickets twice.
       const flipped = await tx.order.updateMany({
@@ -703,6 +704,7 @@ export class OrdersService {
       if (!this.isDeferred(order.scheduledFor ?? undefined)) {
         await this.generateKots(tx, orderId, branchId, order.items);
       }
+      return order;
     });
     this.realtime.emitToBranch(branchId, 'order.updated', {
       id: orderId,
