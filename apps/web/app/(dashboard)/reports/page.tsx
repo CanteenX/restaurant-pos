@@ -14,6 +14,7 @@ import { useI18n } from "@/lib/i18n/context";
 import { cn } from "@/lib/utils";
 import { DayHourHeatmap, TableHeatmap } from "@/components/reports/heatmap";
 import { PriceVarianceTable } from "@/components/reports/price-variance-table";
+import { DayBookPanel } from "@/components/reports/day-book-panel";
 import { BillSearchPanel } from "@/components/reports/bill-search-panel";
 import { SchedulesPanel } from "@/components/reports/schedules-panel";
 
@@ -38,8 +39,10 @@ export default function ReportsPage() {
   const canExport = hasPermission(me?.user, "data.export");
   const canReadBills = (["reports.access", "dashboard.sales.view", "reports.bills.read"] as const)
     .every((permission) => hasPermission(me?.user, permission));
-  const [showBills, setShowBills] = useState(false);
-  const viewingBills = showBills && canReadBills && !!branchId;
+  const canReadDayBook = hasPermission(me?.user, "reports.access") && hasPermission(me?.user, "accounting.daybook.view");
+  const [view, setView] = useState<"report" | "bills" | "dayBook">("report");
+  const viewingBills = view === "bills" && canReadBills && !!branchId;
+  const viewingDayBook = view === "dayBook" && canReadDayBook && !!branchId;
   const [key, setKey] = useState("sales-daily");
   const [range, setRange] = useState(() => ({
     from: iso(new Date(Date.now() - 29 * 86_400_000)),
@@ -54,7 +57,7 @@ export default function ReportsPage() {
   const { data, isLoading, error } = useQuery({
     queryKey: ["reports", key, branchId, range.from, range.to],
     queryFn: () => api.get<ReportResult>(`/reports/${key}?${qs}`),
-    enabled: !!branchId && range.from <= range.to && !viewingBills,
+    enabled: !!branchId && range.from <= range.to && !viewingBills && !viewingDayBook,
     retry: false,
   });
 
@@ -70,7 +73,9 @@ export default function ReportsPage() {
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
         <nav className="flex flex-col gap-4 print:hidden" aria-label={t("reports.title")}>
           {canReadBills && <Button type="button" variant={viewingBills ? "default" : "outline"}
-            aria-pressed={viewingBills} onClick={() => setShowBills(true)}>{t("reports.bills.title")}</Button>}
+            aria-pressed={viewingBills} onClick={() => setView("bills")}>{t("reports.bills.title")}</Button>}
+          {canReadDayBook && <Button type="button" variant={viewingDayBook ? "default" : "outline"}
+            aria-pressed={viewingDayBook} onClick={() => setView("dayBook")}>{t("dayBook.title")}</Button>}
           {groups.map((g) => (
             <div key={g} className="flex flex-col gap-1">
               <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{g}</p>
@@ -80,10 +85,10 @@ export default function ReportsPage() {
                   <button
                     key={c.key}
                     type="button"
-                    onClick={() => { setShowBills(false); setKey(c.key); }}
+                    onClick={() => { setView("report"); setKey(c.key); }}
                     className={cn(
                       "rounded-lg px-3 py-1.5 text-left text-sm transition-colors",
-                      !viewingBills && key === c.key ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-secondary",
+                      !viewingBills && !viewingDayBook && key === c.key ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-secondary",
                     )}
                   >
                     {c.title}
@@ -93,7 +98,10 @@ export default function ReportsPage() {
           ))}
         </nav>
 
-        {viewingBills && branchId && me?.user ?
+        {viewingDayBook && branchId && me?.user ?
+          <DayBookPanel key={JSON.stringify([me.user.id, branchId])} branchId={branchId} userId={me.user.id}
+            canExport={canExport} canViewOrders={hasPermission(me.user, "orders.create")} /> :
+          viewingBills && branchId && me?.user ?
           <BillSearchPanel key={JSON.stringify([me.user.id, branchId])} branchId={branchId} userId={me.user.id} /> :
         <div className="flex min-w-0 flex-col gap-4">
           <div className="flex flex-wrap items-center gap-2 print:hidden">

@@ -34,3 +34,5 @@ export { controlStaffId as controlResourceId, controlStaffPage as controlCursorP
 export * from "./control-business";
 export { servicePlanDates, servicePlanKey, servicePlanOperation, servicePlanPage } from './control-service-plan';
 export { ticketListPage, ticketMessagePage, ticketNote, ticketPatch } from './control-ticket';
+
+export * from "./day-book";
