@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-member-access -- supertest bodies are untyped by design */
 // Local (folder / USB / NAS) scheduled backups, issue #29, against a real
 // Postgres and the real pg_dump/tar binaries (pg_dump client must be >= the
@@ -61,6 +62,7 @@ run('Local scheduled backups (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     await prisma.localBackupConfig.deleteMany({});
     owner = request.agent(app.getHttpServer());

@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 // Privilege ceiling (#229): nobody may create, edit, assign, delete or reset an
 // account or role holding more access than they do, and only an OWNER may
 // touch an OWNER. Runs against any migrated Postgres; builds and removes its
@@ -93,6 +94,7 @@ describe('Privilege ceiling (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
 
     const restaurant = await prisma.restaurant.create({

@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument -- supertest bodies and jest mock calls are untyped by design */
 // Kiosk end-to-end API test against a REAL, migrated + seeded Postgres.
 // Opt-in so a plain `npm run test:e2e` never needs a database:
@@ -38,6 +39,7 @@ run('Kiosk API (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     owner = request.agent(app.getHttpServer());
     await owner
       .post('/api/v1/auth/login')

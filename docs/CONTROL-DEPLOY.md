@@ -500,7 +500,7 @@ chat, tickets or the repo.
    - `PGSSLMODE` is missing or weaker than `require` (`disable` is accepted
      only for a local rehearsal database on `localhost`).
 4. **Render.** New Blueprint from `deploy/control/render.yaml`. It creates only
-   `nventra-control` (free plan, Singapore, manual deploys) and generates
+   `nventra-control` (free plan, Singapore, manual deploys from the `staging` branch, so Control ships independently of POS releases on `master`) and generates
    `CONTROL_PROXY_SECRET`; `CONTROL_EDGE=render` and
    `CONTROL_REQUIRE_PROXY_SECRET=true` are preset (leave both). When asked,
    enter, as dashboard values only:

@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-member-access -- supertest bodies are untyped by design */
 // PIN quick-switch login against a real, migrated Postgres. Self-contained:
 // creates its own restaurant, role and user, and removes them afterwards.
@@ -58,6 +59,7 @@ describe('PIN login (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
 
     const restaurant = await prisma.restaurant.create({

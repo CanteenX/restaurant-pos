@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 // Role-permission policy end-to-end against a REAL, migrated + seeded Postgres.
 //   PERMISSIONS_E2E=1 DATABASE_URL=... JWT_SECRET=x npm run test:e2e -- permissions
 // Creates one throw-away staff login per role under the seeded demo restaurant.
@@ -50,6 +51,7 @@ run('Role permissions (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
 
     const owner = request.agent(app.getHttpServer());
     await owner

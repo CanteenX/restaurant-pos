@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- supertest bodies are untyped by design */
 // Table switching, cancellation, bill edits and kitchen-ticket printing,
 // end to end against a REAL, migrated + seeded Postgres. Opt-in:
@@ -110,6 +111,7 @@ run('Orders: tables, cancel, bill edits, KOT printing (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
 
     owner = request.agent(app.getHttpServer());
     await owner

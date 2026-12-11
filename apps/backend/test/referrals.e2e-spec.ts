@@ -1,3 +1,5 @@
+import { holdLocks, lockRows, waitQueued } from './lock-barrier';
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- supertest bodies are untyped by design */
 // Referral rewards: attribution, one-time payout after the first PAID purchase, point value, safety.
 //   REFERRALS_E2E=1 DATABASE_URL=... JWT_SECRET=x npx jest --config ./test/jest-e2e.json --runInBand referrals
@@ -83,6 +85,7 @@ run('Referral rewards (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api');
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     referralsSvc = app.get(ReferralsService);
     owner = request.agent(app.getHttpServer());
@@ -305,6 +308,118 @@ run('Referral rewards (e2e)', () => {
     });
     expect(redeem.delta).toBe(-15);
   });
+
+  it('concurrent checkouts debit only the points applied to each bill', async () => {
+    const guest = phone(29);
+    const orders = [
+      await place(guest).expect(201),
+      await place(guest).expect(201),
+    ];
+    const customer = await prisma.customer.findFirstOrThrow({
+      where: { branchId: BRANCH, phone: guest },
+    });
+    await prisma.customer.update({
+      where: { id: customer.id },
+      data: { loyaltyPoints: 10000 },
+    });
+    const requested = 5000;
+    const adjustments = { loyaltyPointsToRedeem: requested, tipAmount: 10 };
+    const bills: Awaited<ReturnType<typeof preview>>[] = [];
+    for (const { body } of orders) {
+      await accept(body.id);
+      bills.push(await preview(body.id, adjustments));
+    }
+    const applied = bills.map((bill) =>
+      Math.round(Number(bill.loyaltyDiscountAmount) * 10),
+    );
+    expect(applied.every((amount) => amount > 0 && amount < requested)).toBe(
+      true,
+    );
+
+    const holder = await holdLocks(
+      prisma,
+      lockRows('customers', [customer.id]),
+    );
+    const payments = orders.map(({ body }, i) =>
+      owner
+        .post(`/api/v1/orders/${body.id}/checkout${q}`)
+        .send({
+          ...adjustments,
+          payments: [{ method: 'CASH', amount: Number(bills[i].totalDue) }],
+        })
+        .then((response) => response),
+    );
+    try {
+      expect(await waitQueued(prisma, holder.pid, 2)).toBe(2);
+    } finally {
+      await holder.release();
+    }
+    for (const [i, payment] of (await Promise.all(payments)).entries()) {
+      expect(payment.status).toBe(201);
+      const orderId = orders[i].body.id;
+      const posted = await prisma.order.findUniqueOrThrow({
+        where: { id: orderId },
+      });
+      expect(posted.loyaltyPointsRedeemed).toBe(applied[i]);
+      const ledger = await prisma.pointsLedger.findFirstOrThrow({
+        where: { orderId, reason: 'REDEEM' },
+      });
+      expect(ledger.delta).toBe(-applied[i]);
+    }
+    expect(await points(guest)).toBe(
+      10000 - applied.reduce((sum, value) => sum + value, 0),
+    );
+  });
+
+  it.each([
+    { value: 0, expectedPoints: 0, expectedDiscount: 0, suffix: 30 },
+    { value: 0.07, expectedPoints: 3857, expectedDiscount: 269.99, suffix: 31 },
+  ])(
+    'redeems $expectedPoints whole points at a point value of $value',
+    async ({ value, expectedPoints, expectedDiscount, suffix }) => {
+      const guest = phone(suffix);
+      const { body: order } = await place(guest).expect(201);
+      await accept(order.id);
+      const customer = await prisma.customer.findFirstOrThrow({
+        where: { branchId: BRANCH, phone: guest },
+      });
+      await prisma.customer.update({
+        where: { id: customer.id },
+        data: { loyaltyPoints: 5000 },
+      });
+      const previous = await prisma.restaurant.findUniqueOrThrow({
+        where: { id: restaurantId },
+      });
+      await prisma.restaurant.update({
+        where: { id: restaurantId },
+        data: { loyaltyPointValue: value },
+      });
+      try {
+        const adjustments = { loyaltyPointsToRedeem: 5000, tipAmount: 10 };
+        const bill = await preview(order.id, adjustments);
+        expect(Number(bill.loyaltyDiscountAmount)).toBe(expectedDiscount);
+        await owner
+          .post(`/api/v1/orders/${order.id}/checkout${q}`)
+          .send({
+            ...adjustments,
+            payments: [{ method: 'CASH', amount: Number(bill.totalDue) }],
+          })
+          .expect(201);
+        expect(await points(guest)).toBe(5000 - expectedPoints);
+        const ledger = await prisma.pointsLedger.findMany({
+          where: { orderId: order.id, reason: 'REDEEM' },
+        });
+        expect(ledger.map(({ delta }) => delta)).toEqual(
+          expectedPoints ? [-expectedPoints] : [],
+        );
+      } finally {
+        await prisma.restaurant.update({
+          where: { id: restaurantId },
+          data: { loyaltyPointValue: previous.loyaltyPointValue },
+        });
+      }
+    },
+  );
 
   it('cannot redeem points it does not have', async () => {
     const o = await place(phone(8), { redeemPoints: 500 }).expect(201);

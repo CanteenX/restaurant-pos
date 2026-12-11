@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- supertest bodies are untyped by design */
 // Opt-in (needs a migrated + seeded database):
 //   STOCK_ALERTS_E2E=1 DATABASE_URL=... JWT_SECRET=x pnpm test:e2e -- stock-alerts
@@ -30,6 +31,7 @@ run('Stock alerts (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     alerts = app.get(StockAlertsService);
     owner = request.agent(app.getHttpServer());
