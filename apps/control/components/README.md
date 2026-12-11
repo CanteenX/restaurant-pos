@@ -81,6 +81,13 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
   confirmLabel="Confirm suspension" destructive busy={busy} onConfirm={suspend} />
 ```
 
-`components/patterns.test.cjs` (run by `pnpm --filter @nventra/control test`) checks the
-accessible contract of these patterns. Components import each other with relative paths so
-that test can load them with plain Node.
+## Tests
+
+- `components/patterns.test.cjs` (run by `pnpm --filter @nventra/control test`) server-renders
+  the patterns and checks their accessible contract. `test-render.cjs` lets plain Node load
+  `.tsx` files and resolves the `@/` alias, so always import with `@/…` (as in `apps/web`).
+- Interaction (focus return, Escape, busy dialog, password toggle) runs in a real browser:
+  `e2e/control/ui-components.spec.ts` drives `app/ui-fixtures/page.fixture.tsx`. That page is
+  routed only when `CONTROL_UI_FIXTURES=1` adds the `fixture.tsx` page extension
+  (`next.config.mjs`, set by `e2e/control-qa.sh`), so production builds never contain it.
+  Add a fixture there when you add an interactive shared component.

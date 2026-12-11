@@ -2,14 +2,17 @@
 
 import * as React from "react"
 
-import { Button } from "./ui/button"
+import { Button } from "@/components/ui/button"
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-} from "./ui/dialog"
+} from "@/components/ui/dialog"
 
 // Modal confirmation for destructive or account-changing actions. Controlled:
 // the screen keeps its own "which action is pending" state and busy flag.
-// Pass the exact confirm button name existing tests click (e.g. "Confirm suspension").
+// Base UI mounts/unmounts the popup (keeping the exit animation) and returns
+// focus to the element that had it before opening. While `busy`, Escape,
+// outside clicks and both buttons are inert. Pass the exact confirm button
+// name existing tests click (e.g. "Confirm suspension").
 export function ConfirmDialog({ open, onOpenChange, title, description, confirmLabel, cancelLabel = "Cancel",
   onConfirm, busy = false, destructive = false, children }: {
   open: boolean
@@ -23,7 +26,6 @@ export function ConfirmDialog({ open, onOpenChange, title, description, confirmL
   destructive?: boolean
   children?: React.ReactNode
 }) {
-  if (!open) return null
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next) }}>
       <DialogContent showCloseButton={false} className="sm:max-w-md">

@@ -3,11 +3,12 @@
 import * as React from "react"
 import { EyeIcon, EyeOffIcon } from "lucide-react"
 
-import { cn } from "../../lib/utils"
-import { Input } from "./input"
+import { cn } from "@/lib/utils"
+import { Input } from "@/components/ui/input"
 
 // Password field with a show/hide toggle. The toggle is a real button outside
 // the field's label, so the field's accessible name stays exactly its label.
+// Toggle semantics: fixed name "Show password" + aria-pressed (on = visible).
 function PasswordInput({
   className,
   ...props
@@ -28,7 +29,7 @@ function PasswordInput({
         data-slot="password-toggle"
         onClick={() => setVisible((value) => !value)}
         onMouseDown={(event) => event.preventDefault()}
-        aria-label={visible ? "Hide password" : "Show password"}
+        aria-label="Show password"
         aria-pressed={visible}
         disabled={props.disabled}
         className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-lg text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-3 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50"

@@ -3,16 +3,7 @@
 // the e2e suites rely on (labels, regions, roles, exact visible text).
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { readFileSync } = require('node:fs');
-const ts = require('typescript');
-require.extensions['.tsx'] = (module, path) => module._compile(ts.transpileModule(readFileSync(path, 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
-}).outputText, path);
-require.extensions['.ts'] = require.extensions['.tsx'];
-const React = require('react');
-const { renderToStaticMarkup } = require('react-dom/server');
-const h = React.createElement;
-const render = (element) => renderToStaticMarkup(element);
+const { h, render } = require('../test-render.cjs');
 
 test('FormField labels its control by exact text and links hint and error outside the label', () => {
   const { FormField } = require('./form-field.tsx');
@@ -104,4 +95,5 @@ test('ConfirmDialog closed renders nothing into the page', () => {
   const { ConfirmDialog } = require('./confirm-dialog.tsx');
   const html = render(h(ConfirmDialog, { open: false, onOpenChange() {}, title: 'Delete role?', confirmLabel: 'Confirm', onConfirm() {} }));
   assert.equal(html, '');
+  // Open state, focus return, Escape and busy are covered in the browser by e2e/control/ui-components.spec.ts.
 });

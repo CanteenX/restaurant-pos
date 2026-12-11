@@ -1,7 +1,7 @@
 import * as React from "react"
 import { ChevronDownIcon } from "lucide-react"
 
-import { cn } from "../../lib/utils"
+import { cn } from "@/lib/utils"
 
 // A styled native <select>. Prefer it over a custom listbox in Control: it keeps
 // the `combobox` role, works with Playwright's selectOption, submits through

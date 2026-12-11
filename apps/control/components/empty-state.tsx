@@ -1,7 +1,7 @@
 import * as React from "react"
 import { InboxIcon } from "lucide-react"
 
-import { cn } from "../lib/utils"
+import { cn } from "@/lib/utils"
 
 // Shown when a list or table has no rows. Keep `title` identical to the old
 // empty-state sentence (tests read it, e.g. "No tickets found.").

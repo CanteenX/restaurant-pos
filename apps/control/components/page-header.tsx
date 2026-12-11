@@ -1,6 +1,6 @@
 import * as React from "react"
 
-import { cn } from "../lib/utils"
+import { cn } from "@/lib/utils"
 
 // The top of every staff or portal screen: one h1, an optional one-line
 // description, and right-aligned actions that wrap below on small screens.
