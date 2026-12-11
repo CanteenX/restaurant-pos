@@ -3,9 +3,9 @@
 // except 127.0.0.1:1 (closed), which must fail before anything is changed.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { platform, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -42,12 +42,28 @@ function envFile(vars, { mode = 0o600, raw } = {}) {
   return file;
 }
 
-/** A shim directory with fake psql/node that answer --version and log every other call's argv. */
-function shims({ psqlVersion = '16.4', nodeVersion, psqlMissing = false, psqlSucceeds = false } = {}) {
+// The scripts run with PATH set to ONE directory holding symlinks to the few
+// system tools they use plus the fakes, so a runner's real /usr/bin/psql (Ubuntu
+// ships one) can never stand in for a "missing" or old psql.
+const SYSTEM_TOOLS = ['sh', 'env', 'dirname', 'ls', 'cut', 'tr', 'sed', 'uname', 'cat'];
+const toolPath = (name) => spawnSync('/bin/sh', ['-c', `command -v ${name}`],
+  { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } }).stdout.trim();
+const SYSTEM_TOOL_PATHS = Object.fromEntries(SYSTEM_TOOLS.map((name) => [name, toolPath(name)]));
+
+/**
+ * A hermetic PATH directory: system tools, the real node (or a fake answering
+ * --version), and a fake psql that answers --version and logs every other
+ * call's argv and environment (or a symlink to a real psql, or no psql).
+ */
+function shims({ psqlVersion = '16.4', nodeVersion, psqlMissing = false, psqlSucceeds = false, realPsql } = {}) {
   const dir = mkdtempSync(join(work, 'bin-'));
+  for (const [name, target] of Object.entries(SYSTEM_TOOL_PATHS)) symlinkSync(target, join(dir, name));
+  if (nodeVersion) writeFileSync(join(dir, 'node'), `#!/bin/sh\necho ${nodeVersion}\n`, { mode: 0o755 });
+  else symlinkSync(process.execPath, join(dir, 'node'));
   const log = join(dir, 'calls.log');
   const envLog = join(dir, 'env.log');
-  if (!psqlMissing) {
+  if (realPsql) symlinkSync(realPsql, join(dir, 'psql'));
+  else if (!psqlMissing) {
     writeFileSync(join(dir, 'psql'), `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "psql (PostgreSQL) ${psqlVersion}"; exit 0; fi
 printf '%s\\n' "psql $*" >> '${log}'
@@ -56,17 +72,15 @@ cat > /dev/null
 ${psqlSucceeds ? 'exit 0' : 'echo "psql: error: fake shim refuses to connect" >&2; exit 2'}
 `, { mode: 0o755 });
   }
-  if (nodeVersion) writeFileSync(join(dir, 'node'), `#!/bin/sh\necho ${nodeVersion}\n`, { mode: 0o755 });
   return { dir, log, envLog };
 }
 
 function run(args, { bin, env = {} } = {}) {
-  const path = [bin?.dir, dirname(process.execPath), '/usr/bin', '/bin'].filter(Boolean).join(':');
-  const result = spawnSync('sh', [SCRIPT, ...args], {
+  const result = spawnSync(SYSTEM_TOOL_PATHS.sh, [SCRIPT, ...args], {
     cwd: work,
     encoding: 'utf8',
     timeout: 60_000,
-    env: { PATH: path, HOME: work, ...env },
+    env: { HOME: work, ...env, PATH: (bin ?? shims()).dir },
   });
   return { ...result, out: `${result.stdout}${result.stderr}` };
 }
@@ -161,7 +175,10 @@ test('refuses psql older than 16, a missing psql and node older than 22', () => 
   assert.notEqual(oldPsql.status, 0);
   assert.match(oldPsql.out, /psql 16 or newer/);
 
-  const noPsql = run([envFile(BASE), '--check'], { bin: shims({ psqlMissing: true }) });
+  const noPsqlBin = shims({ psqlMissing: true });
+  const visible = spawnSync(SYSTEM_TOOL_PATHS.sh, ['-c', 'command -v psql'], { env: { PATH: noPsqlBin.dir } });
+  assert.notEqual(visible.status, 0, 'the test PATH must not expose a system psql');
+  const noPsql = run([envFile(BASE), '--check'], { bin: noPsqlBin, env: { PATH: '/usr/bin:/bin:/opt/homebrew/bin' } });
   assert.notEqual(noPsql.status, 0);
   assert.match(noPsql.out, /psql 16 or newer/);
 
@@ -203,7 +220,8 @@ test('real psql against a closed port fails cleanly without leaking a secret', (
   const probe = spawnSync('psql', ['--version'], { encoding: 'utf8' });
   const major = Number(/PostgreSQL\)\s+(\d+)/.exec(probe.stdout ?? '')?.[1]);
   if (!(major >= 16) || !existsSync(PRISMA_BIN)) return t.skip('needs psql 16+ and pnpm install');
-  const real = { dir: dirname(spawnSync('sh', ['-c', 'command -v psql'], { encoding: 'utf8' }).stdout.trim()) };
+  const realPath = spawnSync('/bin/sh', ['-c', 'command -v psql'], { encoding: 'utf8' }).stdout.trim();
+  const real = shims({ realPsql: realPath });
   const r = run([envFile({ ...BASE, PGHOST: '127.0.0.1', PGPORT: '1', PGSSLMODE: 'disable' })], { bin: real });
   assert.notEqual(r.status, 0);
   assert.ok(!r.out.includes('bootstrap: done'));
@@ -330,9 +348,9 @@ function runBootstrap(vars, args = []) {
   writeFileSync(join(dir, 'node_modules/.bin/prisma'),
     `#!/bin/sh\nprintf '%s\\n' "$CONTROL_DATABASE_URL" > '${urlLog}'\n`, { mode: 0o755 });
   const bin = shims({ psqlSucceeds: true });
-  const r = spawnSync('sh', [BOOTSTRAP, ...args], {
+  const r = spawnSync(SYSTEM_TOOL_PATHS.sh, [BOOTSTRAP, ...args], {
     cwd: dir, encoding: 'utf8', timeout: 30_000,
-    env: { PATH: [bin.dir, dirname(process.execPath), '/usr/bin', '/bin'].join(':'), CONTROL_OPERATOR_DIR: ops, ...vars },
+    env: { PATH: bin.dir, CONTROL_OPERATOR_DIR: ops, ...vars },
   });
   return { ...r, out: `${r.stdout}${r.stderr}`, bin, url: existsSync(urlLog) ? readFileSync(urlLog, 'utf8').trim() : null };
 }
