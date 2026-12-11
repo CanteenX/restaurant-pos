@@ -12,6 +12,7 @@ import { AppModule } from './../src/app.module';
 import { PaymentGatewayService } from './../src/integration-hub/payments/payment-gateway.service';
 import { IntegrationsService } from './../src/integrations/integrations.service';
 import { DeliveryService } from './../src/modules/delivery/delivery.service';
+import { TransfersService } from './../src/modules/inventory/transfers.service';
 import { OrdersService } from './../src/modules/orders/orders.service';
 import { WaitlistService } from './../src/modules/waitlist/waitlist.service';
 import { PrismaService } from './../src/prisma/prisma.service';
@@ -529,6 +530,42 @@ run('Order lock writer races (e2e)', () => {
       expect(statuses(settled)).toEqual(['fulfilled', 'rejected']);
       const items = await prisma.orderItem.count({ where: { orderId: a.id } });
       expect(items).toBe(2);
+    },
+    TEST_MS,
+  );
+  it(
+    'opposite-direction stock transfers between two branches never deadlock',
+    async () => {
+      const transfers = app.get(TransfersService);
+      const other = await prisma.branch.create({
+        data: { restaurantId, name: `Race branch ${tag}` },
+      });
+      const name = `Race flour ${tag}`;
+      const [here, there] = await Promise.all(
+        [BRANCH, other.id].map((branchId) =>
+          prisma.ingredient.create({
+            data: { branchId, name, unit: 'KG', currentStock: 10 },
+          }),
+        ),
+      );
+      // Both transfers queue on their source rows; released together, each
+      // then needed the other's source as its destination.
+      const settled = await raceBehind(lockRows('ingredients', [here.id, there.id]), [
+        () =>
+          transfers.transfer(restaurantId, ownerId, BRANCH, {
+            toBranchId: other.id,
+            ingredientId: here.id,
+            quantity: 1,
+          }),
+        () =>
+          transfers.transfer(restaurantId, ownerId, other.id, {
+            toBranchId: BRANCH,
+            ingredientId: there.id,
+            quantity: 1,
+          }),
+      ]);
+      expect(reasons(settled).filter(isDeadlock)).toEqual([]);
+      expect(statuses(settled)).toEqual(['fulfilled', 'fulfilled']);
     },
     TEST_MS,
   );
