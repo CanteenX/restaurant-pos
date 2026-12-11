@@ -1,0 +1,230 @@
+name: Control stack
+
+# Builds the COMMITTED Control Center Dockerfiles, brings the deploy stack up
+# and proves it: migrate exits 0, health is 200 through the web proxy, only the
+# loopback web port is published, and ops provisioning works once and is
+# refused on repeat. Separate from ci.yml so it never slows ci-gate. All
+# secrets are throwaway and generated at run time.
+
+on:
+  pull_request:
+    paths: &control-paths
+      - "apps/control/**"
+      - "apps/control-api/**"
+      - "deploy/control/**"
+      - "packages/types/**"
+      - ".github/workflows/control-stack.yml"
+  push:
+    paths: *control-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: control-stack-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  COMPOSE_PROJECT: control-ci
+  COMPOSE_FILE_PATH: deploy/control/docker-compose.yml
+  WEB_PORT: "3802"
+
+jobs:
+  stack:
+    name: control-stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate throwaway env
+        run: |
+          set -eu
+          ENV_FILE="$RUNNER_TEMP/control.env"
+          umask 077
+          cp deploy/control/.env.example "$ENV_FILE"
+          set_var() { # $1 name, $2 value; replaces the whole line
+            sed -i "s|^$1=.*|$1=$2|" "$ENV_FILE"
+            grep -q "^$1=$2\$" "$ENV_FILE"
+          }
+          secret() { # $1 name, $2 bytes
+            v="$(openssl rand -hex "$2")"
+            echo "::add-mask::$v"
+            set_var "$1" "$v"
+          }
+          set_var CONTROL_ORIGIN "https://localhost:4843"
+          set_var CONTROL_WEB_PORT "$WEB_PORT"
+          set_var CONTROL_PORTAL_SUPPORT_EMAIL "ci@example.invalid"
+          secret CONTROL_AUTH_KEY 32
+          secret CONTROL_PORTAL_AUTH_KEY 32
+          for name in CONTROL_ADMIN_PASSWORD CONTROL_OWNER_PASSWORD CONTROL_RUNTIME_PASSWORD \
+                      CONTROL_PORTAL_PASSWORD CONTROL_OPERATOR_PASSWORD CONTROL_MAIL_PASSWORD; do
+            secret "$name" 24
+          done
+          if grep -q '<' "$ENV_FILE"; then
+            echo "::error::unfilled placeholder left in generated env"
+            grep -n '<' "$ENV_FILE" | cut -d= -f1
+            exit 1
+          fi
+          echo "CONTROL_ENV_FILE=$ENV_FILE" >> "$GITHUB_ENV"
+
+      - name: Build images from the committed Dockerfiles
+        run: |
+          docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+            --env-file "$CONTROL_ENV_FILE" --profile ops --profile tls build
+
+      - name: Migrate image (target migrate) carries psql and the bootstrap
+        run: |
+          set -eu
+          docker run --rm --entrypoint psql "nventra-control-migrate:dev" --version
+          docker run --rm --entrypoint sh "nventra-control-migrate:dev" -c 'test -s /usr/local/bin/control-bootstrap'
+
+      - name: Compose config keeps an empty CONTROL_CADDY_TLS empty
+        run: |
+          set -eu
+          tls_of() { # $1 env file; prints the caddy CONTROL_CADDY_TLS value
+            docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" --env-file "$1" --profile tls config \
+              | sed -n 's/^ *CONTROL_CADDY_TLS: *//p'
+          }
+          empty="$RUNNER_TEMP/empty-tls.env"; unset_env="$RUNNER_TEMP/unset-tls.env"
+          umask 077
+          sed 's/^CONTROL_CADDY_TLS=.*/CONTROL_CADDY_TLS=/' "$CONTROL_ENV_FILE" > "$empty"
+          grep -v '^CONTROL_CADDY_TLS=' "$CONTROL_ENV_FILE" > "$unset_env"
+          [ "$(tls_of "$empty")" = '""' ] || { echo "::error::empty CONTROL_CADDY_TLS was not kept empty"; exit 1; }
+          [ "$(tls_of "$unset_env")" = 'tls internal' ] || { echo "::error::unset CONTROL_CADDY_TLS lost its default"; exit 1; }
+
+      - name: Start the stack
+        run: |
+          # A failed migrate makes `up` exit non-zero; the next step explains why.
+          docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+            --env-file "$CONTROL_ENV_FILE" up -d || echo "::warning::compose up reported a failure"
+
+      - name: Migrate exits 0
+        run: |
+          set -eu
+          cid="$(docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+            --env-file "$CONTROL_ENV_FILE" ps -aq control-migrate)"
+          if [ -z "$cid" ]; then
+            echo "::error::control-migrate container was never created"
+            exit 1
+          fi
+          code="$(timeout 300 docker wait "$cid")"
+          if [ "$code" != "0" ]; then
+            echo "::error::control-migrate exited $code"
+            docker logs "$cid" 2>&1 | tail -n 100
+            exit 1
+          fi
+          docker logs "$cid" 2>&1 | tail -n 20
+
+      - name: Health returns 200 through the web proxy
+        run: |
+          set -u
+          url="http://127.0.0.1:${WEB_PORT}/api/control/v1/health"
+          deadline=$((SECONDS + 180))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$url" || true)"
+            if [ "$status" = "200" ]; then
+              echo "health 200"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::health never returned 200 (last status: ${status:-none})"
+          exit 1
+
+      - name: Only the loopback web port is published
+        run: |
+          set -eu
+          docker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
+            --format '{{.Names}} {{.Ports}}'
+          published="$(docker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
+            --format '{{.Ports}}' | tr ',' '\n' | sed 's/^ *//' | grep -- '->' || true)"
+          expected="127.0.0.1:${WEB_PORT}->3002/tcp"
+          if [ "$published" != "$expected" ]; then
+            echo "::error::published ports differ. expected [$expected] got [$published]"
+            exit 1
+          fi
+          pg="$(docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+            --env-file "$CONTROL_ENV_FILE" port postgres 5432 2>/dev/null || true)"
+          if [ -n "$pg" ]; then
+            echo "::error::postgres is published at $pg"
+            exit 1
+          fi
+
+      - name: Provision a throwaway owner once, refuse the repeat
+        run: |
+          set -u
+          proof="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+          password="$(openssl rand -hex 16)"
+          echo "::add-mask::$proof"
+          echo "::add-mask::$password"
+          body="$(printf '{"operation":"create","email":"owner-ci@example.invalid","role":"admin","password":"%s","proof":"%s"}' "$password" "$proof")"
+          run_provision() {
+            printf '%s' "$body" | docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+              --env-file "$CONTROL_ENV_FILE" --profile ops run --rm -T control-provision \
+              >/dev/null 2>&1
+          }
+          run_provision
+          first=$?
+          if [ "$first" -ne 0 ]; then
+            echo "::error::first provisioning exited $first, expected 0"
+            exit 1
+          fi
+          run_provision
+          second=$?
+          if [ "$second" -eq 0 ]; then
+            echo "::error::repeat provisioning succeeded, expected a refusal"
+            exit 1
+          fi
+          echo "first=0 repeat=$second (refused)"
+
+      - name: Audit checkpoint is recomputed and a wrong checkpoint is refused
+        run: |
+          set -eu
+          export COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT" CONTROL_ENV_FILE
+          cd deploy/control
+          out="$(./audit-checkpoint.sh export "$RUNNER_TEMP/checkpoints")"
+          cat "$out"
+          ./audit-checkpoint.sh verify "$out"
+          bad="$RUNNER_TEMP/bad-checkpoint.json"
+          sed 's/"hash":"[0-9a-f]\{64\}"/"hash":"'"$(printf 'f%.0s' $(seq 64))"'"/' "$out" > "$bad"
+          if ./audit-checkpoint.sh verify "$bad"; then
+            echo "::error::a wrong checkpoint was accepted"
+            exit 1
+          fi
+
+      - name: TLS front door proxies to the web (profile tls)
+        run: |
+          set -eu
+          docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+            --env-file "$CONTROL_ENV_FILE" --profile tls up -d caddy
+          deadline=$((SECONDS + 90))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            status="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 \
+              https://localhost:4843/api/control/v1/health --resolve localhost:4843:127.0.0.1 || true)"
+            [ "$status" = "200" ] && break
+            sleep 3
+          done
+          [ "$status" = "200" ] || { echo "::error::caddy health status $status"; exit 1; }
+          headers="$(curl -skI --max-time 5 https://localhost:4843/ --resolve localhost:4843:127.0.0.1)"
+          if printf '%s' "$headers" | grep -qi '^strict-transport-security'; then
+            echo "::error::HSTS must not be sent on the local-CA localhost"
+            exit 1
+          fi
+
+      - name: Dump logs on failure
+        if: failure()
+        run: |
+          docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+            --env-file "$CONTROL_ENV_FILE" --profile ops --profile tls ps -a || true
+          docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+            --env-file "$CONTROL_ENV_FILE" --profile ops --profile tls logs --no-color --tail 200 || true
+
+      - name: Tear down
+        if: always()
+        run: |
+          if [ -n "${CONTROL_ENV_FILE:-}" ] && [ -f "$CONTROL_ENV_FILE" ]; then
+            docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+              --env-file "$CONTROL_ENV_FILE" --profile ops --profile tls down -v --remove-orphans || true
+          fi
