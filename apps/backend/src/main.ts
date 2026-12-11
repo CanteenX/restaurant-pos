@@ -10,6 +10,9 @@ import { AppModule } from './app.module';
 import { uploadsDir } from './common/upload/image-upload.config';
 import { applyTrustProxy } from './common/trust-proxy';
 import { refuseLegacyStockRuntime } from './system/db-identity-upgrade';
+import { WriterLock } from './system/writer-lock/writer-lock';
+import { acquireWriterLock } from './system/writer-lock/writer-lock.bootstrap';
+import { writerLockProviders } from './system/writer-lock/writer-lock.providers';
 
 // Known example/placeholder secrets that appear verbatim in this repo's own
 // .env.example, docker-compose.yml, and the CasaOS/ZimaOS app-store
@@ -95,12 +98,50 @@ function resolveJwtSecret(): string {
   }
 }
 
+// Single-writer guard (#391): only one backend may write to a database. Taken
+// before Nest creates any module, so no scheduler, socket or request handler
+// ever runs without it. If another backend keeps it past the retry period,
+// exit non-zero: the updater sees the exit and rolls back, Docker/Render retry
+// later, and nothing is written meanwhile. See writer-lock.bootstrap.ts.
+async function takeWriterLockOrExit(): Promise<WriterLock | null> {
+  // Nest's shutdown hooks are not installed yet, and node as PID 1 in a
+  // container ignores signals it has no handler for: without this, `docker
+  // stop` during the wait would hang until SIGKILL.
+  const abortWait = (signal: NodeJS.Signals) => {
+    console.error(
+      `Received ${signal} while waiting for the single-writer lock; exiting.`,
+    );
+    process.exit(signal === 'SIGINT' ? 130 : 143);
+  };
+  process.once('SIGTERM', abortWait);
+  process.once('SIGINT', abortWait);
+  try {
+    return await acquireWriterLock(process.env);
+  } catch (err) {
+    console.error(
+      `Refusing to start: ${err instanceof Error ? err.message : String(err)}. ` +
+        'Stop the other backend (or wait for it to drain) and start this one again. See docs/UPGRADING.md.',
+    );
+    process.exit(1);
+  } finally {
+    process.off('SIGTERM', abortWait);
+    process.off('SIGINT', abortWait);
+  }
+}
+
 async function bootstrap() {
   refuseLegacyStockRuntime(process.env.DATABASE_URL);
   process.env.JWT_SECRET = resolveJwtSecret();
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
-    rawBody: true, // signed aggregator webhooks are verified against the exact bytes received
-  });
+  const writerLock = await takeWriterLockOrExit();
+  const app = await NestFactory.create<NestExpressApplication>(
+    { module: AppModule, providers: writerLockProviders(writerLock) },
+    {
+      rawBody: true, // signed aggregator webhooks are verified against the exact bytes received
+    },
+  );
+  // SIGTERM/SIGINT close the app (HTTP, Prisma) and then release the writer
+  // lock, so the next backend takes over only after this one stopped writing.
+  app.enableShutdownHooks();
 
   app.use(
     helmet({
