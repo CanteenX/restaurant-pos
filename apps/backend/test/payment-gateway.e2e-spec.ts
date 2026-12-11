@@ -3,7 +3,7 @@
 // order settled exactly once. Self-contained (registers its own restaurants),
 // so it runs on a freshly migrated DB with no seed and no opt-in flag.
 //   DATABASE_URL=... JWT_SECRET=x pnpm test:e2e -- --runInBand payment-gateway
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ThrottlerStorage } from '@nestjs/throttler';
 import { randomUUID } from 'crypto';
@@ -519,6 +519,130 @@ describe('Payment gateway (e2e)', () => {
           },
         }),
       ).toBe(0);
+    });
+
+    // A QR flagged for a different amount; the provider side is then set.
+    const flagged = async (
+      amount: number,
+      providerStatus: 'PENDING' | 'EXPIRED' | 'FAILED',
+    ) => {
+      const orderId = await newOrder(amount);
+      const a = (await attempt(orderId).expect(201)).body;
+      await webhook({
+        externalId: a.externalId,
+        status: 'SUCCEEDED',
+        amountMinor: 100,
+      }).expect(200);
+      (getProvider('mock-gateway') as MockPaymentGateway).simulate(
+        a.externalId,
+        providerStatus,
+      );
+      return { orderId, a };
+    };
+    const lateCaptures = (orderId: string) =>
+      prisma.auditLog.findMany({
+        where: { action: 'payment.gateway_late_capture', entityId: orderId },
+      });
+
+    it('refuses to release a flagged QR the provider still shows open, until it has closed', async () => {
+      const { a } = await flagged(201, 'PENDING');
+      const res = await release(a.id, valid).expect(409);
+      expect(res.body.message).toMatch(/still shows this payment as open/i);
+      // Past the QR's close time it can no longer collect.
+      await prisma.gatewayPayment.update({
+        where: { id: a.id },
+        data: { createdAt: new Date(Date.now() - 30 * 60_000) },
+      });
+      await release(a.id, valid).expect(201);
+    });
+
+    it('releases a flagged QR the provider reports failed', async () => {
+      const { a } = await flagged(202, 'FAILED');
+      await release(a.id, valid).expect(201);
+    });
+
+    it('audits and logs a capture reported after a release instead of dropping it', async () => {
+      const { orderId, a } = await flagged(203, 'EXPIRED');
+      await release(a.id, valid).expect(201);
+      await cash(orderId, 203).expect(201);
+      // The provider later reports money on that QR after all.
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      for (let i = 0; i < 2; i++) {
+        await webhook({
+          externalId: a.externalId,
+          status: 'SUCCEEDED',
+          amountMinor: 20300,
+        }).expect(200);
+      }
+      const warned = warn.mock.calls
+        .map(([message]) => String(message))
+        .filter((m) => m.includes(a.id));
+      warn.mockRestore();
+      expect(warned).toEqual([
+        expect.stringMatching(/reported captured after it was released/),
+      ]);
+      expect(warned[0]).not.toContain(valid.reason);
+      const rows = await lateCaptures(orderId);
+      expect(rows).toHaveLength(1); // a repeat report is not a second row
+      expect(rows[0].metadata).toMatchObject({
+        attemptId: a.id,
+        externalId: a.externalId,
+        reportedAmount: '203.00',
+        released: true,
+        flagged: true,
+      });
+      expect((rows[0].metadata as { releasedAt?: string }).releasedAt).toEqual(
+        expect.any(String),
+      );
+      // Never recorded as money on the bill: only the cash.
+      const paid = await payments(orderId);
+      expect(paid.map((p) => p.method)).toEqual(['CASH']);
+    });
+
+    it('settles a capture that arrives after a released create, noting the release', async () => {
+      const orderId = await newOrder(204);
+      const externalId = `mock_pay_late_${randomUUID()}`;
+      // A create that was released, then came back with a live QR.
+      const a = await prisma.gatewayPayment.create({
+        data: {
+          restaurantId,
+          branchId: q.slice('?branchId='.length),
+          orderId,
+          provider: 'mock-gateway',
+          method: 'UPI',
+          amount: 204,
+          status: 'PENDING',
+          idempotencyKey: `late-${randomUUID()}`,
+          externalId,
+          createdById: (
+            await prisma.user.findFirstOrThrow({
+              where: { email: `pg-a-${tag}@example.com` },
+            })
+          ).id,
+          releasedAt: new Date(),
+          releaseReason: 'Create timed out',
+        },
+      });
+      await webhook({
+        externalId,
+        status: 'SUCCEEDED',
+        amountMinor: 20400,
+      }).expect(200);
+      const paid = await payments(orderId);
+      expect(paid.map((p) => p.method)).toEqual(['UPI']);
+      const late = await lateCaptures(orderId);
+      expect(late).toHaveLength(1);
+      expect(late[0].metadata).toMatchObject({
+        released: true,
+        flagged: false,
+      });
+      const settled = await prisma.auditLog.findFirstOrThrow({
+        where: { action: 'payment.gateway_settled', entityId: orderId },
+      });
+      expect(settled.metadata).toMatchObject({ attemptId: a.id });
+      expect((settled.metadata as { releasedAt?: string }).releasedAt).toEqual(
+        expect.any(String),
+      );
     });
 
     it('keeps release inside the restaurant and branch', async () => {

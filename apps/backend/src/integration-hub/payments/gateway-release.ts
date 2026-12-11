@@ -4,7 +4,16 @@
 // to be settled or refunded, not waved through.
 import { ConflictException } from '@nestjs/common';
 import type { GatewayPayment } from '@prisma/client';
-import { GATEWAY_QR_CLOSE_GRACE_MS } from './payment-gateway';
+import {
+  GATEWAY_QR_CLOSE_GRACE_MS,
+  type GatewayStatus,
+} from './payment-gateway';
+
+/** Provider statuses after which the QR can no longer collect money. */
+export const RELEASE_TERMINAL_STATUSES: ReadonlySet<GatewayStatus> = new Set([
+  'FAILED',
+  'EXPIRED',
+]);
 
 /**
  * A create with no provider reference this young may still be in flight

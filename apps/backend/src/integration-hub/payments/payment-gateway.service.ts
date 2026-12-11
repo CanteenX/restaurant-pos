@@ -18,7 +18,12 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { ProviderContext } from '../providers/provider';
 import { getProvider } from '../providers/registry';
 import { decryptSecret } from '../secret-box';
-import { assertReleasable, sameReleaseState } from './gateway-release';
+import { recordLateCapture, releaseNote } from './late-capture';
+import {
+  assertReleasable,
+  RELEASE_TERMINAL_STATUSES,
+  sameReleaseState,
+} from './gateway-release';
 import {
   gatewayQrPastClose,
   isPaymentGateway,
@@ -509,6 +514,16 @@ export class PaymentGatewayService {
         'The provider reports this payment as captured. It cannot be released: settle or refund it at the provider.',
       );
     }
+    // A QR the provider still shows open could still collect money; release
+    // only once it has failed or expired, or is past its close time.
+    if (
+      !RELEASE_TERMINAL_STATUSES.has(report.status) &&
+      !gatewayQrPastClose(attempt.createdAt)
+    ) {
+      throw new ConflictException(
+        'The provider still shows this payment as open, so the guest could still pay it. Wait until it expires or fails at the provider, then release it.',
+      );
+    }
     return report;
   }
 
@@ -614,6 +629,7 @@ export class PaymentGatewayService {
               externalId,
               providerStatus: report.status,
               amountMismatch: mismatched,
+              ...releaseNote(current),
             },
           },
         });
@@ -676,6 +692,7 @@ export class PaymentGatewayService {
     attempt: GatewayPayment,
     report: PaymentStatusResult,
   ): Promise<GatewayPayment> {
+    let lateCapture: GatewayPayment | null = null;
     const current = await this.prisma.$transaction(async (tx) => {
       await lockOrders(tx, attempt.branchId, attempt.orderId);
       const latest = await tx.gatewayPayment.findUniqueOrThrow({
@@ -683,6 +700,9 @@ export class PaymentGatewayService {
       });
       const next = nextAttemptStatus(latest.status, report.status);
       if (!next) return latest;
+      // Money reported on a flagged or released attempt is never dropped
+      // silently: it is audited (once) whatever happens to it below.
+      if (await recordLateCapture(tx, latest, report)) lateCapture = latest;
       if (
         next === 'SUCCEEDED' &&
         report.amountMinor !== toMinorUnits(latest.amount)
@@ -717,6 +737,7 @@ export class PaymentGatewayService {
         },
       });
     });
+    if (lateCapture) this.warnLateCapture(lateCapture);
     if (
       current.status === 'SUCCEEDED' &&
       !current.paymentId &&
@@ -725,6 +746,14 @@ export class PaymentGatewayService {
       return this.settle(current);
     }
     return current;
+  }
+
+  /** After commit: staff must check the provider for money after a hold. */
+  private warnLateCapture(attempt: GatewayPayment): void {
+    const held = attempt.releasedAt ? 'released' : 'flagged';
+    this.logger.warn(
+      `gateway attempt ${attempt.id} (order ${attempt.orderId}) was reported captured after it was ${held}; check the provider and record or refund it`,
+    );
   }
 
   private async settle(attempt: GatewayPayment): Promise<GatewayPayment> {
@@ -752,6 +781,10 @@ export class PaymentGatewayService {
     // committed now, so a staff checkout never sees a half-written attempt.
     const outcome = await this.prisma.$transaction(async (tx) => {
       await lockOrders(tx, attempt.branchId, attempt.orderId);
+      const held = await tx.gatewayPayment.findUniqueOrThrow({
+        where: { id: attempt.id },
+        select: { releasedAt: true },
+      });
       const payment = await tx.payment.findFirst({
         where: { orderId: attempt.orderId, clientRequestId: req.requestId },
         select: { id: true },
@@ -769,7 +802,7 @@ export class PaymentGatewayService {
               action: 'payment.gateway_unsettled',
               entity: 'Order',
               entityId: attempt.orderId,
-              metadata: { attemptId: attempt.id, reason },
+              metadata: { attemptId: attempt.id, reason, ...releaseNote(held) },
             },
           });
         }
@@ -794,6 +827,7 @@ export class PaymentGatewayService {
               provider: attempt.provider,
               externalId: attempt.externalId,
               amount: attempt.amount.toFixed(2),
+              ...releaseNote(held),
             },
           },
         });
