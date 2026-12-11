@@ -103,8 +103,8 @@ export interface PaymentGateway {
   recoverPayment?(
     ctx: ProviderContext,
     externalId: string,
-    expected: Pick<CreatePaymentInput, 'attemptId' | 'idempotencyKey' | 'amountMinor'>,
-  ): Promise<PaymentStatusResult>;
+    expected: Pick<CreatePaymentInput, 'attemptId' | 'idempotencyKey'>,
+  ): Promise<PaymentStatusResult & { configuredAmountMinor: number }>;
   fetchStatus(
     ctx: ProviderContext,
     externalId: string,
@@ -214,13 +214,13 @@ export function unsettledGatewayReservation(): Prisma.GatewayPaymentWhereInput {
     paymentId: null,
     OR: [
       { status: 'CREATED', externalId: null },
-      { status: 'CREATED', settlementError: { not: null } },
+      { settlementError: { not: null } },
       {
         status: { in: ['CREATED', 'PENDING'] },
         settlementError: null,
         createdAt: { gt: gatewayQrOpenSince() },
       },
-      { status: 'SUCCEEDED', settlementError: null },
+      { status: 'SUCCEEDED' },
     ],
   };
 }

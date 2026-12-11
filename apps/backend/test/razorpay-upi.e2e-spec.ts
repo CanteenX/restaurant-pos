@@ -187,9 +187,21 @@ describe('Razorpay UPI QR (e2e, mock server)', () => {
       .post(`/__mock/qr_codes/${a.externalId}/pay`)
       .send({})
       .expect(200);
-    const paid = await owner.post(`${P}/attempts/${a.id}/refresh`).expect(201);
-    expect(paid.body).toMatchObject({ status: 'SUCCEEDED', settled: true });
-    await owner.post(`${P}/attempts/${a.id}/refresh`).expect(201);
+    const refresh = () =>
+      owner.post(`${P}/attempts/${a.id}/refresh`).expect(201);
+    const paid = await Promise.all([refresh(), refresh()]);
+    for (const response of paid) {
+      expect(response.body).toMatchObject({
+        status: 'SUCCEEDED',
+        settled: true,
+      });
+    }
+    await refresh();
+    expect(
+      await prisma.auditLog.count({
+        where: { entityId: orderId, action: 'payment.gateway_settled' },
+      }),
+    ).toBe(1);
 
     const rows = await prisma.payment.findMany({ where: { orderId } });
     expect(rows).toHaveLength(1);
@@ -384,18 +396,76 @@ describe('Razorpay UPI QR (e2e, mock server)', () => {
       });
       await pastClose(a.id);
       const reconcile = (externalId: string) =>
-        owner.post(`${P}/attempts/${a.id}/reconcile-create${q}`).send({ externalId });
+        owner
+          .post(`${P}/attempts/${a.id}/reconcile-create${q}`)
+          .send({ externalId });
+      const { branchId, createdById } =
+        await prisma.gatewayPayment.findUniqueOrThrow({
+          where: { id: a.id },
+        });
+      const assignment = { branchId, userId: createdById };
+      await prisma.userBranch.delete({
+        where: { userId_branchId: assignment },
+      });
+      try {
+        await reconcile(a.externalId).expect(404);
+      } finally {
+        await prisma.userBranch.create({ data: assignment });
+      }
       await reconcile(other.externalId).expect(404);
       await reconcile(a.externalId).expect(409);
-      await request(mock.url).post(`/__mock/qr_codes/${a.externalId}/pay`).send({}).expect(200);
+      await request(mock.url)
+        .post(`/__mock/qr_codes/${a.externalId}/pay`)
+        .send({})
+        .expect(200);
       const recovered = await reconcile(a.externalId).expect(201);
-      expect(recovered.body).toMatchObject({ status: 'SUCCEEDED', settled: true });
+      expect(recovered.body).toMatchObject({
+        status: 'SUCCEEDED',
+        settled: true,
+      });
       await reconcile(a.externalId).expect(201);
       expect(await prisma.payment.count({ where: { orderId } })).toBe(1);
-      expect(await prisma.auditLog.count({
-        where: { entityId: orderId, action: 'payment.gateway_create_reconciled' },
-      })).toBe(1);
+      expect(
+        await prisma.auditLog.count({
+          where: {
+            entityId: orderId,
+            action: 'payment.gateway_create_reconciled',
+          },
+        }),
+      ).toBe(1);
     });
+
+    it.each([false, true])(
+      'keeps a provider amount mismatch reserved (captured: %s)',
+      async (captured) => {
+        const orderId = await newOrder(90);
+        const a = (await attempt(orderId).expect(201)).body;
+        const qr = mock.qrs.find((entry) => entry.id === a.externalId)!;
+        qr.payment_amount = 8_000;
+        if (captured) {
+          await request(mock.url)
+            .post(`/__mock/qr_codes/${a.externalId}/pay`)
+            .send({})
+            .expect(200);
+        }
+        await prisma.gatewayPayment.update({
+          where: { id: a.id },
+          data: { externalId: null, status: 'CREATED' },
+        });
+        await pastClose(a.id);
+        const result = await owner
+          .post(`${P}/attempts/${a.id}/reconcile-create${q}`)
+          .send({ externalId: a.externalId })
+          .expect(201);
+        expect(result.body).toMatchObject({
+          externalId: a.externalId,
+          settled: false,
+          settlementError: 'Provider amount requires manual reconciliation',
+        });
+        await cash(orderId, 90, { overrideOpenGatewayQr: true }).expect(409);
+        expect(await prisma.payment.count({ where: { orderId } })).toBe(0);
+      },
+    );
 
     it('still reports the open QR to the till and takes an override', async () => {
       const orderId = await newOrder(90);

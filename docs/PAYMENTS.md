@@ -160,6 +160,17 @@ logged). Use test-mode keys (`rzp_test_…`) to try it without moving money.
   `orders.checkout` treats it as live, even if the gateway cannot be asked.
   The row is not rewritten: if the gateway later reports it paid, the
   success is still taken and flagged on the closed bill.
+- **Ambiguous QR creation:** if no provider ID was recorded, checkout keeps
+  the reservation even after the normal expiry window. An assigned branch
+  operator with both billing and settings permissions can submit the QR ID
+  from the provider dashboard to
+  `POST /api/v1/payment-gateway/attempts/:id/reconcile-create?branchId=...`
+  with `{ "externalId": "qr_..." }`. The backend verifies the reference,
+  original attempt, request key and amount using the restaurant's provider
+  connection. It can settle an exact captured payment or release a confirmed
+  closed, unpaid QR. An authenticated amount mismatch keeps the provider ID
+  and flags the attempt for manual reconciliation. An active QR or an
+  unavailable provider leaves the reservation in place. There is no automatic retry of QR creation.
 - **Till:** when a gateway is available, choosing UPI at checkout offers
   "Show Razorpay UPI QR"; the QR shows the server-locked amount and the bill
   closes by itself once paid. On load the till asks for the bill's open
