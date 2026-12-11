@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any -- private service entry points are driven directly */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return -- private service entry points are driven directly */
 // Writer races against the shared order lock (#391), on a REAL, migrated +
 // seeded Postgres. Every case parks the competing writers behind a holder
 // transaction, waits until PostgreSQL reports them queued, then releases and
@@ -241,7 +241,7 @@ run('Order lock writer races (e2e)', () => {
     async () => {
       const guest = await customer(500);
       const order = await takeaway(plainItemId, 2, { customerId: guest.id });
-      const integrations = app.get(IntegrationsService) as any;
+      const integrations = app.get(IntegrationsService);
       // The holder stands in for a committing first payment.
       const settled = await raceBehind(
         async (tx) => {
@@ -364,7 +364,7 @@ run('Order lock writer races (e2e)', () => {
             : await original(...(args as Parameters<typeof original>));
           held(await holdLocks(prisma, lockRows('orders', [args[1]])));
           if (fail) throw new ConflictException('Order closed meanwhile');
-          return result as any;
+          return result;
         });
       return holder;
     }
@@ -374,7 +374,7 @@ run('Order lock writer races (e2e)', () => {
       async () => {
         const order = await takeaway();
         const attempt = await succeededAttempt(order.id, 80);
-        const gateway = app.get(PaymentGatewayService) as any;
+        const gateway = app.get(PaymentGatewayService);
         const holder = interceptSettlement(false);
         const settling: Promise<any> = gateway.settle(attempt);
         const held = await holder;
@@ -416,7 +416,7 @@ run('Order lock writer races (e2e)', () => {
       async () => {
         const order = await takeaway();
         const attempt = await succeededAttempt(order.id, 80);
-        const gateway = app.get(PaymentGatewayService) as any;
+        const gateway = app.get(PaymentGatewayService);
         const holder = interceptSettlement(true);
         const settling: Promise<any> = gateway.settle(attempt);
         const held = await holder;
@@ -546,7 +546,7 @@ run('Order lock writer races (e2e)', () => {
           () =>
             orders.addItems(BRANCH, order.id, [
               { menuItemId: plainItemId, quantity: 1, modifierIds: [] },
-            ] as any),
+            ]),
         ]);
         expect(statuses(settled)).toEqual(['fulfilled', 'rejected']);
         const items = await prisma.orderItem.findMany({
@@ -574,7 +574,7 @@ run('Order lock writer races (e2e)', () => {
           () =>
             orders.updateOrderItem(BRANCH, order.id, line.id, ownerId, {
               quantity: 5,
-            } as any),
+            }),
         ]);
         expect(statuses(settled)).toEqual(['fulfilled', 'rejected']);
         const after = await prisma.orderItem.findUniqueOrThrow({
@@ -596,7 +596,7 @@ run('Order lock writer races (e2e)', () => {
           () =>
             orders.updateOrderItem(BRANCH, order.id, line.id, ownerId, {
               quantity: 1,
-            } as any),
+            }),
           () =>
             orders.checkout(BRANCH, order.id, ownerId, {
               allowPartial: true,
