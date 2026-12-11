@@ -70,3 +70,9 @@ COPY deploy/control/bootstrap.sh /usr/local/bin/control-bootstrap
 USER node
 HEALTHCHECK NONE
 CMD ["sh", "/usr/local/bin/control-bootstrap"]
+
+# --- cloud: default (last) stage ---
+# Platforms that cannot pick a build target (Render blueprints) build the LAST
+# stage, so it must be the API itself, never the migrate tooling above.
+# Same image as `runtime`.
+FROM runtime AS cloud

@@ -1,0 +1,48 @@
+# Render Blueprint: Nventra CONTROL CENTER API ONLY (free tier).
+# Separate from the POS demo's root render.yaml: it creates ONE service and
+# never touches nventra-pos-demo-api. Create it from this file only when the
+# owner gives the go (docs/CONTROL-DEPLOY.md, "Free cloud hosting").
+#
+# The web UI (apps/control) runs on Vercel and proxies /api/control/v1 here
+# (CONTROL_API_UPSTREAM), so browsers only ever see the Vercel origin.
+# Database: a NEW Neon free project reserved for Control (never the POS demo's).
+# Secrets are entered in the Render dashboard (sync: false) and never committed.
+services:
+  - type: web
+    name: nventra-control-api
+    runtime: docker
+    plan: free
+    region: singapore # same region as the Neon project
+    repo: https://github.com/CanteenX/restaurant-pos
+    branch: master
+    autoDeploy: false # deploys are manual: migrate first, then deploy (runbook)
+    dockerContext: .
+    dockerfilePath: ./apps/control-api/Dockerfile # last stage = the API (target "cloud")
+    # Database-free liveness route (HealthController returns a constant).
+    healthCheckPath: /api/control/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      - key: CONTROL_API_PORT
+        value: "10000" # must equal PORT; the API binds 0.0.0.0 on it
+      - key: CONTROL_ORIGIN
+        sync: false # EXACT https origin of the Vercel site, e.g. https://nventra-control.vercel.app
+      - key: CONTROL_AUTH_KEY
+        sync: false # 64 hex: openssl rand -hex 32. generateValue is base64, which the API rejects.
+      - key: CONTROL_PORTAL_AUTH_KEY
+        sync: false # 64 hex, DIFFERENT from CONTROL_AUTH_KEY
+      - key: CONTROL_DATABASE_URL
+        sync: false # Neon DIRECT url for login control_api (see runbook)
+      - key: CONTROL_PORTAL_DATABASE_URL
+        sync: false # Neon DIRECT url for login control_portal
+      - key: CONTROL_PROXY_SECRET
+        sync: false # same value as the Vercel env var; needs the API-side check (see runbook)
+      - key: CONTROL_PORTAL_SUPPORT_EMAIL
+        sync: false
+      - key: CONTROL_STAFF_INVITE_MAIL_ENABLED
+        value: "false" # invite link shown once in the UI; mail is held
+      # Deliberately NOT set: CONTROL_PORTAL_DOWNLOAD_DIR (the free disk is
+      # ephemeral, so portal installer downloads stay off), CONTROL_OPERATOR_*
+      # and CONTROL_MAIL_* (owner-machine / scheduled jobs only), DEBUG.
