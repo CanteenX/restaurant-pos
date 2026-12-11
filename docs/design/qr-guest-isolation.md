@@ -51,17 +51,29 @@ the linked QR order and batch state. Never expose another table's order, staff
 tab, guestName or openRequests. Guest name is optional personal data and stays
 out of status, tokens, logs and metrics.
 
-An unapproved printed visit holds the table for at most ten minutes from
-creation, independent of ordinary idle/absolute timers, joins or polling.
-Expiry rejects pending rounds and releases the hold atomically under the
-table lock, without dispatch. The guest phone displays a single-use,
+A printed visit has ten minutes from creation to submit its first round.
+Once submitted, staff have a separate ten-minute approval window counted
+from submission. Retries, edits, joins and polling never extend either
+deadline. The maximum combined hold is twenty minutes. Expiry rejects
+pending rounds and releases the hold under the table lock without dispatch. The guest phone displays a single-use,
 uniform eight-digit decimal match code (about 26.6 bits); store a keyed
 digest scoped to the visit and first round. Authorized staff enter the code
 shown in person; only a matching code permits approval. Five failed guesses
 invalidate it and require ending the pending visit. Consume the code in the
 approval transaction and never log it. The pending card includes one-tap
 **End and reject**, which revokes the visit and rejects its pending batches.
-Visit starts have a separate shared table budget below.
+Visit starts have separate table and restaurant-wide IP start budgets.
+Use the same neutral “Please ask staff to order” response when either is
+exhausted. Authorized branch staff with qr_orders.approve can mint a POS
+one-time start code for the table; the POS one-time start code is an
+eight-digit random decimal, valid for two minutes, hash-verified, and
+consumed atomically, with at most five failed attempts. It bypasses only
+the exhausted shared table-start budget and can replace an unapproved
+printed hold in the same transaction. It never overrides an approved
+visit, a staff tab or an unpaid bill, and retains the first-round match
+and staff approval. If the IP budget is exhausted, staff can still take
+the order. Distributed use of copied prints can still consume the public
+start budget or repeatedly occupy unapproved holds until staff intervene.
 
 ## Visit lifecycle and existing order transitions
 
@@ -109,11 +121,18 @@ bill close must race safely under the same locks.
 
 Use server menu base price and modifier prices, excluding website priceAdjust.
 Ignore client totals. Migrate Order.createdById to nullable and introduce an
-origin enum. Backfill existing QR_ORDER rows as QR guest origin and exclude
-their historical synthetic creator from staff attribution. New QR guest orders
+origin enum. Reject QR_ORDER from staff create APIs. Backfill guest origin only
+where the legacy guest path is verifiably identified; do not infer guest
+origin from QR_ORDER alone, since old staff APIs accepted it. Retain
+ambiguous historical rows with their existing attribution. Enforce a
+database CHECK requiring a creator for staff-origin rows and null for
+guest-origin rows. Migration adds the origin column with a staff default
+and relaxes creator NOT NULL. Old binaries assume a creator, so rollback
+after writing guest rows requires a compatible build or restoring the
+pre-upgrade snapshot per the checkout rollback runbook. New QR guest orders
 write a null creator; staff-created orders retain a required creator by
 origin-aware validation. Audit approval actor separately. Staff sales reports
-group QR-origin orders in a Guest QR bucket. Aggregator attribution is outside
+group QR-origin orders in a Guest QR bucket. HR staff sales also exclude guest-origin rows from employee totals. Aggregator attribution is outside
 this migration.
 
 Store per-restaurant settings with API and server validation. These proposed
@@ -122,10 +141,11 @@ rather than allowing unlimited settings.
 
 | Limit | Default | Minimum–maximum |
 |---|---:|---:|
-| Requests/min per visit | 30 | 1–120 |
+| Requests/min per visit | 30 | 10–120 |
 | Requests/min per IP | 60 | 1–240 |
-| Requests/min per table | 120 | 1–480 |
-| Visit starts per table per 10 min | 3 | 1–10 |
+| Requests/min per table | 120 | 10–480 |
+| Visit starts per table per 10 min | 3 | 2–10 |
+| Visit starts per IP per restaurant per 10 min | 12 | 3–60 |
 | Lines per round | 25 | 1–50 |
 | Quantity per item across modifiers | 20 | 1–40 |
 | Unpaid approval threshold | Rs 10,000 | Rs 100–50,000 |
@@ -137,7 +157,8 @@ rather than allowing unlimited settings.
 Keep idle at or below absolute expiry. The ten-minute printed hold, waiter
 cooldown and match-code protections are separate fixed safety controls. Apply
 all applicable budgets with shared counters and trusted IP resolution. Limit
-request bytes. Serialize projected unpaid value checks against concurrent
+request bytes. Poll at most once every ten seconds per session to leave
+room for writes at the ten-request minimum. Serialize projected unpaid value checks against concurrent
 rounds, including pending server-priced amounts and committed payments; force
 approval above the threshold.
 
@@ -190,8 +211,13 @@ canonical encoding, constant-time comparison and purpose, key ID, restaurant,
 branch, table, display generation, issued-at and expiry bound into the signed
 payload. The server clock sets and validates expiry; tolerate up to five
 seconds of future issued-at skew without extending the two-minute expiry.
-Provision a dedicated revocable display-device credential through staff with
-display.manage and branch assignment. Store only its hash; bind it to one
+Staff holding display.manage and branch assignment issue a short,
+single-use pairing code (eight random decimal digits, two minutes, five
+failed attempts). Enter it on the device to mint the credential; the
+long-lived secret never appears on the staff screen. Pairing expires after
+at most 30 days and requires re-pairing. Staff see last-used time and can
+revoke in one tap. Limit device code fetch to one successful mint per
+rotation interval, returning the same current code on bounded retries. Store only its hash; bind it to one
 restaurant, branch and table, and authorize only fetching server-minted
 codes. Rotate/revoke on reassignment or loss; revocation also invalidates its
 display generation. Displays hold no signing key or staff session, allowing
@@ -233,8 +259,11 @@ KOT before approval. Test unchanged print entry, explicit POST with Origin/CSRF,
 no visit on GET/prefetch/preview, cached-client fallback, atomic cutover,
 off-switch rollback, ten-minute hold expiry, join/poll not extending the hold,
 visit-start budget, single-use match, wrong-code limit, end-and-reject,
-upgrade role grants and branch checks, and device credential scope/revocation.
-
+upgrade role grants and branch checks, and device credential scope,
+single-use pairing, expiry, last-used, fetch throttling and revoke. Test
+submission near the pre-submit deadline, exact approval expiry, scoped POS
+fallback under a spent table budget, per-IP throttling across tables and
+the database/report attribution rules.
 
 Use an injected clock for inactivity, absolute expiry, close/release,
 two-minute displays, ten-minute invites, skew, overlap and immediate key
@@ -270,7 +299,6 @@ and #430 merge.
 | L3 | Acceptance specifies server totals and guest attribution. |
 | L4 | One visit restricts guestName as personal data. |
 | L5 | Rollout defines offline refusal and standalone boundaries. |
-
 | R-H1 | Display signing and rollout: existing print URL opens the new page; only explicit POST starts a visit. |
 | R-M1 | One visit: ten-minute hold, single-use match, start budget, end and reject. |
 | R-M2 | Acceptance and named test: forced PENDING despite autoConfirmOrders. |
@@ -280,3 +308,9 @@ and #430 merge.
 | R-L2 | Limits: default and enforced per-restaurant range for each adjustable setting. |
 | R-L3 | Realtime: active branch tables.manage fallback when no waiter is assigned. |
 | R-L4 | Rollout: atomic phase 0 and new flow in one release. |
+| N-M1 | One visit and limits: independent IP and table start budgets, neutral response, POS recovery and residual availability risk. |
+| N-M2 | Display signing: secure pairing, 30-day expiry, fetch throttling and revoke. |
+| N-L1 | Acceptance: confirmed guest attribution, database CHECK, reports, HR and rollback. |
+| N-L2 | Limits: polling-aware minimums and bounded start settings. |
+| N-L3 | One visit: separate pre-submit and staff-approval deadlines. |
+| N-L4 | Review findings and test plan format corrected. |
