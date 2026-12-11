@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 // Plain http only to loopback or to the compose service name `control-api`
 // (a private, unpublished compose network). Anything else must be https.
 const PLAIN_HTTP_HOSTS = ['127.0.0.1', 'localhost', '[::1]', 'control-api'];
@@ -100,23 +102,47 @@ export function isSafeProxyPath(pathname) {
   return false;
 }
 
+/** One bare IPv4 or IPv6 address (trimmed, lower-cased), else undefined. */
+function bareAddress(value) {
+  const address = value?.trim().toLowerCase();
+  return address && isIP(address) !== 0 ? address : undefined;
+}
+
+/**
+ * Render: the address Render's Cloudflare edge vouches for, or undefined.
+ * Measured on a live Render service (runbook, "Client address and the proxy
+ * secret"): Cloudflare OVERWRITES true-client-ip and cf-connecting-ip with
+ * the connecting address and refuses a request carrying a forged
+ * cf-connecting-ip (403), while x-forwarded-for keeps everything the client
+ * wrote and then appends "<client>, <Cloudflare edge>, <Render balancer>", so
+ * no position in it is safe (the right-most hop is one of Render's internal
+ * balancers). Both edge headers must hold the same single bare IP; anything
+ * else (absent, repeated, malformed, disagreeing) forwards no address, and the
+ * API falls back to its socket peer, one fixed bucket.
+ *
+ * @param {Headers} incoming
+ */
+function renderClientAddress(incoming) {
+  const trueClient = bareAddress(incoming.get('true-client-ip'));
+  return trueClient !== undefined && trueClient === bareAddress(incoming.get('cf-connecting-ip')) ? trueClient : undefined;
+}
+
 /**
  * The client address the configured edge vouches for, or undefined.
  * - vercel: x-real-ip, else the first x-forwarded-for entry. Vercel overwrites
  *   both, so a client cannot choose them.
- * - render: only the RIGHT-MOST x-forwarded-for hop, the one added by the
- *   proxy in front of the web. Render does not document its forwarding
- *   headers, so nothing a client can write further left (or in x-real-ip,
- *   true-client-ip, cf-connecting-ip) is trusted. Verify on the first deploy.
+ * - render: true-client-ip when cf-connecting-ip agrees (renderClientAddress).
+ *   x-forwarded-for and x-real-ip are never read.
  * - none: undefined.
  *
  * @param {'vercel' | 'render' | undefined} edge
  * @param {Headers} incoming
  */
 function clientAddress(edge, incoming) {
-  const forwarded = incoming.get('x-forwarded-for');
-  if (edge === 'vercel') return incoming.get('x-real-ip')?.trim() || forwarded?.split(',')[0]?.trim() || undefined;
-  if (edge === 'render') return forwarded?.split(',').at(-1)?.trim() || undefined;
+  if (edge === 'vercel') {
+    return incoming.get('x-real-ip')?.trim() || incoming.get('x-forwarded-for')?.split(',')[0]?.trim() || undefined;
+  }
+  if (edge === 'render') return renderClientAddress(incoming);
   return undefined;
 }
 
@@ -151,6 +177,32 @@ export function buildUpstreamHeaders(incoming, secret, edge) {
   }
   if (secret) headers.set(PROXY_SECRET_HEADER, secret);
   return headers;
+}
+
+export const RENDER_FALLBACK_WARNING_INTERVAL_MS = 10 * 60 * 1000;
+const RENDER_FALLBACK_WARNING = 'CONTROL_EDGE=render: a request arrived without an agreeing True-Client-IP and '
+  + 'CF-Connecting-IP, so it used the shared rate-limit bucket (fail closed). If this repeats, re-run '
+  + 'deploy/control/xff-check.mjs: the edge may have changed. Header values are not logged.';
+
+/**
+ * A warner for the Render fallback: when the render edge vouched for no client
+ * (see renderClientAddress), the request shares one rate-limit bucket. Logs a
+ * fixed message (never a header value) at most once per interval.
+ *
+ * @param {(line: string) => void} warn
+ * @param {() => number} [now]
+ * @returns {(edge: 'vercel' | 'render' | undefined, upstreamHeaders: Headers) => boolean} true when it warned
+ */
+export function createRenderFallbackWarner(warn, now = Date.now) {
+  let lastWarnedAt;
+  return (edge, upstreamHeaders) => {
+    if (edge !== 'render' || upstreamHeaders.has(PROXY_CLIENT_HEADER)) return false;
+    const at = now();
+    if (lastWarnedAt !== undefined && at - lastWarnedAt < RENDER_FALLBACK_WARNING_INTERVAL_MS) return false;
+    lastWarnedAt = at;
+    warn(RENDER_FALLBACK_WARNING);
+    return true;
+  };
 }
 
 /**

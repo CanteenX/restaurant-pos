@@ -46,6 +46,36 @@ test('the go-live checklist keeps the xff-check timing, the self-host RENDER/VER
   for (const [name, pattern] of Object.entries(required)) assert.ok(pattern.test(doc), 'runbook is missing: ' + name);
 });
 
+test('the go-live \\du check exempts Neon\'s token_roles only when it is inert, with the query that proves it', () => {
+  const doc = readFileSync('docs/CONTROL-DEPLOY.md', 'utf8').replace(/\s+/g, ' ');
+  assert.match(doc, /`token_roles`, which Neon creates with the project/);
+  assert.match(doc, /only if it is `NOLOGIN` with no other attributes, no memberships and no privileges/);
+  const query = /SELECT NOT r\.rolcanlogin AND NOT r\.rolsuper .*?FROM pg_roles r WHERE r\.rolname = 'token_roles'/.exec(doc);
+  assert.ok(query, 'runbook is missing the token_roles check query');
+  for (const part of ['NOT r.rolcreaterole', 'NOT r.rolcreatedb', 'NOT r.rolreplication', 'NOT r.rolbypassrls',
+    'r.rolconfig IS NULL', 'pg_auth_members', 'pg_shdepend', "has_database_privilege(r.oid, current_database(), 'CONNECT')",
+    "has_schema_privilege(r.oid, 'control', 'USAGE')"]) {
+    assert.ok(query[0].includes(part), 'token_roles query is missing: ' + part);
+  }
+  assert.match(doc, /Expect exactly `t`/);
+});
+
+test('the client-address section records what Render\'s edge was measured to forward', () => {
+  const doc = readFileSync('docs/CONTROL-DEPLOY.md', 'utf8');
+  const section = between(doc, '### Client address and the proxy secret', '**Lockdown (`CONTROL_REQUIRE_PROXY_SECRET`).**').replace(/\s+/g, ' ');
+  assert.match(section, /`render`: `True-Client-IP`, only when `CF-Connecting-IP` holds the same single IP/);
+  assert.match(section, /Measured on 11 Dec 2026/);
+  assert.match(section, /a forged `CF-Connecting-IP` is refused with `403`/);
+  assert.doesNotMatch(section, /only the \*\*right-most\*\* `X-Forwarded-For` hop/);
+});
+
+test('the xff gate documents the cf-pair pass and is re-run after any domain, DNS or proxy change', () => {
+  const doc = readFileSync('docs/CONTROL-DEPLOY.md', 'utf8').replace(/\s+/g, ' ');
+  assert.match(doc, /a third pass, `cf-pair`, forges `True-Client-IP` and `CF-Connecting-IP` with the same value/);
+  assert.match(doc, /only Cloudflare's `403` \(`error code: 1000`\) or the app's own `429` counts as `safe`/);
+  assert.match(doc, /\*\*Re-run `xff-check` after any custom domain, DNS or proxy change\*\*/);
+});
+
 /** The text between two markers; fails loudly when either is missing. */
 function between(text, from, to) {
   const a = text.indexOf(from);
