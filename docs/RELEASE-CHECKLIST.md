@@ -14,7 +14,8 @@ Claude performs the release only after the owner explicitly says go. Use the own
    tag, compare the `^{}` line; for a lightweight tag, compare its tag line.
    Stop if either is missing or the commit IDs differ. Preserve and investigate
    conflicting local tags before the owner-approved release step below.
-6. Do not use the v1.0.1 in-app updater for this transition. In a local-registry QA run on a stock v1.0.1 install, pressing Update now to 1.1.0 failed safe: the new backend refused to start with the stock database configuration before applying any migration, the updater rolled back to the working v1.0.1, and no database or upload data changed. Use the Compose/install.sh procedure. (Verified with locally built images, not GHCR; a non-stock DATABASE_URL was not tested.)
+6. For a release containing the #391 single-writer lock (v1.2.0 or later): confirm every #391 migration is additive (no drops or renames), so rollback to v1.1.x stays possible; the owner accepted that rollback restores the pre-#391 races until re-upgrade. In disposable-stack QA, confirm an in-app update and its rollback complete with exactly one backend holding the lock (`SELECT pid FROM pg_stat_activity WHERE application_name = 'nventra-writer-lock'` returns one row), and that a second backend against the same database refuses to start.
+7. Do not use the v1.0.1 in-app updater for this transition. In a local-registry QA run on a stock v1.0.1 install, pressing Update now to 1.1.0 failed safe: the new backend refused to start with the stock database configuration before applying any migration, the updater rolled back to the working v1.0.1, and no database or upload data changed. Use the Compose/install.sh procedure. (Verified with locally built images, not GHCR; a non-stock DATABASE_URL was not tested.)
 
 ## After the owner says go
 
@@ -27,9 +28,9 @@ Claude performs the release only after the owner explicitly says go. Use the own
    ```
 
 3. Ask the owner to make the GHCR packages public (#32), then verify anonymous pulls of both versioned images. Earlier 1.0.x packages have their old names; see [UPGRADING.md](UPGRADING.md).
-4. Check the Render demo deploy. The Render GitHub app currently lacks access to the private repository; until the owner grants it, trigger a manual deploy as described in [DEPLOY-DEMO.md](DEPLOY-DEMO.md). Verify the backend health endpoint and the Vercel demo. Check the separate website's Vercel deployment as well.
+4. Deploy the Render demo by hand, **drain-first**: suspend the running service, confirm its lock session is gone, then deploy the release commit, exactly as in [DEPLOY-DEMO.md](DEPLOY-DEMO.md). Auto-deploy is off (`render.yaml`); a normal overlapping deploy stalls and fails readiness because the old instance holds the single-writer lock. Verify the deploy log shows `holding the single-writer database lock`, the backend health endpoint and the Vercel demo. Check the separate website's Vercel deployment as well.
 5. Perform post-release smoke checks for login, a representative POS workflow and the published image versions. Record the release SHA, tag, image digests and results.
 
 ## Recovery
 
-Use the database setup, rollback and `rollback_failed` recovery instructions in [UPGRADING.md](UPGRADING.md). Keep existing database and uploads volumes, preserve the backup, and investigate a failed prior setup before restarting the backend. Escalate a failed smoke or deployment instead of declaring the release healthy.
+Use the database setup, rollback, single-writer lock and `rollback_failed` recovery instructions in [UPGRADING.md](UPGRADING.md). Keep existing database and uploads volumes, preserve the backup, and investigate a failed prior setup before restarting the backend. Escalate a failed smoke or deployment instead of declaring the release healthy.

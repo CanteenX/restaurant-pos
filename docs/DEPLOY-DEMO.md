@@ -5,14 +5,14 @@ This is a **demo instance only**, with sample data. It isn't how restaurants run
 | Part | Host | Deploys when |
 |---|---|---|
 | Admin screens (`apps/web`) | Vercel (project on the `nventra01` account) | a merge to `master` |
-| Backend API (`apps/backend`) | Render web service `nventra-pos-demo-api` (`render.yaml`) | a merge to `master` |
+| Backend API (`apps/backend`) | Render web service `nventra-pos-demo-api` (`render.yaml`) | **manually only**, drain-first (see below) |
 | Database | Neon Postgres, free tier, region Singapore | n/a |
 
 The browser only talks to Vercel. `apps/web` proxies `/api/*` and `/socket.io/*` to `BACKEND_URL`, so login cookies stay first-party.
 
 ## 1. Database: Neon
 1. Sign up at https://neon.tech and create a project. Choose Postgres 16 and region **AWS Asia Pacific (Singapore)**.
-2. Copy the **direct** connection string, not the `-pooler` one, because Prisma migrations need it. It looks like `postgresql://USER:PASSWORD@ep-xxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`.
+2. Copy the **direct** connection string, not the `-pooler` one, because Prisma migrations and the backend's single-writer lock need it (the backend refuses to start on a transaction pooler). It looks like `postgresql://USER:PASSWORD@ep-xxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`.
 
 ## 2. Backend: Render
 1. Create the Blueprint from `render.yaml`, using the dashboard or the Render MCP.
@@ -40,6 +40,20 @@ DATABASE_URL='<neon direct url>' npx prisma migrate deploy
 DATABASE_URL='<neon direct url>' npx ts-node prisma/seed.ts   # prints the demo owner login
 ```
 
+## Deploying a new backend version: manual and drain-first (mandatory)
+
+From v1.2.0 the backend holds a PostgreSQL advisory lock for its whole life, so only one backend can write to the Neon database (#391, see `docs/design/checkout-concurrency.md`). Render's normal deploy is zero-downtime: it starts the new instance and stops the old one only once the new one is healthy. The new instance can never take the lock while the old one runs, so **a normal overlapping deploy stalls**: the new instance logs `single-writer database lock is held by pid …`, exits after `NVENTRA_WRITER_LOCK_TIMEOUT_MS` (60 s), never passes `/api/health`, and the deploy fails while the old instance keeps serving. Nothing is written by the new instance, but the release is not live. `render.yaml` therefore sets `autoDeploy: false`.
+
+Deploy drain-first:
+1. Announce the demo downtime (a few minutes).
+2. In the Render dashboard, **Suspend** the service `nventra-pos-demo-api`. This stops the running instance and closes its lock connection.
+3. Confirm the old writer is gone: `/api/health` no longer answers, and from your own terminal (Neon string never in chat or code)
+   `psql '<neon direct url>' -Atc "SELECT pid, application_name FROM pg_stat_activity WHERE application_name = 'nventra-writer-lock'"` returns no rows.
+4. **Resume** the service, then **Manual Deploy**, then **Deploy latest commit** (the commit on `master`). If Resume brings the previous version back up first, let it become healthy, then repeat steps 2 and 3 and start the manual deploy while suspended, or use the Render API/MCP deploy call; the exact Render click order has not yet been rehearsed and must be recorded on the first v1.2.0 demo deploy.
+5. Watch the deploy log for `holding the single-writer database lock`, then check `/api/health` returns OK and log in to the Vercel demo.
+
+If a deploy stalls anyway, it is safe: the old instance keeps serving. Cancel the deploy and repeat the drain-first steps. Never set `NVENTRA_WRITER_LOCK=off` on the demo to "get it through": that would let two backends write at once.
+
 ## Free-tier limits (fine for a demo)
 - Render sleeps after about 15 minutes idle, so the first request then takes 30–60 s.
 - Uploads (menu photos, logo) live in `/tmp` and vanish on restart or redeploy.
@@ -48,9 +62,9 @@ DATABASE_URL='<neon direct url>' npx ts-node prisma/seed.ts   # prints the demo 
 - Neon free: 0.5 GB storage, and the database auto-suspends when idle (a short wake-up).
 
 ## Render does not deploy when I push
-- The service tracks the `master` branch only (see `render.yaml`). Merging to `staging` deploys nothing, on purpose. The release PR from `staging` into `master` is what deploys.
+- That is intended from v1.2.0: `render.yaml` sets `autoDeploy: false`, and every backend deploy is the manual drain-first procedure above. The service still tracks the `master` branch only; merging to `staging` never deploys.
 - If a push to `master` starts no deploy, open the service's **Deploys** tab. If it only shows the triggers **API** or **Blueprint sync** and never **New commit**, the Render GitHub app has no access to the private repo `CanteenX/restaurant-pos`. Fix it:
   1. In the Render dashboard, open **Account Settings**, then **GitHub**, and choose **Configure**.
   2. Grant access to the `CanteenX/restaurant-pos` repository. This needs a GitHub organisation owner.
   3. Use **Manual Deploy** once to confirm.
-- Until that is done, start deploys by hand: in the dashboard, **Manual Deploy**, then **Deploy latest commit**. Or use the Render API or MCP trigger-deploy call. Nothing in the repo needs to change.
+- Deploys are started by hand in any case: follow the drain-first procedure above (Manual Deploy, then Deploy latest commit, or the Render API or MCP trigger-deploy call, with the old instance suspended first).
