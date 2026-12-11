@@ -10,12 +10,14 @@
 // was not affected. See test/supertest-loopback.e2e-spec.ts.
 import type { Server } from 'http';
 
+// Nest types getHttpServer() by the app's generic (often supertest's App);
+// at runtime it is always the Node http.Server Nest created.
 interface ListensOnHttp {
-  getHttpServer(): Server;
+  getHttpServer(): unknown;
 }
 
 export async function listenOnLoopback(app: ListensOnHttp): Promise<void> {
-  const server = app.getHttpServer();
+  const server = app.getHttpServer() as Server;
   if (server.listening) return;
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
