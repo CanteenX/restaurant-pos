@@ -164,14 +164,12 @@ jobs:
               --env-file "$CONTROL_ENV_FILE" --profile ops run --rm -T control-provision \
               >/dev/null 2>&1
           }
-          run_provision
-          first=$?
+          first=0; run_provision || first=$?
           if [ "$first" -ne 0 ]; then
             echo "::error::first provisioning exited $first, expected 0"
             exit 1
           fi
-          run_provision
-          second=$?
+          second=0; run_provision || second=$?
           if [ "$second" -eq 0 ]; then
             echo "::error::repeat provisioning succeeded, expected a refusal"
             exit 1
