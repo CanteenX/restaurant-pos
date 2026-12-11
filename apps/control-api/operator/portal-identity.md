@@ -9,3 +9,5 @@ Staff with `cc.portal.manage` and 2FA verified within ten minutes can create an 
 The customer enters the code and chooses a password on the portal. Sign-in issues a separate, eight-hour Secure HttpOnly session. Reissue and revocation invalidate existing sessions in the same transaction. The directory requires `cc.portal.read`.
 
 PostgreSQL rate limits credentials by normalized identity and socket peer. Requests through the same reverse proxy share a peer quota. The API ignores client-supplied forwarded addresses.
+
+After upgrading, re-apply `portal-runtime-grants.sql`: it adds `portal_record_ticket_rejection`, which the portal uses to audit denied, conflicting and rate-limited ticket requests. Without it those requests answer 503 instead of their normal status. The portal login must hold `EXECUTE` on no other function in the `control` schema, directly or through `PUBLIC` or a group. Startup fails with the usual fixed message if it does. Ticket creation requires READ COMMITTED isolation. Portal sessions pin it, and the database refuses other levels.

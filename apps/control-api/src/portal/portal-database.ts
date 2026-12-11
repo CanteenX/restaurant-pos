@@ -24,7 +24,13 @@ export async function openPortalDatabase(url: string) {
           ('control.inbound_receipt'), ('control.ticket_reply_outbox'), ('control.audit_event')) AS protected(name)
           WHERE pg_catalog.has_any_column_privilege(r.oid, protected.name, 'SELECT,INSERT,UPDATE,REFERENCES')
              OR pg_catalog.has_table_privilege(r.oid, protected.name, 'DELETE,TRUNCATE,TRIGGER'))
-        AND NOT pg_catalog.has_function_privilege(r.oid, 'control.append_audit_event(text,uuid,uuid,text,text,uuid,uuid,text,text[])', 'EXECUTE')
+        AND NOT EXISTS (SELECT FROM pg_catalog.pg_proc f
+          WHERE f.pronamespace = pg_catalog.to_regnamespace('control')
+            AND f.prorettype <> 'pg_catalog.trigger'::pg_catalog.regtype
+            AND f.proname NOT IN ('portal_activate', 'portal_login_verifier', 'portal_open_session', 'portal_lock_session',
+              'portal_logout', 'portal_business_snapshot', 'portal_owns_ticket', 'portal_open_ticket',
+              'portal_record_ticket_rejection')
+            AND pg_catalog.has_function_privilege(r.oid, f.oid, 'EXECUTE'))
         AND pg_catalog.has_schema_privilege(r.oid, pg_catalog.to_regnamespace('control'), 'USAGE')
         AND NOT pg_catalog.has_schema_privilege(r.oid, pg_catalog.to_regnamespace('control'), 'CREATE') AS dedicated
       FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_database d ON d.datname = pg_catalog.current_database()

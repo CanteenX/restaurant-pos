@@ -1,10 +1,10 @@
 import type { IncomingMessage } from 'node:http';
-import { BadRequestException, Body, Controller, ForbiddenException, Get, Inject, NotFoundException,
-  Param, Post, Query, Req, UseFilters } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpException, Inject, NotFoundException,
+  Param, Post, Query, Req, ServiceUnavailableException, UseFilters } from '@nestjs/common';
 import { controlCursorPage, controlResourceId, ticketMessagePage } from '@nventra/types';
 import { portalTicketOpen, portalTicketStaffReply } from '@nventra/types/dist/control-portal-ticket';
 import type { z } from 'zod';
-import { PortalAuth } from '../../portal/portal-auth.js';
+import { PortalAuth, type PortalPrincipal } from '../../portal/portal-auth.js';
 import { portalTokenFromRequest } from '../../portal/portal-auth.controller.js';
 import { portalBusiness } from '../../portal/portal-read.js';
 import { StaffAuth } from '../../staff/staff-auth.js';
@@ -15,6 +15,12 @@ function input<T>(schema: z.ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new BadRequestException();
   return parsed.data;
+}
+
+const REJECTION_OUTCOMES: Readonly<Record<number, string>> = { 403: 'denied', 409: 'conflict', 429: 'rate_limited' };
+
+function rejectionOutcome(error: unknown): string | undefined {
+  return error instanceof HttpException ? REJECTION_OUTCOMES[error.getStatus()] : undefined;
 }
 
 @Controller('portal/tickets')
@@ -46,12 +52,24 @@ export class PortalTicketsController {
   }
 
   @Post()
-  open(@Req() req: IncomingMessage, @Body() body: unknown) {
+  async open(@Req() req: IncomingMessage, @Body() body: unknown) {
     const draft = input(portalTicketOpen, body);
-    return this.auth.withSession(portalTokenFromRequest(req), async (tx, { businessId }) => {
-      await portalBusiness(tx, businessId, true);
-      return openPortalTicket(tx, draft);
-    });
+    const token = portalTokenFromRequest(req);
+    let principal: PortalPrincipal | undefined;
+    try {
+      return await this.auth.withSession(token, async (tx, session) => {
+        principal = session;
+        await portalBusiness(tx, session.businessId, true);
+        return await openPortalTicket(tx, draft);
+      });
+    } catch (error) {
+      const outcome = principal && rejectionOutcome(error);
+      if (!principal || !outcome) throw error;
+      // The request transaction rolled back; keep the audit trail in a separate one and fail closed.
+      await this.auth.recordTicketRejection(principal, draft.requestKey, outcome)
+        .catch(() => { throw new ServiceUnavailableException(); });
+      throw error;
+    }
   }
 }
 

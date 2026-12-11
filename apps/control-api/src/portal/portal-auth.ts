@@ -1,6 +1,6 @@
 import { HttpException, UnauthorizedException } from '@nestjs/common';
 import { compare, hash } from 'bcrypt';
-import type { Prisma, PrismaClient } from '../../node_modules/.prisma/control-client/index.js';
+import { Prisma, type PrismaClient } from '../../node_modules/.prisma/control-client/index.js';
 import { openPortalDatabase } from './portal-database.js';
 import { portalDigest, portalToken, type readPortalConfig } from './portal-identity-policy.js';
 
@@ -73,7 +73,16 @@ export class PortalAuth {
       await tx.$queryRaw`SELECT pg_catalog.set_config('control.portal_business_id', ${principal.businessId}, true),
         pg_catalog.set_config('control.portal_account_id', ${principal.accountId}, true)`;
       return use(tx, principal);
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  }
+
+  /** Persist a bounded rejection event in its own transaction, after the request's transaction rolled back. */
+  async recordTicketRejection(principal: Pick<PortalPrincipal, 'accountId' | 'businessId'>, requestKey: string, outcome: string) {
+    await this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_catalog.set_config('control.portal_business_id', ${principal.businessId}, true),
+        pg_catalog.set_config('control.portal_account_id', ${principal.accountId}, true)`;
+      await tx.$queryRaw`SELECT control.portal_record_ticket_rejection(${requestKey}::uuid, ${outcome})`;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
   async logout(token: string) {
