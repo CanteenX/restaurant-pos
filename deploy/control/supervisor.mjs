@@ -19,6 +19,10 @@ const READY_TIMEOUT_MS = 60_000;
 const STOP_TIMEOUT_MS = 10_000;
 const READY_POLL_MS = 250;
 const HEALTH_PROBE_TIMEOUT_MS = 2_000;
+// The web never sees database URLs or auth keys: only what Node, Next.js and
+// apps/control (api-upstream.mjs, proxy.ts, next.config.mjs) read.
+const WEB_ENV_ALLOWLIST = ['PATH', 'HOME', 'HOSTNAME', 'TZ', 'NODE_ENV', 'PORT', 'NEXT_TELEMETRY_DISABLED',
+  'RENDER', 'CONTROL_EDGE', 'CONTROL_PROXY_SECRET'];
 
 /**
  * @typedef {{ name: string, command: string, args: string[], cwd: string,
@@ -57,8 +61,16 @@ export function supervise({
   const start = (child) => {
     const proc = spawn(child.command, child.args, { cwd: child.cwd, env: child.env, stdio: 'inherit' });
     running.set(child.name, proc);
-    proc.on('error', () => log(`supervisor: ${child.name} failed to start`));
+    proc.on('error', () => {
+      // A spawn failure may never emit 'exit', so it is handled here too.
+      if (running.get(child.name) !== proc) return;
+      running.delete(child.name);
+      log(`supervisor: ${child.name} failed to start; stopping`);
+      if (!stopping) stopAll(1);
+      else finishIfDone();
+    });
     proc.on('exit', (code, signal) => {
+      if (running.get(child.name) !== proc) return;
       running.delete(child.name);
       if (!stopping) {
         log(`supervisor: ${child.name} exited (code ${code ?? 'none'}, signal ${signal ?? 'none'}); stopping`);
@@ -111,8 +123,9 @@ async function apiHealthy() {
 }
 
 /**
- * The two children of the combined Render service. Both get the same env
- * (Render's), plus the fixed loopback wiring, which overrides anything set.
+ * The two children of the combined Render service. The API gets Render's env
+ * plus the fixed loopback wiring (which overrides anything set); the web gets
+ * only WEB_ENV_ALLOWLIST plus the upstream, never database URLs or auth keys.
  *
  * @param {Record<string, string | undefined>} env
  * @param {string} root monorepo root inside the image
@@ -123,14 +136,14 @@ export function renderPlan(env, root) {
   if (!port || !/^[0-9]{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
     throw new Error('Invalid PORT');
   }
-  const shared = { ...env, CONTROL_API_UPSTREAM: API_UPSTREAM };
+  const webEnv = Object.fromEntries(WEB_ENV_ALLOWLIST.filter((key) => env[key] !== undefined).map((key) => [key, env[key]]));
   return [
     {
       name: 'api',
       command: process.execPath,
       args: ['dist/main.js'],
       cwd: join(root, 'apps/control-api'),
-      env: { ...shared, CONTROL_API_HOST: API_HOST, CONTROL_API_PORT: API_PORT },
+      env: { ...env, CONTROL_API_UPSTREAM: API_UPSTREAM, CONTROL_API_HOST: API_HOST, CONTROL_API_PORT: API_PORT },
       ready: apiHealthy,
     },
     {
@@ -138,7 +151,7 @@ export function renderPlan(env, root) {
       command: process.execPath,
       args: ['node_modules/next/dist/bin/next', 'start', '-H', '0.0.0.0', '-p', port],
       cwd: join(root, 'apps/control'),
-      env: shared,
+      env: { ...webEnv, CONTROL_API_UPSTREAM: API_UPSTREAM },
     },
   ];
 }

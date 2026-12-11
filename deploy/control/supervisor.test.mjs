@@ -23,6 +23,7 @@ function trapChild(name, dir, { ignoreTerm = false } = {}) {
     setInterval(() => {}, 1000);`;
   return { name, command: node, args: ['-e', code], cwd: dir, env: {} };
 }
+const readyWhenStarted = (child, dir) => ({ ...child, ready: async () => existsSync(join(dir, child.name)) });
 const exitingChild = (name, code, afterMs = 100) =>
   ({ name, command: node, args: ['-e', `setTimeout(() => process.exit(${code}), ${afterMs})`], cwd: tmpdir(), env: {} });
 
@@ -37,7 +38,7 @@ function run(plan, options = {}) {
 test('a child that exits (even with code 0) stops the others and exits non-zero', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sup-'));
   for (const code of [3, 0]) {
-    const result = await run([trapChild('api', dir), exitingChild('web', code)]);
+    const result = await run([readyWhenStarted(trapChild('api', dir), dir), exitingChild('web', code)]);
     assert.notEqual(result.code, 0);
     assert.equal(readFileSync(join(dir, 'api'), 'utf8'), 'SIGTERM');
     assert.ok(result.logs.some((line) => /web exited/.test(line)));
@@ -47,7 +48,8 @@ test('a child that exits (even with code 0) stops the others and exits non-zero'
 test('a child that ignores SIGTERM is killed after the stop timeout', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sup-'));
   const started = Date.now();
-  const result = await run([trapChild('api', dir, { ignoreTerm: true }), exitingChild('web', 1)], { stopTimeoutMs: 300 });
+  const result = await run([readyWhenStarted(trapChild('api', dir, { ignoreTerm: true }), dir), exitingChild('web', 1)],
+    { stopTimeoutMs: 300 });
   assert.equal(result.code, 1);
   assert.ok(Date.now() - started < 5000);
 });
@@ -103,7 +105,7 @@ test('the Render plan pins the API to loopback, the web to $PORT, and starts the
   assert.equal(web.cwd, '/repo/apps/control');
   assert.deepEqual(web.args, ['node_modules/next/dist/bin/next', 'start', '-H', '0.0.0.0', '-p', '10000']);
   assert.equal(web.env.CONTROL_API_UPSTREAM, 'http://127.0.0.1:4002');
-  assert.equal(web.env.CONTROL_PROXY_SECRET, env.CONTROL_PROXY_SECRET, 'both processes read the same env');
+  assert.equal(web.env.CONTROL_PROXY_SECRET, env.CONTROL_PROXY_SECRET, "both processes read the same secret");
   assert.equal(api.env.CONTROL_PROXY_SECRET, env.CONTROL_PROXY_SECRET);
 });
 
@@ -119,4 +121,39 @@ test('supervisor logs never contain environment values', async () => {
   const result = await run([child]);
   assert.ok(result.logs.length > 0);
   assert.ok(result.logs.every((line) => !line.includes(secret)));
+});
+
+test('the web child gets an allowlisted env only: no database URLs or auth keys', () => {
+  const env = { PORT: '10000', PATH: '/usr/bin', HOME: '/home/node', NODE_ENV: 'production', HOSTNAME: 'abc', TZ: 'UTC',
+    NEXT_TELEMETRY_DISABLED: '1', RENDER: 'true', CONTROL_EDGE: 'render', CONTROL_PROXY_SECRET: 's'.repeat(44),
+    CONTROL_DATABASE_URL: 'postgresql://control_api:pw@db/control', CONTROL_PORTAL_DATABASE_URL: 'postgresql://p:pw@db/c',
+    CONTROL_AUTH_KEY: 'a'.repeat(64), CONTROL_PORTAL_AUTH_KEY: 'b'.repeat(64), CONTROL_PROXY_SECRET_PREVIOUS: 'p'.repeat(44),
+    CONTROL_ORIGIN: 'https://x.onrender.com', CONTROL_REQUIRE_PROXY_SECRET: 'true', SOMETHING_ELSE: 'x' };
+  const [api, web] = renderPlan(env, '/repo');
+  assert.deepEqual(Object.keys(web.env).sort(), ['CONTROL_API_UPSTREAM', 'CONTROL_EDGE', 'CONTROL_PROXY_SECRET', 'HOME',
+    'HOSTNAME', 'NEXT_TELEMETRY_DISABLED', 'NODE_ENV', 'PATH', 'PORT', 'RENDER', 'TZ']);
+  for (const key of ['CONTROL_DATABASE_URL', 'CONTROL_PORTAL_DATABASE_URL', 'CONTROL_AUTH_KEY', 'CONTROL_PORTAL_AUTH_KEY']) {
+    assert.equal(web.env[key], undefined, key);
+    assert.equal(api.env[key], env[key], `the API still needs ${key}`);
+  }
+  assert.equal(web.env.CONTROL_API_UPSTREAM, 'http://127.0.0.1:4002');
+  assert.equal(api.env.CONTROL_PROXY_SECRET_PREVIOUS, env.CONTROL_PROXY_SECRET_PREVIOUS);
+  assert.equal(api.env.CONTROL_REQUIRE_PROXY_SECRET, 'true');
+});
+
+test('the web env omits allowlisted keys that are not set', () => {
+  const [, web] = renderPlan({ PORT: '10000' }, '/repo');
+  assert.deepEqual(Object.keys(web.env).sort(), ['CONTROL_API_UPSTREAM', 'PORT']);
+});
+
+test('a child that cannot be spawned stops the supervisor with exit 1', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sup-'));
+  const missing = { name: 'web', command: join(dir, 'no-such-binary'), args: [], cwd: dir, env: {} };
+  const started = Date.now();
+  const api = readyWhenStarted(trapChild('api', dir), dir);
+  const result = await run([api, missing]);
+  assert.equal(result.code, 1);
+  assert.ok(Date.now() - started < 5000);
+  assert.ok(result.logs.some((line) => /web failed to start/.test(line)));
+  assert.equal(readFileSync(join(dir, 'api'), 'utf8'), 'SIGTERM');
 });
