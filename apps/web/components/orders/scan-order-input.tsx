@@ -2,7 +2,7 @@
 
 import { ScanLine } from "lucide-react";
 import { useState } from "react";
-import { Input } from "@/components/ui/input";
+import { Input } from "@nventra/ui/components/input";
 import { api } from "@/lib/api";
 import { openEntity } from "@/lib/entity-events";
 import { useI18n } from "@/lib/i18n/context";

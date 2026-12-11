@@ -1,18 +1,20 @@
 import * as React from "react"
 
-import { cn } from "@/lib/utils"
+import { cn } from "../lib/utils"
 
 function Card({
   className,
   size = "default",
+  appearance = "pos",
   ...props
-}: React.ComponentProps<"div"> & { size?: "default" | "sm" }) {
+}: React.ComponentProps<"div"> & { size?: "default" | "sm"; appearance?: "pos" | "control" }) {
   return (
     <div
       data-slot="card"
       data-size={size}
       className={cn(
-        "group/card flex flex-col gap-(--card-spacing) overflow-hidden rounded-xl bg-card py-(--card-spacing) text-sm text-card-foreground ring-1 ring-foreground/10 [--card-spacing:--spacing(4)] has-data-[slot=card-footer]:pb-0 has-[>img:first-child]:pt-0 data-[size=sm]:[--card-spacing:--spacing(3)] data-[size=sm]:has-data-[slot=card-footer]:pb-0 *:[img:first-child]:rounded-t-xl *:[img:last-child]:rounded-b-xl",
+        "group/card flex flex-col gap-(--card-spacing) overflow-hidden rounded-xl bg-card py-(--card-spacing) text-sm text-card-foreground has-data-[slot=card-footer]:pb-0 has-[>img:first-child]:pt-0 data-[size=sm]:has-data-[slot=card-footer]:pb-0 *:[img:first-child]:rounded-t-xl *:[img:last-child]:rounded-b-xl",
+        appearance === "control" ? "border border-border shadow-xs [--card-spacing:--spacing(5)] data-[size=sm]:[--card-spacing:--spacing(4)]" : "ring-1 ring-foreground/10 [--card-spacing:--spacing(4)] data-[size=sm]:[--card-spacing:--spacing(3)]",
         className
       )}
       {...props}
@@ -33,12 +35,13 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
+function CardTitle({ className, appearance = "pos", ...props }: React.ComponentProps<"div"> & { appearance?: "pos" | "control" }) {
   return (
     <div
       data-slot="card-title"
       className={cn(
-        "font-heading text-base leading-snug font-medium group-data-[size=sm]/card:text-sm",
+        "font-heading text-base leading-snug group-data-[size=sm]/card:text-sm",
+        appearance === "control" ? "font-semibold tracking-tight" : "font-medium",
         className
       )}
       {...props}
@@ -92,7 +95,17 @@ function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+function ControlCard(props: Omit<React.ComponentProps<typeof Card>, "appearance">) {
+  return <Card {...props} appearance="control" />
+}
+
+function ControlCardTitle(props: React.ComponentProps<"div">) {
+  return <CardTitle {...props} appearance="control" />
+}
+
 export {
+  ControlCard,
+  ControlCardTitle,
   Card,
   CardHeader,
   CardFooter,

@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { call, useRequestScope } from './api';
 import { FormField } from '@/components/form-field';
-import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
+import { ControlButton as Button } from '@nventra/ui/components/button';
+import { ControlTextarea as Textarea } from '@nventra/ui/components/textarea';
 
 // Tickets opened by a customer in the portal are bound to one business; staff cannot move them.
 export function PortalTicketScope({ businessId, directory }: { businessId: string | null; directory: boolean }) {

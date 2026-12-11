@@ -6,15 +6,15 @@ import { useState } from "react";
 import { AddReservationDialog } from "@/components/reservations/add-reservation-dialog";
 import { ChannelBadge } from "@/components/orders/channel-badges";
 import { ReservationManageDialog } from "@/components/reservations/reservation-manage-dialog";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Skeleton } from "@/components/ui/skeleton";
+} from "@nventra/ui/components/dropdown-menu";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import { useBranch } from "@/hooks/use-branch";
 import { useReservations, useUpdateReservationStatus, type Reservation } from "@/hooks/use-reservations";
 import { useFloors } from "@/hooks/use-tables";

@@ -4,7 +4,7 @@ import { UserRound, X } from "lucide-react";
 import { useState } from "react";
 import { AddCustomerDialog } from "@/components/customers/add-customer-dialog";
 import { MembershipBadge } from "@/components/customers/membership-badge";
-import { Input } from "@/components/ui/input";
+import { Input } from "@nventra/ui/components/input";
 import { useCustomers, type Customer } from "@/hooks/use-customers";
 import { useI18n } from "@/lib/i18n/context";
 

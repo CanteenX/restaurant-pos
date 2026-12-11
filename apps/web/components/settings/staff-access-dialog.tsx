@@ -3,8 +3,8 @@
 import { PERMISSIONS } from "@nventra/types";
 import { ShieldCheck } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Badge } from "@nventra/ui/components/badge";
+import { Button } from "@nventra/ui/components/button";
 import {
   Dialog,
   DialogContent,
@@ -13,9 +13,9 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+} from "@/components/ui-adapters/dialog";
+import { Input } from "@nventra/ui/components/input";
+import { Label } from "@nventra/ui/components/label";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useRoles } from "@/hooks/use-roles";
 import { useSetPermissionOverrides, type StaffMember } from "@/hooks/use-staff";

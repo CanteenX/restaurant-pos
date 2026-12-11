@@ -4,7 +4,7 @@ import { Github, Menu, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { Logo } from "@/components/layout/logo";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import { downloadHref } from "@/lib/downloads";
 
 const links = [

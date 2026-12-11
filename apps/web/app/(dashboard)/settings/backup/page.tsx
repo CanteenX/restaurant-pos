@@ -4,12 +4,12 @@ import { useState } from "react";
 import { toast } from "@/lib/toast";
 import { RestoreBackupDialog } from "@/components/settings/restore-backup-dialog";
 import { SettingsTabs } from "@/components/settings/settings-tabs";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Badge } from "@nventra/ui/components/badge";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
+import { Input } from "@nventra/ui/components/input";
+import { Label } from "@nventra/ui/components/label";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import {
   Table,
   TableBody,
@@ -17,7 +17,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@nventra/ui/components/table";
 import {
   backupDownloadUrl,
   LOCAL_BACKUP_URL,

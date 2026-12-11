@@ -2,9 +2,9 @@
 
 import { Download, FileSpreadsheet, Upload } from "lucide-react";
 import { useRef, useState } from "react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Badge } from "@nventra/ui/components/badge";
+import { Button } from "@nventra/ui/components/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui-adapters/dialog";
 import { StatusNote, useNoteToast } from "@/components/ui/status-note";
 import { ApiError } from "@/lib/api";
 import { useI18n, type TranslationKey } from "@/lib/i18n/context";

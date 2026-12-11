@@ -2,10 +2,10 @@
 
 import { Printer } from "lucide-react";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Button } from "@nventra/ui/components/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui-adapters/dialog";
+import { Input } from "@nventra/ui/components/input";
+import { Label } from "@nventra/ui/components/label";
 import { StatusNote, useNoteToast } from "@/components/ui/status-note";
 import { fetchSlip, useHrActions, type PayrollRunDetail, type SalarySlip } from "@/hooks/use-hr";
 import { ApiError } from "@/lib/api";

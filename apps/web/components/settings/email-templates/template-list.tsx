@@ -1,8 +1,8 @@
 "use client";
 
 import type { EmailTemplateKey, EmailTemplateView } from "@nventra/types";
-import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
+import { Badge } from "@nventra/ui/components/badge";
+import { Card } from "@nventra/ui/components/card";
 import { Switch } from "@/components/ui/switch";
 import { formatDate } from "@/lib/i18n/format";
 import { useI18n, type TranslationKey } from "@/lib/i18n/context";

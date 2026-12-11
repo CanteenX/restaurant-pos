@@ -8,10 +8,10 @@ import { TableRegion } from '@/components/data-table';
 import { EmptyState } from '@/components/empty-state';
 import { StatusBadge } from '@/components/status-badge';
 import { FormField } from '@/components/form-field';
-import { Button, buttonVariants } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { ControlButton as Button, controlButtonVariants as buttonVariants } from '@nventra/ui/components/button';
+import { ControlInput as Input } from '@nventra/ui/components/input';
+import { ControlTextarea as Textarea } from '@nventra/ui/components/textarea';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@nventra/ui/components/table';
 
 type Failure = (error: unknown) => void;
 type Invoice = { id: string; reference: string; description: string; dueOn: string; amountPaise: number; balancePaise: number };

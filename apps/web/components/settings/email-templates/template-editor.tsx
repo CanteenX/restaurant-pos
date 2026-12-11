@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { EmailTemplateUpdateDto, EmailTemplateView } from "@nventra/types";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Badge } from "@nventra/ui/components/badge";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
 import {
   Dialog,
   DialogContent,
@@ -12,7 +12,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
+} from "@/components/ui-adapters/dialog";
 import { Switch } from "@/components/ui/switch";
 import { useEmailPreview, useEmailTemplateActions, useEmailTestRecipient } from "@/hooks/use-email-templates";
 import { ApiError } from "@/lib/api";

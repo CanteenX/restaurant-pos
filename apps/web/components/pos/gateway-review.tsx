@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -10,11 +10,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+} from "@/components/ui-adapters/dialog";
+import { Input } from "@nventra/ui/components/input";
+import { Label } from "@nventra/ui/components/label";
 import { StatusNote, useStatusNote } from "@/components/ui/status-note";
-import { Textarea } from "@/components/ui/textarea";
+import { Textarea } from "@nventra/ui/components/textarea";
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
 import { useResolveGatewayAttempt, useUnresolvedGatewayAttempts } from "@/hooks/use-payment-gateway";
 import { ApiError } from "@/lib/api";

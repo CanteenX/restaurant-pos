@@ -11,8 +11,8 @@ import { EmptyState } from '@/components/empty-state';
 import { FormField } from '@/components/form-field';
 import { PageHeader } from '@/components/page-header';
 import { StatusBadge } from '@/components/status-badge';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { ControlButton as Button } from '@nventra/ui/components/button';
+import { ControlInput as Input } from '@nventra/ui/components/input';
 
 type Business = { id: string; displayName: string; legalName: string; archived: boolean };
 type Outlet = { id: string; displayName: string; timeZone: string; archived: boolean };

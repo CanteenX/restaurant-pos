@@ -1,6 +1,6 @@
 import { CalendarPlus, ChefHat, LayoutGrid, ShoppingCart, UtensilsCrossed } from "lucide-react";
 import Link from "next/link";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import { useI18n, type TranslationKey } from "@/lib/i18n/context";
 
 const ACTIONS: { href: string; label: TranslationKey; icon: typeof ShoppingCart }[] = [

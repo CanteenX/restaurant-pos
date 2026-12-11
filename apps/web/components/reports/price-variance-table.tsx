@@ -2,7 +2,7 @@
 
 import { Download } from "lucide-react";
 import { useState } from "react";
-import { Input } from "@/components/ui/input";
+import { Input } from "@nventra/ui/components/input";
 import {
   DEFAULT_VARIANCE_THRESHOLD,
   filterVarianceRows,

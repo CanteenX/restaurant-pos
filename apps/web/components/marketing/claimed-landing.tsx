@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Logo } from "@/components/layout/logo";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 
 // Shown at "/" once this self-hosted instance already has a restaurant set
 // up (see useSetupStatus / MarketingHomePage) — the full marketing pitch

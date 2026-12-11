@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react';
 import { call, pagePath, useRequestScope, type Page } from './api';
 import { ticketPatch } from '@nventra/types/dist/control-ticket';
 import { FormField } from '@/components/form-field';
-import { Button } from '@/components/ui/button';
-import { NativeSelect } from '@/components/ui/native-select';
+import { ControlButton as Button } from '@nventra/ui/components/button';
+import { NativeSelect } from '@nventra/ui/components/native-select';
 
 type Scope = { businessId: string; outletId: string };
 type Choice = { id: string; displayName?: string; email?: string };

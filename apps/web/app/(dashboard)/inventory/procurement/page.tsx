@@ -7,16 +7,16 @@ import { CreateQuotationDialog } from "@/components/inventory/create-quotation-d
 import { InventoryTabs } from "@/components/inventory/inventory-tabs";
 import { ReorderSuggestionsSection } from "@/components/inventory/reorder-suggestions";
 import { RecordPaymentDialog } from "@/components/inventory/record-payment-dialog";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Badge } from "@nventra/ui/components/badge";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Skeleton } from "@/components/ui/skeleton";
+} from "@nventra/ui/components/dropdown-menu";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import {
   Table,
   TableBody,
@@ -24,7 +24,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@nventra/ui/components/table";
 import { useBranch } from "@/hooks/use-branch";
 import {
   usePurchaseRequests,

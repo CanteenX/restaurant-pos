@@ -1,7 +1,7 @@
 import { useEffect, useRef, type FormEvent } from 'react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { NativeSelect } from '@/components/ui/native-select';
+import { ControlButton as Button } from '@nventra/ui/components/button';
+import { ControlInput as Input } from '@nventra/ui/components/input';
+import { NativeSelect } from '@nventra/ui/components/native-select';
 import { FormField } from '@/components/form-field';
 import { SectionCard } from '@/components/section-card';
 import { PermissionEditor, SectionPreview } from './team-permissions';

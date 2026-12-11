@@ -3,10 +3,9 @@
 import * as React from "react"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 
-import { cn } from "@/lib/utils"
-import { Button } from "@/components/ui/button"
+import { cn } from "../lib/utils"
+import { Button, ControlButton } from "./button"
 import { XIcon } from "lucide-react"
-import { useI18n } from "@/lib/i18n/context"
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
@@ -44,11 +43,15 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  closeLabel = "Close",
+  appearance = "pos",
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
+  closeLabel?: string
+  appearance?: "pos" | "control"
 }) {
-  const { t } = useI18n()
+  const CloseButton = appearance === "control" ? ControlButton : Button
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -65,7 +68,7 @@ function DialogContent({
           <DialogPrimitive.Close
             data-slot="dialog-close"
             render={
-              <Button
+              <CloseButton
                 variant="ghost"
                 className="absolute top-2 right-2"
                 size="icon-sm"
@@ -74,7 +77,7 @@ function DialogContent({
           >
             <XIcon
             />
-            <span className="sr-only">{t("common.close")}</span>
+            <span className="sr-only">{closeLabel}</span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Popup>
@@ -95,11 +98,14 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
 function DialogFooter({
   className,
   showCloseButton = false,
+  appearance = "pos",
   children,
   ...props
 }: React.ComponentProps<"div"> & {
   showCloseButton?: boolean
+  appearance?: "pos" | "control"
 }) {
+  const CloseButton = appearance === "control" ? ControlButton : Button
   return (
     <div
       data-slot="dialog-footer"
@@ -111,7 +117,7 @@ function DialogFooter({
     >
       {children}
       {showCloseButton && (
-        <DialogPrimitive.Close render={<Button variant="outline" />}>
+        <DialogPrimitive.Close render={<CloseButton variant="outline" />}>
           Close
         </DialogPrimitive.Close>
       )}
@@ -148,7 +154,17 @@ function DialogDescription({
   )
 }
 
+function ControlDialogContent(props: React.ComponentProps<typeof DialogContent>) {
+  return <DialogContent {...props} appearance="control" />
+}
+
+function ControlDialogFooter(props: React.ComponentProps<typeof DialogFooter>) {
+  return <DialogFooter {...props} appearance="control" />
+}
+
 export {
+  ControlDialogContent,
+  ControlDialogFooter,
   Dialog,
   DialogClose,
   DialogContent,

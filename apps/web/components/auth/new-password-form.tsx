@@ -3,9 +3,9 @@
 import { useState } from "react";
 import { newPasswordSchema } from "@nventra/types";
 import { AuthNotice } from "@/components/auth/auth-shell";
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { PasswordInput } from "@/components/ui/password-input";
+import { Button } from "@nventra/ui/components/button";
+import { Label } from "@nventra/ui/components/label";
+import { PasswordInput } from "@/components/ui-adapters/password-input";
 import { useI18n } from "@/lib/i18n/context";
 
 interface NewPasswordFormProps {

@@ -1,8 +1,8 @@
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
-import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
+import { ControlButton as Button } from "@nventra/ui/components/button"
+import { Skeleton } from "@nventra/ui/components/skeleton"
 
 // DataTable pattern, by composition:
 //   <TableToolbar>filters / actions</TableToolbar>

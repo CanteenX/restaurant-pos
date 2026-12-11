@@ -11,7 +11,7 @@ import { Building2Icon, LifeBuoyIcon, Loader2Icon, LogOutIcon, ScrollTextIcon, S
 import { AppShell, NavButton } from '@/components/app-shell';
 import { AuthLayout, AuthMessage } from '@/components/auth-layout';
 import { EmptyState } from '@/components/empty-state';
-import { Button } from '@/components/ui/button';
+import { ControlButton as Button } from '@nventra/ui/components/button';
 import { CredentialFields, EnrolmentKey, FactorFields, RecoveryCodeList } from './staff-sign-in';
 
 type Challenge = { challenge: string; enrollmentSecret?: string; invited?: boolean };

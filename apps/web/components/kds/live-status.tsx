@@ -1,7 +1,7 @@
 "use client";
 
 import { Volume2, VolumeX, WifiOff } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import { useNotificationMute } from "@/hooks/use-notification-mute";
 import { playNotificationFeedback } from "@/lib/notification-feedback";
 import { unlockAudio, useAudioUnlocked } from "@/lib/audio-unlock";

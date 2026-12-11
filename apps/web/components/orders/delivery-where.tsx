@@ -1,7 +1,7 @@
 "use client";
 
 import { MapPin, Navigation } from "lucide-react";
-import { buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@nventra/ui/components/button";
 import { useI18n } from "@/lib/i18n/context";
 import { cn } from "@/lib/utils";
 

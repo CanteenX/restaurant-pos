@@ -5,8 +5,8 @@ import { SectionCard } from '@/components/section-card';
 import { FormField } from '@/components/form-field';
 import { EmptyState } from '@/components/empty-state';
 import { StatusBadge } from '@/components/status-badge';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { ControlButton as Button } from '@nventra/ui/components/button';
+import { ControlInput as Input } from '@nventra/ui/components/input';
 import { accountTone, hostedTone, ticketPriorityTone, ticketStatusTone } from './business-tones';
 import { FormActions, ListSkeleton, LoadError, Notice, inlinePanel, legendClass, plainList, rowCard, sectionSpacing } from './business-ui';
 

@@ -6,10 +6,10 @@ import { FormField } from '@/components/form-field';
 import { EmptyState } from '@/components/empty-state';
 import { StatusBadge } from '@/components/status-badge';
 import { TableRegion } from '@/components/data-table';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { NativeSelect } from '@/components/ui/native-select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { ControlButton as Button } from '@nventra/ui/components/button';
+import { ControlInput as Input } from '@nventra/ui/components/input';
+import { NativeSelect } from '@nventra/ui/components/native-select';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@nventra/ui/components/table';
 import { invoiceStatus } from './business-tones';
 import { FormActions, ListSkeleton, LoadError, inlinePanel, legendClass, plainList, rowCard, sectionSpacing } from './business-ui';
 

@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { CreatePoDialog } from "@/components/inventory/create-po-dialog";
 import { InventoryTabs } from "@/components/inventory/inventory-tabs";
-import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Badge } from "@nventra/ui/components/badge";
+import { Card } from "@nventra/ui/components/card";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import {
   Table,
   TableBody,
@@ -13,7 +13,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@nventra/ui/components/table";
 import { useBranch } from "@/hooks/use-branch";
 import { usePurchaseOrders, type PurchaseOrder } from "@/hooks/use-inventory";
 import { formatCurrency } from "@/lib/format";

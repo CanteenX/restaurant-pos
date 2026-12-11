@@ -3,6 +3,8 @@
 @import "tw-animate-css";
 @import "@nventra/ui/theme.css";
 
+@source "../../../packages/ui/components";
+
 @source "../components";
 @source "../lib";
 
@@ -82,6 +84,7 @@
 
 :root {
   color-scheme: light;
+  --ui-danger-text: var(--destructive-foreground);
   --destructive-foreground: #B91C1C;
   --destructive-on-solid: #111827;
   --success-foreground: color-mix(in srgb, var(--success) 45%, var(--foreground));

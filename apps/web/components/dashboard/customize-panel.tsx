@@ -1,8 +1,8 @@
 "use client";
 
 import { ArrowDown, ArrowUp, Eye, EyeOff, RotateCcw } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
 import { useI18n } from "@/lib/i18n/context";
 import {
   DEFAULT_DASHBOARD_PREFS,

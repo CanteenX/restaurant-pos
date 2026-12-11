@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
+import { Input } from "@nventra/ui/components/input";
 import { fetchTallyExport, useSaveTallyMapping, useTallyMapping } from "@/hooks/use-accounting";
 import { ApiError } from "@/lib/api";
 import { useI18n, type TranslationKey } from "@/lib/i18n/context";

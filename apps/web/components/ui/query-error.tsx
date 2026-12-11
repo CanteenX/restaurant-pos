@@ -2,7 +2,7 @@
 
 import { RefreshCw } from "lucide-react";
 import { ApiError } from "@/lib/api";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import { cn } from "@/lib/utils";
 
 /** Plain-language reason a request failed, naming a permission problem as one. */
