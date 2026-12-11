@@ -20,7 +20,7 @@ const AUTH_LIMIT_SOURCE = new URL('../../apps/control-api/src/auth-limit.ts', im
  *   'peer'  - the socket (Render appends/overwrites XFF: safe)
  *   'xff'   - the right-most X-Forwarded-For hop as the client sent it (spoofable)
  */
-async function mockApi(t, { keyOn, status, limitedBody = 'Too many attempts' }) {
+async function mockApi(t, { keyOn, status, limitedBody = 'Too many attempts', limitedType = 'text/plain; charset=utf-8', location }) {
   const seen = { bodies: [], origins: [], counts: new Map() };
   const server = http.createServer((req, res) => {
     let body = '';
@@ -28,12 +28,12 @@ async function mockApi(t, { keyOn, status, limitedBody = 'Too many attempts' }) 
     req.on('end', () => {
       seen.bodies.push(body);
       seen.origins.push(req.headers.origin);
-      if (status) { res.statusCode = status; res.end(); return; }
+      if (status) { res.statusCode = status; if (location) res.setHeader('location', location); res.end(); return; }
       if (req.method !== 'POST' || ![STAFF, PORTAL].includes(req.url)) { res.statusCode = 404; res.end(); return; }
       const { email } = JSON.parse(body);
       const address = keyOn === 'peer' ? req.socket.remoteAddress : req.headers['x-forwarded-for'].split(',').at(-1).trim();
       const bump = (key) => { const n = (seen.counts.get(key) ?? 0) + 1; seen.counts.set(key, n); return n; };
-      const limited = () => { res.statusCode = 429; res.setHeader('content-type', 'text/plain; charset=utf-8'); res.end(limitedBody); };
+      const limited = () => { res.statusCode = 429; if (limitedType) res.setHeader('content-type', limitedType); res.end(limitedBody); };
       if (bump(req.url + ':peer:' + address) > PER_ADDRESS) { limited(); return; }
       if (bump(req.url + ':id:' + email) > PER_IDENTITY) { limited(); return; }
       res.statusCode = 401;
@@ -112,6 +112,31 @@ test('a 429 without the app limiter message (an edge or proxy 429) is inconclusi
 
 test('the CLI exits 2 when the only 429 seen is not from the app limiter', async (t) => {
   assert.equal((await cli([(await mockApi(t, { keyOn: 'peer', limitedBody: 'Too Many Requests' })).base])).code, 2);
+});
+
+test('a 429 with the right body but a non-text/plain content type is inconclusive', async (t) => {
+  for (const limitedType of ['application/json', 'text/html; charset=utf-8', '']) {
+    const { base } = await mockApi(t, { keyOn: 'peer', limitedType });
+    const result = await checkXff({ baseUrl: base, kind: 'staff', log: () => {} });
+    assert.equal(result.verdict, 'inconclusive', JSON.stringify(limitedType));
+  }
+});
+
+test('redirects are never followed: any 3xx is inconclusive after one request', async (t) => {
+  for (const status of [301, 302, 307, 308]) {
+    const { base, seen } = await mockApi(t, { status, location: '/elsewhere' });
+    const result = await checkXff({ baseUrl: base, kind: 'staff', log: () => {} });
+    assert.equal(result.verdict, 'inconclusive', String(status));
+    assert.deepEqual(result.statuses, [status]);
+    assert.equal(seen.bodies.length, 1);
+  }
+});
+
+test('requests are sent with redirect: manual', async () => {
+  const inits = [];
+  const fetchImpl = async (_url, init) => { inits.push(init); return new Response('', { status: 404 }); };
+  await checkXff({ baseUrl: 'https://x.example', kind: 'staff', log: () => {}, fetchImpl });
+  assert.equal(inits[0].redirect, 'manual');
 });
 
 function cli(args) {
