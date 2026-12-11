@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   apiRewrites, buildUpstreamHeaders, PROXY_CLIENT_HEADER, PROXY_SECRET_HEADER, readProxySecret, resolveApiUpstream,
-  stripProxyHeaders,
+  readEdge, stripProxyHeaders, upstreamTarget,
 } from './api-upstream.mjs';
 
 const REJECTED = 'Invalid Control API origin';
@@ -72,15 +72,62 @@ test('builds the rewrite only for the Control API prefix', () => {
 
 test('proxy secret is optional but must be strong when set', () => {
   assert.equal(readProxySecret({}), undefined);
-  assert.equal(readProxySecret({ VERCEL: '1', CONTROL_PROXY_SECRET: 'a'.repeat(64) }), 'a'.repeat(64));
-  assert.throws(() => readProxySecret({ VERCEL: '1', CONTROL_PROXY_SECRET: 'short' }), /CONTROL_PROXY_SECRET/);
-  assert.throws(() => readProxySecret({ VERCEL: '1', CONTROL_PROXY_SECRET: 'a b'.repeat(20) }), /CONTROL_PROXY_SECRET/);
+  assert.equal(readProxySecret({ CONTROL_EDGE: 'vercel', CONTROL_PROXY_SECRET: 'a'.repeat(64) }), 'a'.repeat(64));
+  assert.equal(readProxySecret({ CONTROL_EDGE: 'render', CONTROL_PROXY_SECRET: 'a'.repeat(64) }), 'a'.repeat(64));
+  for (const edge of ['vercel', 'render', undefined]) {
+    assert.throws(() => readProxySecret({ CONTROL_EDGE: edge, CONTROL_PROXY_SECRET: 'short' }), /CONTROL_PROXY_SECRET/);
+    assert.throws(() => readProxySecret({ CONTROL_EDGE: edge, CONTROL_PROXY_SECRET: 'a b'.repeat(20) }), /CONTROL_PROXY_SECRET/);
+  }
 });
 
-test('proxy secret is refused off Vercel, where x-real-ip is client-controlled, without echoing it', () => {
-  const secret = 'do-not-echo-'.repeat(4);
-  for (const env of [{ CONTROL_PROXY_SECRET: secret }, { CONTROL_PROXY_SECRET: secret, VERCEL: '' }]) {
-    assert.throws(() => readProxySecret(env), (error) => /only on Vercel/.test(error.message) && !error.message.includes(secret));
+test('CONTROL_EDGE selects a known platform; unset or unknown trusts none', () => {
+  assert.equal(readEdge({}), undefined);
+  assert.equal(readEdge({ CONTROL_EDGE: '' }), undefined);
+  assert.equal(readEdge({ CONTROL_EDGE: 'vercel' }), 'vercel');
+  assert.equal(readEdge({ CONTROL_EDGE: 'render' }), 'render');
+  for (const unknown of ['Render', 'VERCEL', 'cloudflare', ' render', 'render ', 'constructor', '__proto__']) {
+    assert.equal(readEdge({ CONTROL_EDGE: unknown }), undefined);
+  }
+});
+
+test('without a known edge the secret is never sent, whatever else is set', () => {
+  const secret = 'b'.repeat(64);
+  for (const env of [{ CONTROL_PROXY_SECRET: secret }, { CONTROL_PROXY_SECRET: secret, VERCEL: '1' },
+    { CONTROL_PROXY_SECRET: secret, CONTROL_EDGE: 'heroku' }]) {
+    assert.equal(readProxySecret(env), undefined);
+  }
+});
+
+test('vercel edge trusts x-real-ip, else the first x-forwarded-for entry (both overwritten by Vercel)', () => {
+  const viaReal = buildUpstreamHeaders(new Headers({ 'x-real-ip': '203.0.113.9', 'x-forwarded-for': '1.1.1.1' }), 's', 'vercel');
+  assert.equal(viaReal.get(PROXY_CLIENT_HEADER), '203.0.113.9');
+  const viaChain = buildUpstreamHeaders(new Headers({ 'x-forwarded-for': '198.51.100.7, 10.0.0.1' }), 's', 'vercel');
+  assert.equal(viaChain.get(PROXY_CLIENT_HEADER), '198.51.100.7');
+});
+
+test('render edge trusts only the right-most x-forwarded-for hop, so client-written entries lose', () => {
+  const spoofed = new Headers({ 'x-forwarded-for': '9.9.9.9, 8.8.8.8, 203.0.113.9', 'x-real-ip': '9.9.9.9',
+    'true-client-ip': '9.9.9.9', 'cf-connecting-ip': '9.9.9.9', [PROXY_CLIENT_HEADER]: '9.9.9.9' });
+  const out = buildUpstreamHeaders(spoofed, 's', 'render');
+  assert.equal(out.get(PROXY_CLIENT_HEADER), '203.0.113.9');
+  assert.equal(out.get('x-forwarded-for'), '203.0.113.9');
+  assert.equal(out.get('x-real-ip'), '203.0.113.9');
+  assert.equal(buildUpstreamHeaders(new Headers({ 'x-forwarded-for': '203.0.113.9 ' }), 's', 'render').get(PROXY_CLIENT_HEADER), '203.0.113.9');
+});
+
+test('render edge ignores x-real-ip, true-client-ip and cf-connecting-ip, and sends no address without a hop', () => {
+  for (const headers of [{ 'x-real-ip': '9.9.9.9' }, { 'true-client-ip': '9.9.9.9' }, { 'cf-connecting-ip': '9.9.9.9' },
+    { 'x-forwarded-for': '' }, { 'x-forwarded-for': '9.9.9.9, ' }, { [PROXY_CLIENT_HEADER]: '9.9.9.9' }]) {
+    assert.equal(buildUpstreamHeaders(new Headers(headers), 's', 'render').get(PROXY_CLIENT_HEADER), null, JSON.stringify(headers));
+  }
+});
+
+test('an unknown or unset edge never forwards a client address', () => {
+  const headers = new Headers({ 'x-real-ip': '9.9.9.9', 'x-forwarded-for': '9.9.9.9', [PROXY_CLIENT_HEADER]: '9.9.9.9' });
+  for (const edge of [undefined, 'heroku']) {
+    const out = buildUpstreamHeaders(headers, undefined, edge);
+    assert.equal(out.get(PROXY_CLIENT_HEADER), null);
+    assert.equal(out.get(PROXY_SECRET_HEADER), null);
   }
 });
 
@@ -95,31 +142,47 @@ test('no-secret branch still strips client-sent proxy headers and keeps the rest
 
 test('upstream headers carry the secret and drop a forged one', () => {
   const incoming = new Headers({ [PROXY_SECRET_HEADER]: 'forged', cookie: '__Host-s=1', origin: 'https://c.vercel.app' });
-  const out = buildUpstreamHeaders(incoming, 'good-secret');
+  const out = buildUpstreamHeaders(incoming, 'good-secret', 'vercel');
   assert.equal(out.get(PROXY_SECRET_HEADER), 'good-secret');
   assert.equal(out.get('cookie'), '__Host-s=1');
   assert.equal(out.get('origin'), 'https://c.vercel.app');
-  assert.equal(buildUpstreamHeaders(incoming, undefined).get(PROXY_SECRET_HEADER), null);
+  assert.equal(buildUpstreamHeaders(incoming, undefined, 'vercel').get(PROXY_SECRET_HEADER), null);
 });
 
 test('upstream headers pin the client address to one value', () => {
-  const viaReal = buildUpstreamHeaders(new Headers({ 'x-real-ip': '203.0.113.9', 'x-forwarded-for': '1.1.1.1, 2.2.2.2' }), undefined);
+  const viaReal = buildUpstreamHeaders(new Headers({ 'x-real-ip': '203.0.113.9', 'x-forwarded-for': '1.1.1.1, 2.2.2.2' }), undefined, 'vercel');
   assert.equal(viaReal.get('x-forwarded-for'), '203.0.113.9');
-  const viaChain = buildUpstreamHeaders(new Headers({ 'x-forwarded-for': '198.51.100.7, 10.0.0.1' }), undefined);
+  const viaChain = buildUpstreamHeaders(new Headers({ 'x-forwarded-for': '198.51.100.7, 10.0.0.1' }), undefined, 'vercel');
   assert.equal(viaChain.get('x-forwarded-for'), '198.51.100.7');
   assert.equal(viaChain.get('x-real-ip'), '198.51.100.7');
-  assert.equal(buildUpstreamHeaders(new Headers(), undefined).get('x-forwarded-for'), null);
+  assert.equal(buildUpstreamHeaders(new Headers(), undefined, 'vercel').get('x-forwarded-for'), null);
 });
 
 test('proxy overwrites, never appends to, the client address header the API trusts', () => {
   const forged = { [PROXY_CLIENT_HEADER]: '9.9.9.9', 'x-forwarded-for': '9.9.9.9, 8.8.8.8' };
-  const out = buildUpstreamHeaders(new Headers({ ...forged, 'x-real-ip': '203.0.113.9' }), 'a'.repeat(64));
+  const out = buildUpstreamHeaders(new Headers({ ...forged, 'x-real-ip': '203.0.113.9' }), 'a'.repeat(64), 'vercel');
   assert.equal(out.get(PROXY_CLIENT_HEADER), '203.0.113.9');
   assert.equal(out.get('x-forwarded-for'), '203.0.113.9');
   assert.equal(out.get('x-real-ip'), '203.0.113.9');
 });
 
 test('proxy drops a forged client address header when the platform gave none', () => {
-  const out = buildUpstreamHeaders(new Headers({ [PROXY_CLIENT_HEADER]: '9.9.9.9' }), 'a'.repeat(64));
+  const out = buildUpstreamHeaders(new Headers({ [PROXY_CLIENT_HEADER]: '9.9.9.9' }), 'a'.repeat(64), 'vercel');
   assert.equal(out.get(PROXY_CLIENT_HEADER), null);
+});
+
+test('the health check reaches the API with exactly the raw liveness URL the gate exempts', () => {
+  const target = upstreamTarget({ pathname: '/api/control/v1/health', search: '' }, 'http://127.0.0.1:4002');
+  assert.equal(target.href, 'http://127.0.0.1:4002/api/control/v1/health');
+  assert.equal(target.pathname + target.search, '/api/control/v1/health');
+});
+
+test('the rewrite target keeps path and query as sent and never leaves the upstream origin', () => {
+  const upstream = 'http://127.0.0.1:4002';
+  assert.equal(upstreamTarget({ pathname: '/api/control/v1/health', search: '?x=1' }, upstream).href,
+    'http://127.0.0.1:4002/api/control/v1/health?x=1');
+  assert.equal(upstreamTarget({ pathname: '/api/control/v1%2Fhealth', search: '' }, upstream).pathname, '/api/control/v1%2Fhealth');
+  for (const pathname of ['//evil.example/api/control/v1/x', '/\\evil.example/api', '/api/control/v1/../../x']) {
+    assert.equal(upstreamTarget({ pathname, search: '' }, upstream).origin, upstream);
+  }
 });
