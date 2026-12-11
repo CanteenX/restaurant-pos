@@ -1,0 +1,16 @@
+[Unit]
+Description=Nventra POS (Docker Compose)
+Documentation=https://github.com/CanteenX/restaurant-pos
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=900
+ExecStart=/usr/lib/nventra-pos/stack-owner.sh up
+ExecStop=/usr/lib/nventra-pos/stack-owner.sh down
+
+[Install]
+WantedBy=multi-user.target

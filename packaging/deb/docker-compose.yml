@@ -1,11 +1,14 @@
+x-package-labels: &package-labels
+  io.nventra.installation: linux-package
+
 services:
   postgres:
+    labels: *package-labels
     image: postgres:16-alpine
-    container_name: nventra-pos-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: nventra
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing POSTGRES_PASSWORD in /etc/nodedr-orderrestro/nodedr-orderrestro.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing POSTGRES_PASSWORD in /etc/nventra-pos/nventra-pos.env}
       POSTGRES_DB: nventra_pos
     expose:
       - "5432"
@@ -17,12 +20,12 @@ services:
       timeout: 5s
       retries: 10
   db-setup:
+    labels: *package-labels
     image: ghcr.io/canteenx/nventra-pos-backend:@VERSION@
-    container_name: nventra-pos-db-setup
     command: ["setup"]
     environment:
       NVENTRA_DB_HOST: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing POSTGRES_PASSWORD in /etc/nodedr-orderrestro/nodedr-orderrestro.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing POSTGRES_PASSWORD in /etc/nventra-pos/nventra-pos.env}
       NVENTRA_DATABASE_URL_FILE: /run/nventra-db/runtime-url
     volumes:
       - db_runtime_auth:/run/nventra-db
@@ -30,15 +33,19 @@ services:
       postgres:
         condition: service_healthy
   backend:
+    labels: *package-labels
     image: ghcr.io/canteenx/nventra-pos-backend:@VERSION@
-    container_name: nventra-pos-backend
     restart: unless-stopped
     environment:
       NVENTRA_DATABASE_URL_FILE: /run/nventra-db/runtime-url
+      JWT_SECRET: ${JWT_SECRET:?missing JWT_SECRET in /etc/nventra-pos/nventra-pos.env}
       SESSION_IDLE_MINUTES: "${SESSION_IDLE_MINUTES:-60}"
       SESSION_MAX_HOURS: "${SESSION_MAX_HOURS:-12}"
       PORT: "4000"
       CORS_ORIGIN: "${FRONTEND_ORIGIN:-http://localhost:1995}"
+      PUBLIC_URL: "${PUBLIC_URL:-}"
+      SMTP_URL: "${SMTP_URL:-}"
+      SMTP_FROM: "${SMTP_FROM:-}"
       COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       UPLOADS_DIR: "/data/uploads"
       VERIFACTU_PRODUCER_ID: "${VERIFACTU_PRODUCER_ID:-}"
@@ -48,6 +55,12 @@ services:
     depends_on:
       db-setup:
         condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
     expose:
       - "4000"
     volumes:
@@ -59,15 +72,29 @@ services:
       - 'c 189:* rmw'
       - 'c 180:* rmw'
   web:
+    labels: *package-labels
     image: ghcr.io/canteenx/nventra-pos-web:@VERSION@
-    container_name: nventra-pos-web
     restart: unless-stopped
     ports:
       - "${HOST_PORT:-1995}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://'+(process.env.HOSTNAME||'127.0.0.1')+':3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 volumes:
   pg_data:
+    labels: *package-labels
   db_runtime_auth:
+    labels: *package-labels
   uploads_data:
+    labels: *package-labels
   state:
+    labels: *package-labels
+networks:
+  default:
+    labels: *package-labels
