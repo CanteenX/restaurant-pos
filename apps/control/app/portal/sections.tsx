@@ -12,12 +12,46 @@ type Download = { id: string; label: string };
 type Ticket = { id: string; subject: string; status: string };
 type Message = { id: string; direction: 'inbound' | 'outbound'; text: string };
 
+const RETRY_CONTROL = 'data-retry-control';
+
+// Failure state plus the matching notice: recovering clears the notice only if a failure was shown.
+// The previous value is read from a ref so no side effect runs inside a state updater.
+function useFailure() {
+  const { clear } = usePortalFeedback();
+  const [failed, setFailed] = useState<'load' | 'more'>();
+  const current = useRef(failed);
+  const fail = useCallback((kind: 'load' | 'more') => {
+    current.current = kind;
+    setFailed(kind);
+  }, []);
+  const recover = useCallback(() => {
+    if (current.current) clear();
+    current.current = undefined;
+    setFailed(undefined);
+  }, [clear]);
+  return { failed, fail, recover };
+}
+
+// A retry button unmounts once its retry succeeds; keyboard and screen-reader focus would fall to <body>.
+// If it had focus, hand focus to the reloaded region instead.
+function useRetryFocus() {
+  const region = useRef<HTMLElement>(null);
+  const [token, setToken] = useState(0);
+  useEffect(() => {
+    if (token && document.activeElement === document.body) region.current?.focus();
+  }, [token]);
+  const restore = useCallback(() => {
+    if (document.activeElement?.closest('[' + RETRY_CONTROL + ']')) setToken((value) => value + 1);
+  }, []);
+  return { region, restore };
+}
+
 function useCollection<T>(path: string, onError: Failure, refresh = 0) {
   const [data, setData] = useState<Page<T>>();
   const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState<'load' | 'more'>();
+  const { failed, fail, recover } = useFailure();
+  const { region, restore } = useRetryFocus();
   const [attempt, setAttempt] = useState(0);
-  const { clear } = usePortalFeedback();
   const active = useRef<AbortController | undefined>(undefined);
   const pending = useRef(false);
 
@@ -27,18 +61,16 @@ function useCollection<T>(path: string, onError: Failure, refresh = 0) {
     void call<Page<T>>(path, undefined, scope.signal).then((page) => {
       if (scope.signal.aborted) return;
       setData(page);
-      setFailed((previous) => {
-        if (previous) clear();
-        return undefined;
-      });
+      restore();
+      recover();
     }).catch((error: unknown) => {
       if (scope.signal.aborted) return;
       setData(undefined);
-      setFailed('load');
+      fail('load');
       onError(error);
     });
     return () => scope.abort();
-  }, [path, refresh, attempt, onError, clear]);
+  }, [path, refresh, attempt, onError, fail, recover, restore]);
 
   // Retry a failed first load; a failed "more" keeps the rows already shown and retries from its button.
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
@@ -52,41 +84,43 @@ function useCollection<T>(path: string, onError: Failure, refresh = 0) {
       const page = await call<Page<T>>(pagePath(path, data.nextCursor), undefined, scope.signal);
       if (scope.signal.aborted) return;
       setData((current) => current && ({ items: [...current.items, ...page.items], nextCursor: page.nextCursor }));
-      if (failed) clear();
-      setFailed(undefined);
+      restore();
+      recover();
     } catch (error) {
       if (!scope.signal.aborted) {
-        setFailed('more');
+        fail('more');
         onError(error);
       }
     } finally {
       pending.current = false;
-      if (!scope.signal.aborted) setLoading(false);
+      // Always reset: a newer scope may have superseded this one and would never clear it. Setting state
+      // after unmount is a no-op.
+      setLoading(false);
     }
   }
-  return { data, more, loading, failed, retry };
+  return { data, more, loading, failed, retry, region };
 }
 
 function LoadRetry({ what, failed, retry }: { what: string; failed?: 'load' | 'more'; retry: () => void }) {
-  return failed === 'load' ? <button type="button" onClick={retry}>Retry loading {what}</button> : null;
+  return failed === 'load' ? <button type="button" {...{ [RETRY_CONTROL]: '' }} onClick={retry}>Retry loading {what}</button> : null;
 }
 
 function Payments({ id, onError }: { id: string; onError: Failure }) {
-  const { data, more, loading, failed, retry } = useCollection<Payment>('portal/invoices/' + encodeURIComponent(id) + '/payments', onError);
-  return <section aria-label="Invoice payments">
+  const { data, more, loading, failed, retry, region } = useCollection<Payment>('portal/invoices/' + encodeURIComponent(id) + '/payments', onError);
+  return <section ref={region} tabIndex={-1} aria-label="Invoice payments">
     {data?.items.length === 0 && <p>No payments recorded.</p>}
     {!!data?.items.length && <ul>{data.items.map((payment) => <li key={payment.id}>
       {payment.reference} · {payment.method === 'upi' ? 'UPI' : 'Bank transfer'} · {formatInr(payment.amountPaise)}
     </li>)}</ul>}
     <LoadRetry what="payments" failed={failed} retry={retry} />
-    {data?.nextCursor && <button type="button" disabled={loading} onClick={more}>{failed === 'more' ? 'Retry more payments' : 'More payments'}</button>}
+    {data?.nextCursor && <button type="button" disabled={loading} {...{ [RETRY_CONTROL]: failed === 'more' ? '' : undefined }} onClick={more}>{failed === 'more' ? 'Retry more payments' : 'More payments'}</button>}
   </section>;
 }
 
 export function Invoices({ onError }: { onError: Failure }) {
   const [selected, setSelected] = useState<string>();
-  const { data, more, loading, failed, retry } = useCollection<Invoice>('portal/invoices', onError);
-  return <section className="detail" aria-label="Invoices"><h2>Invoices</h2>
+  const { data, more, loading, failed, retry, region } = useCollection<Invoice>('portal/invoices', onError);
+  return <section ref={region} tabIndex={-1} className="detail" aria-label="Invoices"><h2>Invoices</h2>
     {data?.items.length === 0 && <p>No invoices.</p>}
     {!!data?.items.length && <div className="table-scroll" role="region" tabIndex={0} aria-label="Invoices table"><table>
       <thead><tr><th scope="col">Reference</th><th scope="col">Due date</th><th scope="col">Invoice amount</th>
@@ -98,27 +132,27 @@ export function Invoices({ onError }: { onError: Failure }) {
       </tr>)}</tbody>
     </table></div>}
     <LoadRetry what="invoices" failed={failed} retry={retry} />
-    {data?.nextCursor && <button type="button" disabled={loading} onClick={more}>{failed === 'more' ? 'Retry more invoices' : 'More invoices'}</button>}
+    {data?.nextCursor && <button type="button" disabled={loading} {...{ [RETRY_CONTROL]: failed === 'more' ? '' : undefined }} onClick={more}>{failed === 'more' ? 'Retry more invoices' : 'More invoices'}</button>}
     {selected && data?.items.some((row) => row.id === selected) && <Payments key={selected} id={selected} onError={onError} />}
   </section>;
 }
 
 export function Outlets({ onError }: { onError: Failure }) {
-  const { data, more, loading, failed, retry } = useCollection<Outlet>('portal/outlets', onError);
-  return <section className="detail" aria-label="Outlets"><h2>Outlets and service plans</h2>
+  const { data, more, loading, failed, retry, region } = useCollection<Outlet>('portal/outlets', onError);
+  return <section ref={region} tabIndex={-1} className="detail" aria-label="Outlets"><h2>Outlets and service plans</h2>
     {data?.items.length === 0 && <p>No active outlets.</p>}
     {!!data?.items.length && <ul>{data.items.map((outlet) => <li key={outlet.id}>
       <strong>{outlet.displayName}</strong> · {outlet.timeZone}
       {outlet.plan && <p><strong>{outlet.plan.label}</strong> · Ends {outlet.plan.endsAt.slice(0, 10)}</p>}
     </li>)}</ul>}
     <LoadRetry what="outlets" failed={failed} retry={retry} />
-    {data?.nextCursor && <button type="button" disabled={loading} onClick={more}>{failed === 'more' ? 'Retry more outlets' : 'More outlets'}</button>}
+    {data?.nextCursor && <button type="button" disabled={loading} {...{ [RETRY_CONTROL]: failed === 'more' ? '' : undefined }} onClick={more}>{failed === 'more' ? 'Retry more outlets' : 'More outlets'}</button>}
   </section>;
 }
 
 export function Downloads({ onError }: { onError: Failure }) {
-  const { data, failed, retry } = useCollection<Download>('portal/downloads', onError);
-  return <section className="detail" aria-label="Downloads"><h2>Downloads</h2>
+  const { data, failed, retry, region } = useCollection<Download>('portal/downloads', onError);
+  return <section ref={region} tabIndex={-1} className="detail" aria-label="Downloads"><h2>Downloads</h2>
     {data?.items.length === 0 && <p>No files are available.</p>}
     {!!data?.items.length && <ul>{data.items.map((file) => <li key={file.id}>
       <a href={'/api/control/v1/portal/downloads/' + encodeURIComponent(file.id)} download>{file.label}</a>
@@ -133,9 +167,9 @@ function TicketConversation({ id, onError }: { id: string; onError: Failure }) {
   const requests = useRequestScope();
   const paging = useRef(false);
   const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState<'load' | 'more'>();
+  const { failed, fail, recover } = useFailure();
+  const { region, restore } = useRetryFocus();
   const [attempt, setAttempt] = useState(0);
-  const { clear } = usePortalFeedback();
 
   useEffect(() => {
     const scope = requests.current;
@@ -143,16 +177,14 @@ function TicketConversation({ id, onError }: { id: string; onError: Failure }) {
     void call<Ticket & { messages: Page<Message> }>(path, undefined, scope).then((value) => {
       if (scope.aborted) return;
       setTicket(value);
-      setFailed((previous) => {
-        if (previous) clear();
-        return undefined;
-      });
+      restore();
+      recover();
     }).catch((error: unknown) => {
       if (scope.aborted) return;
-      setFailed('load');
+      fail('load');
       onError(error);
     });
-  }, [path, onError, requests, attempt, clear]);
+  }, [path, onError, requests, attempt, fail, recover, restore]);
 
   async function more() {
     const scope = requests.current;
@@ -165,28 +197,28 @@ function TicketConversation({ id, onError }: { id: string; onError: Failure }) {
         setTicket((current) => current && ({
           ...next, messages: { items: [...current.messages.items, ...next.messages.items], nextCursor: next.messages.nextCursor },
         }));
-        if (failed) clear();
-        setFailed(undefined);
+        restore();
+        recover();
       }
     } catch (error) {
       if (!scope.aborted) {
-        setFailed('more');
+        fail('more');
         onError(error);
       }
     } finally {
       paging.current = false;
-      if (!scope.aborted) setLoading(false);
+      setLoading(false);
     }
   }
 
   if (!ticket) return <LoadRetry what="conversation" failed={failed} retry={() => setAttempt((value) => value + 1)} />;
-  return <section aria-label="Ticket conversation">
+  return <section ref={region} tabIndex={-1} aria-label="Ticket conversation">
     <h3>{ticket.subject}</h3>
     <ol>{ticket.messages.items.map((message) => <li key={message.id}>
       <strong>{message.direction === 'outbound' ? 'Nventra support' : 'Customer'}</strong>
       <p style={{ whiteSpace: 'pre-wrap' }}>{message.text}</p>
     </li>)}</ol>
-    {ticket.messages.nextCursor && <button type="button" disabled={loading} onClick={more}>{failed === 'more' ? 'Retry more messages' : 'More messages'}</button>}
+    {ticket.messages.nextCursor && <button type="button" disabled={loading} {...{ [RETRY_CONTROL]: failed === 'more' ? '' : undefined }} onClick={more}>{failed === 'more' ? 'Retry more messages' : 'More messages'}</button>}
   </section>;
 }
 
@@ -197,7 +229,7 @@ export function PortalTickets({ onError }: { onError: Failure }) {
   const requests = useRequestScope();
   const attempt = useRef<{ body: string; key: string } | undefined>(undefined);
   const pending = useRef(false);
-  const { data, more, loading, failed, retry } = useCollection<Ticket>('portal/tickets', onError, refresh);
+  const { data, more, loading, failed, retry, region } = useCollection<Ticket>('portal/tickets', onError, refresh);
   const { succeed, clear } = usePortalFeedback();
 
   async function raise(event: FormEvent<HTMLFormElement>) {
@@ -231,7 +263,7 @@ export function PortalTickets({ onError }: { onError: Failure }) {
     }
   }
 
-  return <section className="detail" aria-label="Support tickets"><h2>Support tickets</h2>
+  return <section ref={region} tabIndex={-1} className="detail" aria-label="Support tickets"><h2>Support tickets</h2>
     <form onSubmit={raise}><fieldset disabled={busy}>
       <label>Subject<input name="subject" required maxLength={160} /></label>
       <label>Message<textarea name="text" required maxLength={4000} rows={4} /></label>
@@ -242,7 +274,7 @@ export function PortalTickets({ onError }: { onError: Failure }) {
     {data && <ul>{data.items.map((ticket) => <li key={ticket.id}>
       <button type="button" aria-pressed={selected === ticket.id} onClick={() => setSelected(ticket.id)}>{ticket.subject}</button> · {ticket.status}
     </li>)}</ul>}
-    {data?.nextCursor && <button type="button" disabled={loading} onClick={more}>{failed === 'more' ? 'Retry more tickets' : 'More tickets'}</button>}
+    {data?.nextCursor && <button type="button" disabled={loading} {...{ [RETRY_CONTROL]: failed === 'more' ? '' : undefined }} onClick={more}>{failed === 'more' ? 'Retry more tickets' : 'More tickets'}</button>}
     {selected && data?.items.some((row) => row.id === selected) && <TicketConversation key={selected} id={selected} onError={onError} />}
   </section>;
 }

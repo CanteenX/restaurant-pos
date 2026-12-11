@@ -106,7 +106,7 @@ function PortalShell() {
               </div>
             </fieldset>
           </form>
-        </section> : <p role="status">Checking customer session…</p>}
+        </section> : <p>Checking customer session…</p>}
     </main>
   </>;
 }
@@ -123,6 +123,17 @@ function CustomerWorkspace({ onExpired }: { onExpired: () => void }) {
     clear();
     setRevision((next) => next + 1);
   }, [clear]);
+
+  const loadingRegion = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const retryFocus = useRef(false);
+  // The Retry button unmounts while access is rechecked: park focus on its section, then move it to the
+  // loaded heading (or back to a failed Retry) once the check settles, unless the user moved elsewhere.
+  function retrySummary() {
+    retryFocus.current = true;
+    loadingRegion.current?.focus();
+    refreshAccess();
+  }
 
   const showError = useCallback((failure: unknown) => {
     if (failure instanceof ApiError && failure.status === 401) return onExpired();
@@ -152,13 +163,21 @@ function CustomerWorkspace({ onExpired }: { onExpired: () => void }) {
     return () => controller.abort();
   }, [revision, showError]);
 
+  useEffect(() => {
+    if (!retryFocus.current || (!summary && !summaryFailed)) return;
+    retryFocus.current = false;
+    if (document.activeElement !== loadingRegion.current && document.activeElement !== document.body) return;
+    if (summary) heading.current?.focus();
+    else loadingRegion.current?.querySelector('button')?.focus();
+  }, [summary, summaryFailed]);
+
   const active = summary?.hostedStatus === 'active';
   return <>
-    {!summary ? <section className="detail">
-      {!summaryFailed && <p role="status">Checking hosted access…</p>}
-      {summaryFailed && <button type="button" onClick={refreshAccess}>Retry</button>}
+    {!summary ? <section ref={loadingRegion} tabIndex={-1} className="detail">
+      {!summaryFailed && <p>Checking hosted access…</p>}
+      {summaryFailed && <button type="button" onClick={retrySummary}>Retry</button>}
     </section> : <>
-      <h1>{summary.business.displayName}</h1>
+      <h1 ref={heading} tabIndex={-1}>{summary.business.displayName}</h1>
       {summary.hostedStatus === 'suspended' && <aside aria-label="Hosted access suspended">
         <h2>Hosted access suspended</h2>
         <p>{summary.paymentInstructions}</p>
