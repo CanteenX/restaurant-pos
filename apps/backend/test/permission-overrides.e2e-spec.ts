@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 // Per-user permission overrides + departments + invoice-text parsing, end to
 // end against a real migrated + seeded Postgres.
 //   OVERRIDES_E2E=1 DATABASE_URL=... JWT_SECRET=x npm run test:e2e -- permission-overrides
@@ -42,6 +43,7 @@ run('Permission overrides & departments (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
 
     owner = await login('owner@demo.local', 'Password123!');
     const me = await owner.get('/api/v1/auth/me').expect(200);

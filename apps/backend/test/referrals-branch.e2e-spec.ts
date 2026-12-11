@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-member-access -- supertest bodies are untyped by design */
 // Referral staff routes validate branchId at the boundary (#147): a missing
 // or blank branchId is a 400 instead of silently matching "any branch of my
@@ -64,6 +65,7 @@ describe('Referrals branchId validation (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
 
     const mine = await prisma.restaurant.create({

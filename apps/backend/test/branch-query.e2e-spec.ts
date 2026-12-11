@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 import { ForbiddenException, INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -54,6 +55,7 @@ describe('menu and order branch query boundaries', () => {
       .compile();
     app = module.createNestApplication();
     await app.init();
+    await listenOnLoopback(app);
   });
   afterAll(async () => {
     await app.close();
