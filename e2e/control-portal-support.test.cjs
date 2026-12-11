@@ -3,7 +3,7 @@ const test = require('node:test');
 const { readFileSync } = require('node:fs');
 const ts = require('../apps/control/node_modules/typescript');
 const compile = (module, path) => module._compile(ts.transpileModule(readFileSync(path, 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 }).outputText, path);
 require.extensions['.tsx'] = compile;
 require.extensions['.ts'] = compile;
@@ -26,7 +26,7 @@ test('money rendering never throws or invents a figure for invalid amounts', () 
 
 test('portal failures get explicit, distinct messages for rate limit, unavailable access and key conflicts', () => {
   const { ApiError } = require(app + 'api.ts');
-  const { portalFailureMessage } = require(app + 'portal-feedback.ts');
+  const { portalFailureMessage } = require(app + 'portal-messages.ts');
   const text = (status) => portalFailureMessage(new ApiError(status));
   assert.match(text(429), /too many requests/i);
   assert.match(text(403), /hosted access is unavailable/i);

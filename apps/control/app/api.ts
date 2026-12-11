@@ -17,6 +17,10 @@ export async function call<T>(path: string, body?: object, signal?: AbortSignal,
   return response.json();
 }
 
+export function isAbortError(failure: unknown) {
+  return failure instanceof DOMException && failure.name === 'AbortError';
+}
+
 export function pagePath(path: string, cursor: Page<unknown>['nextCursor']) {
   return cursor === null ? path : path + (path.includes('?') ? '&' : '?') + 'cursor=' + encodeURIComponent(cursor);
 }
