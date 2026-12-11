@@ -23,6 +23,46 @@ check "installer disables the in-app updater" 'grep -Fq "updater: !reset null" c
 check "installer retains an installed release and checks volume provenance" 'grep -Fq "installed-version" setup-nventra.ps1 && grep -Fq "Assert-OwnedVolumes" setup-nventra.ps1'
 check "installer checks exact default network ownership" 'grep -Fq "Assert-OwnedNetwork" setup-nventra.ps1'
 check "installer checks legacy JWT persistence before recreating containers" 'grep -Fq "Assert-PersistedJwtState" setup-nventra.ps1'
+if command -v python3 >/dev/null; then
+  if python3 - <<'PYTEST'
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+source = Path("setup-nventra.ps1").read_text(encoding="utf-8")
+match = re.search(r"^    \$stateProbe = '((?:[^']|'')*)'$", source, re.MULTILINE)
+assert match, "Missing JWT state probe"
+command = match.group(1).replace("''", "'")
+command = command.replace("file=/state/jwt-secret", 'file="$1"', 1)
+
+with tempfile.TemporaryDirectory() as scratch:
+    key = Path(scratch) / "key"
+    def check(expected):
+        result = subprocess.run(
+            ["sh", "-c", command, "fixture", str(key)],
+            capture_output=True,
+        )
+        assert (result.returncode == 0) == expected, "Accepted wrong JWT state fixture"
+        assert not result.stdout and not result.stderr, "Probe produced output"
+
+    check(False)
+    for malformed in (b"", b"q" * 64, b"f" * 63, b"f" * 65, b"F" * 64, b"f" * 64 + b"\n"):
+        key.write_bytes(malformed)
+        check(False)
+    key.write_bytes(b"f" * 64)
+    check(True)
+    key.rename(key.with_suffix(".target"))
+    key.symlink_to(key.with_suffix(".target"))
+    check(False)
+PYTEST
+  then
+    echo "ok:   JWT probe rejects malformed state without producing output"
+  else
+    echo "FAIL: JWT state validation"
+    fail=1
+  fi
+fi
 if command -v python3 >/dev/null && docker compose version >/dev/null 2>&1; then
   check_rendered_stack() {
     (

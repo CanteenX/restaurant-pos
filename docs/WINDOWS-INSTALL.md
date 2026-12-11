@@ -21,7 +21,7 @@ Use a newer signed installer to update. Start uses the saved release, and Setup 
 
 ### Legacy JWT configuration
 
-Setup keeps an explicit JWT secret in the protected dotenv. An older backend with an absent or placeholder setting may instead use its persisted key from the named state volume. Setup checks that the verified old backend actually mounted that volume and that the state file exists, without reading or copying its contents. The state volume is retained on uninstall.
+Setup keeps an explicit JWT secret in the protected dotenv. An older backend with an absent or placeholder setting may instead use its persisted key from the named state volume. Setup checks that the verified old backend actually mounted that volume and that the state file matches the backend’s generated format using an isolated read-only probe that never prints or copies the key. The state volume is retained on uninstall.
 
 If Setup reports unverified state, keep the old container and volumes intact. Back up the old installation and have its administrator recover the original JWT settings securely before retrying. A key saved only in the container's writable layer is lost if that container is recreated; rotating the key can also make stored integration credentials unreadable.
 

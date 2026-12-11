@@ -130,6 +130,9 @@ try {
             if ($args -notcontains "type=volume,source=${project}_state,target=/state,readonly,volume-nocopy") {
                 throw 'State verification must mount the exact volume read-only.'
             }
+            if ($args[-1] -notlike "*wc -c*-eq 64*grep -Eq*" -or -not $args[-1].Contains('^[0-9a-f]{64}$')) {
+                throw 'State verification must silently validate the exact backend key format.'
+            }
             $global:readOnlyStateChecks++
             if (-not $global:fixtureStateFile) { $global:LASTEXITCODE = 1 }
             return
@@ -152,7 +155,7 @@ try {
     Assert-PersistedJwtState $project @('verified-backend')
     if ($global:readOnlyStateChecks -ne 1) { throw 'Did not verify named legacy state read-only.' }
     $global:fixtureStateFile = $false
-    Assert-Refused { Assert-PersistedJwtState $project @() } 'cannot be verified without reading the key'
+    Assert-Refused { Assert-PersistedJwtState $project @() } 'could not be verified safely'
     Write-Host 'Windows version and Compose resource ownership policies passed.'
 } finally {
     [IO.Directory]::Delete($scratch, $true)
