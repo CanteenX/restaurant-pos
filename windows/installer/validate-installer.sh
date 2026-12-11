@@ -20,4 +20,32 @@ check "installer pins a release and pulls app images without a source build" 'gr
 check "setup migrates and preserves the durable env" 'grep -Fq "ProgramData" setup-nventra.ps1 && grep -Fq "legacyEnv" setup-nventra.ps1 && grep -Fq -- "--env-file" setup-nventra.ps1'
 check "setup generates a real updater token" 'grep -Fq "UPDATER_TOKEN=\$(New-Secret" setup-nventra.ps1'
 check "installer waits for health and propagates setup failure" 'grep -Fq "/api/health" setup-nventra.ps1 && grep -Fq "ewWaitUntilTerminated" nventra.iss && grep -Fq "ResultCode <> 0" nventra.iss'
+if command -v python3 >/dev/null && docker compose version >/dev/null 2>&1; then
+  check_rendered_stack() {
+    (
+      set -o pipefail
+      APP_VERSION=1.1.2 JWT_SECRET=configuration-check UPDATER_TOKEN=configuration-check \
+        docker compose --project-name "$1" -f ../../docker-compose.yml -f compose.windows.yml config --format json |
+        python3 -c '
+import json, sys
+config = json.load(sys.stdin)
+services = config["services"]
+assert set(services) == {"postgres", "db-setup", "backend", "web", "updater"}
+for name, service in services.items():
+    assert service["container_name"] == "nventra-pos-windows-" + name
+updater = services["updater"]
+assert updater["environment"]["TARGET_CONTAINERS"] == "nventra-pos-windows-backend,nventra-pos-windows-web"
+assert updater["environment"]["DB_SETUP_CONTAINER"] == services["db-setup"]["container_name"]
+assert updater["image"] == "nventra-pos-windows-updater:1.1.2"
+assert services["db-setup"]["image"] == services["backend"]["image"]
+assert not services["backend"].get("device_cgroup_rules")
+assert {mount["target"] for mount in services["backend"]["volumes"]} == {"/data/uploads", "/run/nventra-db"}
+for name in ("pg_data", "db_runtime_auth", "uploads_data"):
+    assert config["volumes"][name]["name"] == sys.argv[1] + "_" + name
+' "$1"
+    )
+  }
+  check "rendered Windows project isolates containers and updater" 'check_rendered_stack nventra-pos-windows'
+  check "legacy project keeps its original volume names" 'check_rendered_stack nventrapos'
+fi
 exit $fail

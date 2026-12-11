@@ -14,7 +14,9 @@ The Windows package omits Linux USB device mounts. Use a supported network print
 
 The machine configuration lives in `%ProgramData%\NventraPOS\.env`, with access restricted to administrators and SYSTEM.
 Setup migrates an existing installation-directory dotenv when there is no saved machine configuration and preserves database and session secrets.
-Uninstall stops and removes the containers while retaining the dotenv and named Compose volumes. Reinstall uses the same Compose project and volumes.
+New installations use the `nventra-pos-windows` Compose project and Windows-specific container names. If a source install uses port 1995, configure a different port for the package.
+Upgrades retain the original `nventrapos` project when Setup can match the old installer configuration and containers to this installation. If legacy volumes have no matching containers, Setup stops and leaves them intact.
+Uninstall removes the package containers and retains the dotenv, project ownership file, and named volumes. Reinstall uses the saved project and volumes.
 
 ## Maintainer verification
 

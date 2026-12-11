@@ -92,8 +92,69 @@ function Write-EnvFile {
 }
 
 $env:APP_VERSION = $Version
-$compose = @('--project-name', 'nventrapos', '--project-directory', $AppDir, '--env-file', $envPath,
-    '-f', (Join-Path $AppDir 'docker-compose.yml'), '-f', (Join-Path $AppDir 'compose.windows.yml'))
+$marker = Join-Path $stateDir 'compose-project'
+$baseCompose = Join-Path $AppDir 'docker-compose.yml'
+$legacyEnv = Join-Path $AppDir '.env'
+
+function Get-OwnedContainers([string]$project) {
+    $containers = @(docker ps -aq --filter "label=com.docker.compose.project=$project")
+    if ($LASTEXITCODE -ne 0) { throw 'Could not inspect Docker Compose project ownership.' }
+    foreach ($container in $containers) {
+        $labels = docker inspect --format '{{json .Config.Labels}}' $container
+        if ($LASTEXITCODE -ne 0) { throw 'Could not inspect Docker container ownership.' }
+        $files = ($labels | ConvertFrom-Json).'com.docker.compose.project.config_files'
+        if (-not $files -or (($files -split ',')[0] -ine $baseCompose)) {
+            throw "Docker project $project includes containers from a different installation."
+        }
+    }
+    return $containers
+}
+
+function Get-ComposeProject {
+    if (Test-Path -LiteralPath $marker) {
+        $saved = [IO.File]::ReadAllText($marker).Trim()
+        if ($saved -notin @('nventrapos', 'nventra-pos-windows')) {
+            throw 'The saved Docker project identifier is invalid.'
+        }
+        $null = Get-OwnedContainers $saved
+        return $saved
+    }
+    if ($Action -ne 'install') { throw 'Run the installer before controlling services.' }
+
+    $project = 'nventra-pos-windows'
+    # Use the original nventrapos project only when the old installer dotenv
+    # and matching live or stopped containers jointly identify that install.
+    if ((Test-Path -LiteralPath $legacyEnv) -or (Test-Path -LiteralPath $envPath)) {
+        if (@(Get-OwnedContainers 'nventrapos').Count -gt 0) {
+            $project = 'nventrapos'
+        } else {
+            $oldVolumes = @(docker volume ls --quiet --filter 'name=^nventrapos_')
+            if ($LASTEXITCODE -ne 0) { throw 'Could not inspect legacy Docker volumes.' }
+            if ($oldVolumes.Count -gt 0) {
+                throw 'Legacy Docker volumes could not be verified. Keep them intact and restore the previous installer containers before retrying.'
+            }
+        }
+    }
+    if ($project -eq 'nventra-pos-windows') {
+        $volumes = @(docker volume ls --quiet --filter "name=^${project}_")
+        if ($LASTEXITCODE -ne 0) { throw 'Could not inspect existing Docker volumes.' }
+        if (@(Get-OwnedContainers $project).Count -gt 0 -or $volumes.Count -gt 0) {
+            throw 'The Windows installer project is already in use without a saved ownership record.'
+        }
+    }
+    return $project
+}
+
+function Assert-PackageContainerNames([string]$project) {
+    $owned = @(Get-OwnedContainers $project)
+    foreach ($service in @('postgres', 'db-setup', 'backend', 'web', 'updater')) {
+        $namedContainers = @(docker ps -aq --filter "name=^/nventra-pos-windows-$service$")
+        if ($LASTEXITCODE -ne 0) { throw 'Could not inspect Windows package container names.' }
+        if ($namedContainers | Where-Object { $_ -notin $owned }) {
+            throw "The Windows package container name for $service belongs to a different installation."
+        }
+    }
+}
 
 function Invoke-Compose([string[]]$command) {
     docker compose @compose @command
@@ -116,26 +177,42 @@ function Wait-Healthy {
 }
 
 try {
+    if ($Action -eq 'down' -and (-not (Test-Path -LiteralPath $marker) -or -not (Test-DockerReady))) { exit 0 }
+    if ($Action -eq 'install' -or $Action -eq 'start') { Assert-Prerequisites }
+    $project = Get-ComposeProject
+    Assert-PackageContainerNames $project
+    $compose = @('--project-name', $project, '--project-directory', $AppDir, '--env-file', $envPath,
+        '-f', $baseCompose, '-f', (Join-Path $AppDir 'compose.windows.yml'))
     switch ($Action) {
         'install' {
-            Assert-Prerequisites
             Write-EnvFile
             Invoke-Compose @('config', '--quiet')
             Invoke-Compose @('pull', 'postgres', 'backend', 'web')
             Invoke-Compose @('build', 'updater')
+            if (-not (Test-Path -LiteralPath $marker)) {
+                [IO.File]::WriteAllText($marker, $project)
+            }
+            if ($project -eq 'nventrapos') {
+                # Check again on a retry after a failed migration.
+                foreach ($container in @(Get-OwnedContainers $project)) {
+                    $name = docker inspect --format '{{.Name}}' $container
+                    if ($LASTEXITCODE -ne 0) { throw 'Could not inspect legacy container names.' }
+                    if ($name -match '^/nventra-pos-(postgres|db-setup|backend|web|updater)$') {
+                        Invoke-Compose @('down')
+                        break
+                    }
+                }
+            }
             Invoke-Compose @('up', '-d', '--no-build')
             Wait-Healthy
         }
         'start' {
-            Assert-Prerequisites
             if (-not (Test-Path -LiteralPath $envPath)) { throw 'Run the installer before starting services.' }
             Invoke-Compose @('up', '-d', '--no-build')
             Wait-Healthy
         }
-        'stop' { if (Test-Path -LiteralPath $envPath) { Invoke-Compose @('stop') } }
-        'down' {
-            if ((Test-Path -LiteralPath $envPath) -and (Test-DockerReady)) { Invoke-Compose @('down') }
-        }
+        'stop' { Invoke-Compose @('stop') }
+        'down' { Invoke-Compose @('down') }
     }
 } catch {
     Log $_.Exception.Message

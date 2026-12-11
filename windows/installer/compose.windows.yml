@@ -1,7 +1,21 @@
-# Windows Docker Desktop does not expose Linux host USB device paths.
-# Keep the upload volume and omit the Linux-only printer device rules.
+# Keep package container names separate from the source distribution.
+# Docker Desktop does not expose Linux host USB devices.
 services:
+  postgres:
+    container_name: nventra-pos-windows-postgres
+  db-setup:
+    container_name: nventra-pos-windows-db-setup
   backend:
+    container_name: nventra-pos-windows-backend
     volumes: !override
+      - db_runtime_auth:/run/nventra-db:ro
       - uploads_data:/data/uploads
     device_cgroup_rules: !reset []
+  web:
+    container_name: nventra-pos-windows-web
+  updater:
+    container_name: nventra-pos-windows-updater
+    image: nventra-pos-windows-updater:${APP_VERSION:?missing APP_VERSION}
+    environment:
+      TARGET_CONTAINERS: nventra-pos-windows-backend,nventra-pos-windows-web
+      DB_SETUP_CONTAINER: nventra-pos-windows-db-setup
