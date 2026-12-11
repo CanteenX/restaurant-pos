@@ -132,6 +132,7 @@ for (const action of ['pagination', 'refresh', 'reply', 'queue'] as const) {
       await expect(page.getByText(address, { exact: true })).toHaveCount(0);
     }
     if (action === 'reply') {
+      await expect(page.getByText('Could not complete the reply.', { exact: true })).toHaveCount(0, { timeout: 500 });
       await expect(page.getByRole('button', { name: /Printer support/ })).toBeVisible();
       await page.getByRole('button', { name: 'Retry ticket' }).click();
       await expect(threadText).toBeVisible();

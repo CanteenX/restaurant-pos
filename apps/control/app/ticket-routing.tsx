@@ -5,7 +5,6 @@ import { call, pagePath, useRequestScope, type Page } from './api';
 import { ticketPatch } from '@nventra/types/dist/control-ticket';
 import { FormField } from '@/components/form-field';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native-select';
 
 type Scope = { businessId: string; outletId: string };
@@ -94,7 +93,8 @@ export function TicketAssignment({ ticket, busy, directory, save }: {
       }} />}
       <DirectoryChoice label="Ticket owner" path="tickets/eligible-owners" empty="Unassigned" value={ownerId} select={setOwnerId} />
       {requireConfirmation && <label className="flex items-start gap-2 text-sm">
-        <Input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" checked={confirmed} required onChange={(event) => setConfirmed(event.currentTarget.checked)} />
+        <input type="checkbox"
+          className="mt-0.5 size-4 min-h-0 shrink-0 p-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" checked={confirmed} required onChange={(event) => setConfirmed(event.currentTarget.checked)} />
         I verified that this email belongs to the selected business.
       </label>}
       <Button className="justify-self-start" type="submit" disabled={!(businessChanged || outletChanged || ownerChanged) ||

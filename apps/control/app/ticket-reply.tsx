@@ -4,7 +4,6 @@ import { useRef, useState, type FormEvent } from 'react';
 import { call } from './api';
 import { FormField } from '@/components/form-field';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { LoaderCircle } from 'lucide-react';
 
@@ -14,15 +13,15 @@ const templates = [
   { label: 'Use request-details template', text: 'Could you share what you expected to happen, what happened instead, and which outlet was affected?' },
 ];
 
-export function TicketReply({ path, target, busy, change, refresh, queued }: {
+export function TicketReply({ path, target, busy, sending, change, refresh, queued }: {
   path: string;
   target: ReplyTarget;
   busy: boolean;
+  sending: boolean;
   change: (action: (signal: AbortSignal) => Promise<void>) => Promise<void>;
   refresh: (signal: AbortSignal) => Promise<void>;
   queued: () => void;
 }) {
-  const [sending, setSending] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [draft, setDraft] = useState('');
   const attempt = useRef<{ text: string; requestKey: string }>(undefined);
@@ -34,7 +33,6 @@ export function TicketReply({ path, target, busy, change, refresh, queued }: {
     if (busy || typeof text !== 'string' || !text.trim() || (!target.verified && !confirmed)) return;
     const request = attempt.current?.text === text ? attempt.current : { text, requestKey: crypto.randomUUID() };
     attempt.current = request;
-    setSending(true);
     void change(async (signal) => {
       await call(path + '/messages', { ...request, ...(!target.verified && { acknowledgeUnverified: true }) });
       if (signal.aborted) return;
@@ -44,7 +42,7 @@ export function TicketReply({ path, target, busy, change, refresh, queued }: {
       setDraft('');
       setConfirmed(false);
       queued();
-    }).finally(() => setSending(false));
+    });
   }
 
   return <form onSubmit={submit}>
@@ -52,7 +50,8 @@ export function TicketReply({ path, target, busy, change, refresh, queued }: {
       <legend className="mb-2 font-semibold">Email reply</legend>
       <p className="m-0 text-sm [overflow-wrap:anywhere]">To <strong>{target.address}</strong></p>
       {!target.verified && <label className="flex items-start gap-2 text-sm">
-        <Input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" checked={confirmed} onChange={(event) => setConfirmed(event.currentTarget.checked)} required />
+        <input type="checkbox"
+          className="mt-0.5 size-4 min-h-0 shrink-0 p-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" checked={confirmed} onChange={(event) => setConfirmed(event.currentTarget.checked)} required />
         I checked this unverified recipient.
       </label>}
       <div className="flex flex-wrap gap-2">{templates.map(({ label, text }) =>

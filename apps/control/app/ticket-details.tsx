@@ -41,7 +41,8 @@ export function TicketDetails({ id, manage, directory, reply, report, clearError
 }) {
   const path = 'tickets/' + id;
   const [ticket, setTicket] = useState<Detail | null>();
-  const [busy, setBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState<'ticket' | 'reply'>();
+  const busy = pendingAction !== undefined;
   const inFlight = useRef(false);
   const [notice, setNotice] = useState('');
   const requests = useRequestScope();
@@ -63,7 +64,7 @@ export function TicketDetails({ id, manage, directory, reply, report, clearError
     const scope = requests.current;
     if (!scope || scope.aborted || inFlight.current) return;
     inFlight.current = true;
-    setBusy(true);
+    setPendingAction(replyAction ? 'reply' : 'ticket');
     setNotice('');
     clearError();
     try { await action(scope); }
@@ -75,10 +76,12 @@ export function TicketDetails({ id, manage, directory, reply, report, clearError
         noteAttempt.current = undefined;
       }
       report(failure);
-      if (replyAction) toast.error('Could not complete the reply.');
+      if (replyAction && !scope.aborted && !(failure instanceof ApiError && [401, 403].includes(failure.status))) {
+        toast.error('Could not complete the reply.');
+      }
     } finally {
       inFlight.current = false;
-      if (!scope.aborted) setBusy(false);
+      if (!scope.aborted) setPendingAction(undefined);
     }
   }
 
@@ -208,7 +211,8 @@ export function TicketDetails({ id, manage, directory, reply, report, clearError
         }} />}
       {reply && ticket.replyChannel !== 'portal' && (ticket.replyTarget ?
         <TicketReply key={ticket.replyTarget.address + ':' + ticket.replyTarget.verified}
-          path={path} target={ticket.replyTarget} busy={busy} change={(action) => change(action, true)}
+          path={path} target={ticket.replyTarget} busy={busy} sending={pendingAction === 'reply'}
+          change={(action) => change(action, true)}
           refresh={refreshConversation} queued={() => {
             setNotice('Reply queued.');
             toast.success('Email reply queued for delivery.');
