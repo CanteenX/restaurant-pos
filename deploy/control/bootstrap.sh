@@ -64,9 +64,16 @@ SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLIC
   WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) \gexec
 
 -- Re-assert the attributes every run so drift (a reused cluster, a manual
--- ALTER) cannot leave a login with extra power.
-SELECT format('ALTER ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS', r)
-  FROM unnest(ARRAY['control_owner','control_api','control_portal','control_operator','control_mail']) r \gexec
+-- ALTER) cannot leave a login with extra power. PostgreSQL 16 refuses any
+-- mention of SUPERUSER, REPLICATION or BYPASSRLS from a non-superuser admin
+-- (Neon), even as a no-op, so those are named only when a role actually has
+-- one; then a non-superuser admin fails loudly instead of leaving the drift.
+SELECT format('ALTER ROLE %I LOGIN NOCREATEDB NOCREATEROLE%s%s%s', rolname,
+    CASE WHEN rolsuper THEN ' NOSUPERUSER' ELSE '' END,
+    CASE WHEN rolreplication THEN ' NOREPLICATION' ELSE '' END,
+    CASE WHEN rolbypassrls THEN ' NOBYPASSRLS' ELSE '' END)
+  FROM pg_roles
+  WHERE rolname IN ('control_owner','control_api','control_portal','control_operator','control_mail') \gexec
 
 SELECT format('ALTER ROLE %I PASSWORD %L', r, p)
   FROM (VALUES ('control_owner', :'owner_pw'), ('control_api', :'api_pw'), ('control_portal', :'portal_pw'),
@@ -89,6 +96,20 @@ SELECT format('GRANT control_owner TO %I WITH SET TRUE', current_user)
 SELECT format('ALTER DATABASE %I OWNER TO control_owner', :'dbname') \gexec
 SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', :'dbname') \gexec
 SELECT format('GRANT CONNECT ON DATABASE %I TO control_api, control_portal, control_operator, control_mail', :'dbname') \gexec
+
+-- Managed Postgres (Neon): drop the temporary membership again so the admin
+-- does not keep inheriting owner privileges. Grant, alter, revoke on every
+-- run keeps this re-runnable. Only the grant this admin made to itself is
+-- removed (the ADMIN OPTION it got by creating the role stays, so the next run
+-- can grant again); skipped for a real superuser. The admin keeps CONNECT so
+-- the next run can still reach the database.
+SELECT format('GRANT CONNECT ON DATABASE %I TO %I', :'dbname', current_user)
+  WHERE NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) \gexec
+SELECT format('REVOKE control_owner FROM %I', current_user)
+  WHERE NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+    AND EXISTS (SELECT 1 FROM pg_auth_members m
+      JOIN pg_roles g ON g.oid = m.roleid JOIN pg_roles u ON u.oid = m.member JOIN pg_roles b ON b.oid = m.grantor
+      WHERE g.rolname = 'control_owner' AND u.rolname = current_user AND b.rolname = current_user) \gexec
 SQL
 
 # PGSSLMODE (e.g. require, for Neon) is honoured by psql and added to the URL
