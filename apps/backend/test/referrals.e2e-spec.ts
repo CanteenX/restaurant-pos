@@ -324,7 +324,7 @@ run('Referral rewards (e2e)', () => {
     });
     const requested = 5000;
     const adjustments = { loyaltyPointsToRedeem: requested, tipAmount: 10 };
-    const bills = [];
+    const bills: Awaited<ReturnType<typeof preview>>[] = [];
     for (const { body } of orders) {
       await accept(body.id);
       bills.push(await preview(body.id, adjustments));
