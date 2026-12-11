@@ -27,6 +27,7 @@ COPY apps/web/package.json apps/web/package.json
 COPY apps/control/package.json apps/control/package.json
 COPY apps/control-api/package.json apps/control-api/package.json
 COPY packages/types/package.json packages/types/package.json
+COPY packages/ui/package.json packages/ui/package.json
 RUN pnpm install --frozen-lockfile --filter @nventra/control-api...
 
 # --- builder: shared types, Prisma client, tsc ---

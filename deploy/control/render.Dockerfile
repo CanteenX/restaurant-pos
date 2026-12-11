@@ -21,6 +21,7 @@ COPY apps/web/package.json apps/web/package.json
 COPY apps/control/package.json apps/control/package.json
 COPY apps/control-api/package.json apps/control-api/package.json
 COPY packages/types/package.json packages/types/package.json
+COPY packages/ui/package.json packages/ui/package.json
 RUN pnpm install --frozen-lockfile --filter @nventra/control... --filter @nventra/control-api...
 
 # The rewrite destination is baked in at build time; the supervisor sets the
@@ -29,6 +30,7 @@ FROM deps AS builder
 ENV CONTROL_API_UPSTREAM=http://127.0.0.1:4002 \
     NEXT_TELEMETRY_DISABLED=1
 COPY packages/types packages/types
+COPY packages/ui packages/ui
 COPY apps/control-api apps/control-api
 COPY apps/control apps/control
 RUN pnpm --filter @nventra/types build
@@ -49,6 +51,7 @@ WORKDIR /repo
 COPY --from=builder /repo/node_modules ./node_modules
 COPY --from=builder /repo/packages/types/dist ./packages/types/dist
 COPY --from=builder /repo/packages/types/package.json ./packages/types/package.json
+COPY --from=builder /repo/packages/ui ./packages/ui
 COPY --from=builder /repo/packages/types/node_modules ./packages/types/node_modules
 COPY --from=builder /repo/apps/control-api/node_modules ./apps/control-api/node_modules
 COPY --from=builder /repo/apps/control-api/dist ./apps/control-api/dist

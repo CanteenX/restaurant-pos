@@ -19,6 +19,7 @@ const pageExtensions = ['tsx', 'ts', 'jsx', 'js', ...(process.env.CONTROL_UI_FIX
 
 export default {
   poweredByHeader: false,
+  transpilePackages: ["@nventra/ui"],
   pageExtensions,
   async rewrites() {
     return apiRewrites(upstream);

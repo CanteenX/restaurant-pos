@@ -80,7 +80,12 @@ jobs:
               - "apps/backend/**"
               - "packages/types/**"
               - "pnpm-lock.yaml"
+            pos:
+              - "apps/web/**"
+              - "packages/ui/**"
+              - "pnpm-lock.yaml"
             control:
+              - "packages/ui/**"
               - "apps/control/**"
               - "apps/control-api/**"
               - "deploy/control/**"
@@ -114,6 +119,10 @@ jobs:
 
       - name: Lint
         run: pnpm -r --if-present lint
+
+      - name: POS production build
+        if: steps.changes.outputs.pos == 'true'
+        run: pnpm --filter web build
 
       - name: Unit tests
         run: pnpm -r --if-present test

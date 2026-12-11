@@ -19,7 +19,7 @@ services:
     repo: https://github.com/CanteenX/restaurant-pos
     branch: staging # Control ships from staging, independent of POS releases on master (owner decision 11 Dec 2026)
     autoDeployTrigger: off # deploys are manual: migrate first, then deploy (runbook)
-    dockerContext: .
+    dockerContext: . # Monorepo root includes packages/ui and packages/types.
     dockerfilePath: ./deploy/control/render.Dockerfile # last stage "render" (blueprints cannot pick a target)
     # Through the web proxy to the API's database-free liveness route.
     healthCheckPath: /api/control/v1/health
