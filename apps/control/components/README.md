@@ -17,14 +17,8 @@ Stack: Tailwind v4 + shadcn/ui (style `base-nova`, on Base UI) + lucide icons, c
   `selectOption`, and `PermissionEditor` markup is asserted by `e2e/control-team-components.test.cjs`.
 - **One `role="alert"` / `role="status"` at a time** per screen. Patterns here add none.
 - **Don't add inline `style` attributes or `<script>`.** Use classes.
-- `e2e/control-table-access.test.cjs` reads the source of `team.tsx`, `audit-log.tsx`,
-  `business-billing.tsx`, `outlet-plans.tsx` and `portal/sections.tsx` for a literal
-  `className="table-scroll" role="region" tabIndex={0} aria-label=...`. If you switch one of
-  those files to `TableRegion`, update that test to accept `<TableRegion label=...>` in the
-  same PR.
-- Legacy CSS (`app/styles.css`) stays loaded in a low cascade layer for
-  screens not yet migrated. Element rules there skip anything with `data-slot`, so `ui/*`
-  components are unaffected. Delete a legacy rule only when no screen uses it (Area F).
+- Use `TableRegion` for horizontally scrollable tables. Its accessible label, keyboard focus,
+  and mobile scroll hint are asserted by `e2e/control-table-access.test.cjs`.
 
 ## Primitives (`components/ui/*`)
 

@@ -5,7 +5,6 @@ const read = (file) => readFileSync(`apps/control/${file}`, 'utf8');
 const team = read('app/team-tables.tsx');
 const editor = read('app/team-editor.tsx');
 const dataTable = read('components/data-table.tsx');
-const css = readFileSync('apps/control/app/styles.css', 'utf8');
 
 test('team and role tables expose a focusable labelled scroll region and a visible cue', () => {
   assert.match(team, /import \{[^}]*\bTableRegion\b[^}]*\} from '@\/components\/data-table'/);
@@ -13,7 +12,8 @@ test('team and role tables expose a focusable labelled scroll region and a visib
   assert.match(team, /<TableRegion label="Team table"/);
   assert.match(dataTable, /className=\{cn\("table-scroll[^"]*"[^)]*\)\}\s+role="region" tabIndex=\{0\}\s+aria-label=\{label\}/);
   assert.match(dataTable, /Scroll horizontally to see all columns/);
-  assert.match(css, /\.table-scroll:focus-visible/);
+  assert.match(dataTable, /focus-visible:outline-2[^"]*focus-visible:outline-ring/);
+  assert.match(dataTable, /max-\[600px\]:block/);
 });
 
 test('role key HTML pattern supports hyphens under the Unicode sets flag', () => {

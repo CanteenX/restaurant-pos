@@ -1,12 +1,6 @@
-/* Nventra Control Center design system entry (Tailwind v4 + shadcn/ui tokens).
-   Layer order: the legacy screen styles (styles.css) sit ABOVE
-   Tailwind's preflight but BELOW components and utilities, so un-migrated
-   screens keep their look while every ui/* component and utility class wins. */
-@layer theme, base, legacy, components, utilities;
-
+/* Nventra Control Center design system (Tailwind v4 + shadcn/ui tokens). */
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "./styles.css" layer(legacy);
 
 @source "../components";
 @source "../lib";
@@ -115,9 +109,7 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* Light theme. Primary is the Nventra Control green from the original
-   styles.css (#205b44). Every text/background pair below meets WCAG AA
-   (4.5:1) on white and on --background. */
+/* Nventra Control light theme. */
 :root {
   color-scheme: light;
   --background: #f7f8f7;
