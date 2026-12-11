@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   apiRewrites, buildUpstreamHeaders, PROXY_CLIENT_HEADER, PROXY_SECRET_HEADER, readProxySecret, resolveApiUpstream,
-  isSafeProxyPath, readEdge, stripProxyHeaders, upstreamTarget,
+  isSafeProxyPath, readEdge, stripProxyHeaders, upstreamTarget, createRenderFallbackWarner, RENDER_FALLBACK_WARNING_INTERVAL_MS,
 } from './api-upstream.mjs';
 
 const REJECTED = 'Invalid Control API origin';
@@ -105,16 +105,16 @@ test('the secret is sent whenever it is set; the edge only chooses where the cli
     { CONTROL_PROXY_SECRET: secret, CONTROL_EDGE: 'heroku' }]) {
     assert.equal(readProxySecret(env), secret);
   }
-  const spoofy = new Headers({ 'x-real-ip': '9.9.9.9', 'x-forwarded-for': '9.9.9.9, 8.8.8.8', [PROXY_CLIENT_HEADER]: '9.9.9.9' });
+  const spoofy = new Headers({ 'x-real-ip': '192.0.2.9', 'x-forwarded-for': '192.0.2.9, 192.0.2.8', [PROXY_CLIENT_HEADER]: '192.0.2.9' });
   const out = buildUpstreamHeaders(spoofy, secret, readEdge({ CONTROL_EDGE: 'vercel' }));
   assert.equal(out.get(PROXY_SECRET_HEADER), secret);
   assert.equal(out.get(PROXY_CLIENT_HEADER), null, 'off-platform edge must not forward a client-chosen address');
 });
 
 test('vercel edge trusts x-real-ip, else the first x-forwarded-for entry (both overwritten by Vercel)', () => {
-  const viaReal = buildUpstreamHeaders(new Headers({ 'x-real-ip': '203.0.113.9', 'x-forwarded-for': '1.1.1.1' }), 's', 'vercel');
+  const viaReal = buildUpstreamHeaders(new Headers({ 'x-real-ip': '203.0.113.9', 'x-forwarded-for': '192.0.2.1' }), 's', 'vercel');
   assert.equal(viaReal.get(PROXY_CLIENT_HEADER), '203.0.113.9');
-  const viaChain = buildUpstreamHeaders(new Headers({ 'x-forwarded-for': '198.51.100.7, 10.0.0.1' }), 's', 'vercel');
+  const viaChain = buildUpstreamHeaders(new Headers({ 'x-forwarded-for': '198.51.100.7, 198.51.100.200' }), 's', 'vercel');
   assert.equal(viaChain.get(PROXY_CLIENT_HEADER), '198.51.100.7');
 });
 
@@ -126,7 +126,7 @@ test('vercel edge trusts x-real-ip, else the first x-forwarded-for entry (both o
 const RENDER_CLIENT = '203.0.113.9';
 const renderEdge = (extra = {}) => new Headers({
   'true-client-ip': RENDER_CLIENT, 'cf-connecting-ip': RENDER_CLIENT,
-  'x-forwarded-for': `${RENDER_CLIENT}, 172.70.219.38, 10.26.224.5`, ...extra,
+  'x-forwarded-for': `${RENDER_CLIENT}, 198.51.100.20, 192.0.2.10`, ...extra,
 });
 const renderClient = (headers) => buildUpstreamHeaders(headers, 's', 'render').get(PROXY_CLIENT_HEADER);
 
@@ -139,13 +139,13 @@ test('render edge trusts the Cloudflare-set true-client-ip when cf-connecting-ip
 });
 
 test('render edge ignores every forged x-forwarded-for chain, including its right-most hop', () => {
-  for (const chain of ['9.9.9.9', '9.9.9.9, 8.8.8.8', `9.9.9.9,${RENDER_CLIENT}, 172.71.198.174, 10.29.61.133`, '9.9.9.9, 10.26.224.5']) {
-    const headers = renderEdge({ 'x-forwarded-for': chain, 'x-real-ip': '9.9.9.9', [PROXY_CLIENT_HEADER]: '9.9.9.9' });
+  for (const chain of ['192.0.2.9', '192.0.2.9, 192.0.2.8', `192.0.2.9,${RENDER_CLIENT}, 198.51.100.21, 192.0.2.11`, '192.0.2.9, 192.0.2.10']) {
+    const headers = renderEdge({ 'x-forwarded-for': chain, 'x-real-ip': '192.0.2.9', [PROXY_CLIENT_HEADER]: '192.0.2.9' });
     const out = buildUpstreamHeaders(headers, 's', 'render');
     assert.equal(out.get(PROXY_CLIENT_HEADER), RENDER_CLIENT, chain);
     assert.equal(out.get('x-forwarded-for'), RENDER_CLIENT, chain);
   }
-  assert.equal(renderClient(new Headers({ 'x-forwarded-for': '9.9.9.9, 203.0.113.9, 10.26.224.5' })), null);
+  assert.equal(renderClient(new Headers({ 'x-forwarded-for': '192.0.2.9, 203.0.113.9, 192.0.2.10' })), null);
 });
 
 test('render edge accepts IPv6 client addresses', () => {
@@ -158,13 +158,13 @@ test('render edge forwards no address when the trusted pair is missing, malforme
     {}, { 'x-forwarded-for': RENDER_CLIENT }, { 'x-real-ip': RENDER_CLIENT },
     { 'true-client-ip': RENDER_CLIENT }, { 'cf-connecting-ip': RENDER_CLIENT },
     { 'true-client-ip': '', 'cf-connecting-ip': '' },
-    { 'true-client-ip': '9.9.9.9', 'cf-connecting-ip': RENDER_CLIENT },
-    { 'true-client-ip': `${RENDER_CLIENT}, 9.9.9.9`, 'cf-connecting-ip': `${RENDER_CLIENT}, 9.9.9.9` },
+    { 'true-client-ip': '192.0.2.9', 'cf-connecting-ip': RENDER_CLIENT },
+    { 'true-client-ip': `${RENDER_CLIENT}, 192.0.2.9`, 'cf-connecting-ip': `${RENDER_CLIENT}, 192.0.2.9` },
     { 'true-client-ip': 'unknown', 'cf-connecting-ip': 'unknown' },
     { 'true-client-ip': '203.0.113.9:443', 'cf-connecting-ip': '203.0.113.9:443' },
     { 'true-client-ip': '[2001:db8::7]', 'cf-connecting-ip': '[2001:db8::7]' },
-    { 'true-client-ip': '999.1.1.1', 'cf-connecting-ip': '999.1.1.1' },
-    { [PROXY_CLIENT_HEADER]: '9.9.9.9' },
+    { 'true-client-ip': '203.0.113.256', 'cf-connecting-ip': '203.0.113.256' },
+    { [PROXY_CLIENT_HEADER]: '192.0.2.9' },
   ];
   for (const headers of cases) {
     assert.equal(renderClient(new Headers(headers)), null, JSON.stringify(headers));
@@ -174,13 +174,42 @@ test('render edge forwards no address when the trusted pair is missing, malforme
 test('render edge rejects repeated trusted headers, which arrive comma-joined', () => {
   const repeated = new Headers();
   repeated.append('true-client-ip', RENDER_CLIENT);
-  repeated.append('true-client-ip', '9.9.9.9');
+  repeated.append('true-client-ip', '192.0.2.9');
   repeated.append('cf-connecting-ip', RENDER_CLIENT);
   assert.equal(renderClient(repeated), null);
 });
 
+test('render fallback to the shared bucket warns at most once per interval, with no header values', () => {
+  let clock = 1_000_000;
+  const lines = [];
+  const warnFallback = createRenderFallbackWarner((line) => lines.push(line), () => clock);
+  const forged = new Headers({ 'true-client-ip': '192.0.2.77', 'cf-connecting-ip': '198.51.100.77', 'x-forwarded-for': '192.0.2.78' });
+  const fallback = buildUpstreamHeaders(forged, 's', 'render');
+  assert.equal(warnFallback('render', fallback), true);
+  assert.equal(warnFallback('render', fallback), false, 'second fallback inside the interval is silent');
+  clock += RENDER_FALLBACK_WARNING_INTERVAL_MS - 1;
+  assert.equal(warnFallback('render', fallback), false);
+  clock += 1;
+  assert.equal(warnFallback('render', fallback), true, 'warns again once the interval has passed');
+  assert.equal(lines.length, 2);
+  for (const line of lines) {
+    assert.match(line, /shared rate-limit bucket/);
+    for (const value of ['192.0.2.77', '198.51.100.77', '192.0.2.78']) assert.ok(!line.includes(value), line);
+  }
+});
+
+test('render fallback warner stays silent when the edge vouched for a client or the edge is not render', () => {
+  const lines = [];
+  const warnFallback = createRenderFallbackWarner((line) => lines.push(line), () => 0);
+  assert.equal(warnFallback('render', buildUpstreamHeaders(renderEdge(), 's', 'render')), false);
+  assert.equal(warnFallback('vercel', buildUpstreamHeaders(new Headers(), 's', 'vercel')), false);
+  assert.equal(warnFallback(undefined, buildUpstreamHeaders(new Headers(), 's', undefined)), false);
+  assert.equal(RENDER_FALLBACK_WARNING_INTERVAL_MS, 10 * 60 * 1000);
+  assert.deepEqual(lines, []);
+});
+
 test('an unknown or unset edge never forwards a client address, but still sends the secret', () => {
-  const headers = new Headers({ 'x-real-ip': '9.9.9.9', 'x-forwarded-for': '9.9.9.9', [PROXY_CLIENT_HEADER]: '9.9.9.9' });
+  const headers = new Headers({ 'x-real-ip': '192.0.2.9', 'x-forwarded-for': '192.0.2.9', [PROXY_CLIENT_HEADER]: '192.0.2.9' });
   for (const edge of [undefined, 'heroku']) {
     const out = buildUpstreamHeaders(headers, 's'.repeat(44), edge);
     assert.equal(out.get(PROXY_CLIENT_HEADER), null);
@@ -189,7 +218,7 @@ test('an unknown or unset edge never forwards a client address, but still sends 
 });
 
 test('no-secret branch still strips client-sent proxy headers and keeps the rest', () => {
-  const incoming = new Headers({ [PROXY_SECRET_HEADER]: 'forged', [PROXY_CLIENT_HEADER]: '9.9.9.9', cookie: 'a=1' });
+  const incoming = new Headers({ [PROXY_SECRET_HEADER]: 'forged', [PROXY_CLIENT_HEADER]: '192.0.2.9', cookie: 'a=1' });
   const out = stripProxyHeaders(incoming);
   assert.equal(out.get(PROXY_SECRET_HEADER), null);
   assert.equal(out.get(PROXY_CLIENT_HEADER), null);
@@ -207,16 +236,16 @@ test('upstream headers carry the secret and drop a forged one', () => {
 });
 
 test('upstream headers pin the client address to one value', () => {
-  const viaReal = buildUpstreamHeaders(new Headers({ 'x-real-ip': '203.0.113.9', 'x-forwarded-for': '1.1.1.1, 2.2.2.2' }), undefined, 'vercel');
+  const viaReal = buildUpstreamHeaders(new Headers({ 'x-real-ip': '203.0.113.9', 'x-forwarded-for': '192.0.2.1, 192.0.2.2' }), undefined, 'vercel');
   assert.equal(viaReal.get('x-forwarded-for'), '203.0.113.9');
-  const viaChain = buildUpstreamHeaders(new Headers({ 'x-forwarded-for': '198.51.100.7, 10.0.0.1' }), undefined, 'vercel');
+  const viaChain = buildUpstreamHeaders(new Headers({ 'x-forwarded-for': '198.51.100.7, 198.51.100.200' }), undefined, 'vercel');
   assert.equal(viaChain.get('x-forwarded-for'), '198.51.100.7');
   assert.equal(viaChain.get('x-real-ip'), '198.51.100.7');
   assert.equal(buildUpstreamHeaders(new Headers(), undefined, 'vercel').get('x-forwarded-for'), null);
 });
 
 test('proxy overwrites, never appends to, the client address header the API trusts', () => {
-  const forged = { [PROXY_CLIENT_HEADER]: '9.9.9.9', 'x-forwarded-for': '9.9.9.9, 8.8.8.8' };
+  const forged = { [PROXY_CLIENT_HEADER]: '192.0.2.9', 'x-forwarded-for': '192.0.2.9, 192.0.2.8' };
   const out = buildUpstreamHeaders(new Headers({ ...forged, 'x-real-ip': '203.0.113.9' }), 'a'.repeat(64), 'vercel');
   assert.equal(out.get(PROXY_CLIENT_HEADER), '203.0.113.9');
   assert.equal(out.get('x-forwarded-for'), '203.0.113.9');
@@ -224,7 +253,7 @@ test('proxy overwrites, never appends to, the client address header the API trus
 });
 
 test('proxy drops a forged client address header when the platform gave none', () => {
-  const out = buildUpstreamHeaders(new Headers({ [PROXY_CLIENT_HEADER]: '9.9.9.9' }), 'a'.repeat(64), 'vercel');
+  const out = buildUpstreamHeaders(new Headers({ [PROXY_CLIENT_HEADER]: '192.0.2.9' }), 'a'.repeat(64), 'vercel');
   assert.equal(out.get(PROXY_CLIENT_HEADER), null);
 });
 

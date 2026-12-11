@@ -179,6 +179,32 @@ export function buildUpstreamHeaders(incoming, secret, edge) {
   return headers;
 }
 
+export const RENDER_FALLBACK_WARNING_INTERVAL_MS = 10 * 60 * 1000;
+const RENDER_FALLBACK_WARNING = 'CONTROL_EDGE=render: a request arrived without an agreeing True-Client-IP and '
+  + 'CF-Connecting-IP, so it used the shared rate-limit bucket (fail closed). If this repeats, re-run '
+  + 'deploy/control/xff-check.mjs: the edge may have changed. Header values are not logged.';
+
+/**
+ * A warner for the Render fallback: when the render edge vouched for no client
+ * (see renderClientAddress), the request shares one rate-limit bucket. Logs a
+ * fixed message (never a header value) at most once per interval.
+ *
+ * @param {(line: string) => void} warn
+ * @param {() => number} [now]
+ * @returns {(edge: 'vercel' | 'render' | undefined, upstreamHeaders: Headers) => boolean} true when it warned
+ */
+export function createRenderFallbackWarner(warn, now = Date.now) {
+  let lastWarnedAt;
+  return (edge, upstreamHeaders) => {
+    if (edge !== 'render' || upstreamHeaders.has(PROXY_CLIENT_HEADER)) return false;
+    const at = now();
+    if (lastWarnedAt !== undefined && at - lastWarnedAt < RENDER_FALLBACK_WARNING_INTERVAL_MS) return false;
+    lastWarnedAt = at;
+    warn(RENDER_FALLBACK_WARNING);
+    return true;
+  };
+}
+
 /**
  * The upstream URL for a proxied request: the upstream origin with the
  * request's raw path and query set on it (never resolved as a relative URL, so

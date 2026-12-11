@@ -69,6 +69,13 @@ test('the client-address section records what Render\'s edge was measured to for
   assert.doesNotMatch(section, /only the \*\*right-most\*\* `X-Forwarded-For` hop/);
 });
 
+test('the xff gate documents the cf-pair pass and is re-run after any domain, DNS or proxy change', () => {
+  const doc = readFileSync('docs/CONTROL-DEPLOY.md', 'utf8').replace(/\s+/g, ' ');
+  assert.match(doc, /a third pass, `cf-pair`, forges `True-Client-IP` and `CF-Connecting-IP` with the same value/);
+  assert.match(doc, /only Cloudflare's `403` \(`error code: 1000`\) or the app's own `429` counts as `safe`/);
+  assert.match(doc, /\*\*Re-run `xff-check` after any custom domain, DNS or proxy change\*\*/);
+});
+
 /** The text between two markers; fails loudly when either is missing. */
 function between(text, from, to) {
   const a = text.indexOf(from);

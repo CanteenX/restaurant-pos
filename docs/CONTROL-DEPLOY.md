@@ -602,13 +602,20 @@ chat, tickets or the repo.
   app's own limiter answer counts: a 429 whose body is exactly
   `Too many attempts` with `Content-Type: text/plain`. Redirects are not
   followed: any 3xx is `inconclusive`. A 429 from anything else (for example Render's edge)
-  proves nothing and gives `inconclusive`. It prints only status codes and a
-  verdict per sign-in, and exits 0 only when both are `safe`. `spoofable`
+  proves nothing and gives `inconclusive`. Then a third pass, `cf-pair`, forges `True-Client-IP` and `CF-Connecting-IP` with the same value
+  (the pair the web trusts) on staff sign-in: only Cloudflare's `403` (`error code: 1000`) or the app's own `429` counts as `safe`;
+  all 401 is `spoofable` and anything else `inconclusive`. It prints only
+  status codes and a verdict per pass, and exits 0 only when all three are
+  `safe`. `spoofable`
   (exit 1, all 401) means attempts landed in different address buckets (a
   client-chosen value, or Render's changing balancer hop, was used): **do not
   go live**; report it. `inconclusive` (exit 2) means a 404/403/5xx, a network
   error or a 429 that is not the app's: fix that and run it again. Running it
   locks your own address out of sign-in for 10 minutes.
+  **Re-run `xff-check` after any custom domain, DNS or proxy change** (for
+  example a custom domain on the service, your own Cloudflare zone in front
+  of it, or any other proxy): the measured edge behaviour holds only for the
+  plain `onrender.com` path.
 - [ ] Then, while the lockout is still active, first confirm that signing in
   from your own network now says `Too many attempts`, and sign in from another
   network **straight after the check**, for example a phone on mobile data with
@@ -657,9 +664,9 @@ for the client with the shared secret, as on Vercel:
       (Cloudflare error 1000) before it reaches the service.
     - `X-Forwarded-For` is **not** reset: whatever the client sent arrives
       first, then Render appends `<client>, <Cloudflare edge>, <Render
-      balancer>`, for example `198.51.100.7,<client>, 172.71.198.174,
-      10.26.224.5`. The right-most hop is one of several internal Render
-      balancers (it changed between requests), the one before it is one of
+      balancer>`, for example `198.51.100.7,<client>, <Cloudflare edge>,
+      <a private 10.x address>`. The right-most hop is one of several
+      internal Render balancers (it changed between requests), the one before it is one of
       many Cloudflare edges, and the client's own entries come first, so no
       fixed position is safe. That is why the first deploy's `xff-check`
       said `spoofable`: keyed on the right-most hop, attempts spread over a
@@ -667,8 +674,9 @@ for the client with the shared secret, as on Vercel:
     - `X-Real-IP` is stripped; `Forwarded` is passed through as sent.
     Anything else (either header missing, repeated, not one bare IP, or the
     two disagreeing) sends **no** client address, the fail-closed shared quota
-    described below. The go-live checklist still proves it on each new
-    service.
+    described below; the web then logs a fixed warning (no header values) at
+    most once per 10 minutes. The go-live checklist still proves it on each
+    new service.
   - `vercel`: `x-real-ip`, else the first `x-forwarded-for` entry (Vercel
     overwrites both).
   - unset, unknown (including another case) or off its platform: the web

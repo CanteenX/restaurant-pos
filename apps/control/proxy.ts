@@ -1,7 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import {
-  buildUpstreamHeaders, isSafeProxyPath, readEdge, readProxySecret, resolveApiUpstream, stripProxyHeaders, upstreamTarget,
+  buildUpstreamHeaders, createRenderFallbackWarner, isSafeProxyPath, readEdge, readProxySecret, resolveApiUpstream,
+  stripProxyHeaders, upstreamTarget,
 } from './api-upstream.mjs';
+
+// Server-side only, rate-limited, fixed text (same console.warn pattern as next.config.mjs).
+const warnRenderFallback = createRenderFallbackWarner((line) => console.warn(line));
 
 // Cloud mode (CONTROL_PROXY_SECRET set): forward /api/control/v1 to the API
 // with the shared secret the API requires and, when an edge is honoured
@@ -16,7 +20,10 @@ export function proxy(request: NextRequest) {
   const secret = readProxySecret(process.env);
   if (!upstream || !secret) return NextResponse.next({ request: { headers: stripProxyHeaders(request.headers) } });
   const target = upstreamTarget(request.nextUrl, upstream);
-  return NextResponse.rewrite(target, { request: { headers: buildUpstreamHeaders(request.headers, secret, readEdge(process.env)) } });
+  const edge = readEdge(process.env);
+  const headers = buildUpstreamHeaders(request.headers, secret, edge);
+  warnRenderFallback(edge, headers);
+  return NextResponse.rewrite(target, { request: { headers } });
 }
 
 export const config = { matcher: '/api/control/v1/:path*' };

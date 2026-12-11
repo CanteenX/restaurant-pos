@@ -5,7 +5,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { LIMITER_MESSAGE, checkXff, runChecks } from './xff-check.mjs';
+import { LIMITER_MESSAGE, checkEdgePair, checkXff, runChecks } from './xff-check.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./xff-check.mjs', import.meta.url));
 const STAFF = '/api/control/v1/staff/session/challenge';
@@ -21,8 +21,13 @@ const AUTH_LIMIT_SOURCE = new URL('../../apps/control-api/src/auth-limit.ts', im
  *   'xff'   - the right-most X-Forwarded-For hop as the client sent it (spoofable)
  *   'tcip'  - True-Client-IP as the client sent it (spoofable: an edge that
  *             stopped overwriting it, which the gate must catch)
+ *   'pair'  - True-Client-IP when CF-Connecting-IP agrees, as the web does
+ *             (spoofable if the edge lets a forged pair through)
+ * `cfRefuse` answers any request carrying CF-Connecting-IP like Cloudflare does
+ * (403, body "error code: 1000"); `refuseBody` overrides that body.
  */
-async function mockApi(t, { keyOn, status, limitedBody = 'Too many attempts', limitedType = 'text/plain; charset=utf-8', location }) {
+async function mockApi(t, { keyOn, status, limitedBody = 'Too many attempts', limitedType = 'text/plain; charset=utf-8', location,
+  cfRefuse = false, refuseBody = 'error code: 1000' }) {
   const seen = { bodies: [], origins: [], counts: new Map() };
   const server = http.createServer((req, res) => {
     let body = '';
@@ -30,6 +35,10 @@ async function mockApi(t, { keyOn, status, limitedBody = 'Too many attempts', li
     req.on('end', () => {
       seen.bodies.push(body);
       seen.origins.push(req.headers.origin);
+      seen.pairs = [...(seen.pairs ?? []), [req.headers['true-client-ip'], req.headers['cf-connecting-ip']]];
+      if (cfRefuse && req.headers['cf-connecting-ip']) {
+        res.statusCode = 403; res.setHeader('content-type', 'text/plain; charset=UTF-8'); res.end(refuseBody); return;
+      }
       if (status) { res.statusCode = status; if (location) res.setHeader('location', location); res.end(); return; }
       if (req.method !== 'POST' || ![STAFF, PORTAL].includes(req.url)) { res.statusCode = 404; res.end(); return; }
       const { email } = JSON.parse(body);
@@ -37,6 +46,8 @@ async function mockApi(t, { keyOn, status, limitedBody = 'Too many attempts', li
         peer: () => req.socket.remoteAddress,
         xff: () => req.headers['x-forwarded-for'].split(',').at(-1).trim(),
         tcip: () => req.headers['true-client-ip'],
+        pair: () => (req.headers['true-client-ip'] === req.headers['cf-connecting-ip'] ? req.headers['true-client-ip'] : undefined)
+          ?? req.socket.remoteAddress,
       };
       const address = keys[keyOn]();
       const bump = (key) => { const n = (seen.counts.get(key) ?? 0) + 1; seen.counts.set(key, n); return n; };
@@ -74,6 +85,60 @@ test('a forged True-Client-IP that the edge passes through is caught as spoofabl
   const result = await checkXff({ baseUrl: base, kind: 'staff', log: () => {} });
   assert.equal(result.verdict, 'spoofable');
   assert.equal(new Set([...seen.counts.keys()].filter((k) => k.includes(':peer:'))).size, 25);
+});
+
+test('cf-pair: a Cloudflare 403 for a forged CF-Connecting-IP is safe, after one request', async (t) => {
+  const { base, seen } = await mockApi(t, { keyOn: 'pair', cfRefuse: true });
+  const lines = [];
+  const result = await checkEdgePair({ baseUrl: base, log: (l) => lines.push(l) });
+  assert.equal(result.verdict, 'safe');
+  assert.deepEqual(result.statuses, [403]);
+  assert.equal(seen.bodies.length, 1);
+  assert.match(lines.at(-1), /^cf-pair verdict: safe/);
+});
+
+test('cf-pair: an edge that lets a forged pair through is spoofable', async (t) => {
+  const { base } = await mockApi(t, { keyOn: 'pair' });
+  const result = await checkEdgePair({ baseUrl: base, log: () => {} });
+  assert.equal(result.verdict, 'spoofable');
+  assert.deepEqual(result.statuses, Array(25).fill(401));
+});
+
+test('cf-pair: the app limiter 429 (forged pair ignored) is safe', async (t) => {
+  const { base } = await mockApi(t, { keyOn: 'peer' });
+  const result = await checkEdgePair({ baseUrl: base, log: () => {} });
+  assert.equal(result.verdict, 'safe');
+  assert.deepEqual(result.statuses, [...Array(24).fill(401), 429]);
+});
+
+test('cf-pair: a 403 that is not Cloudflare\'s, or any other status, is inconclusive', async (t) => {
+  for (const options of [{ cfRefuse: true, refuseBody: 'Forbidden' }, { status: 403 }, { status: 404 }, { status: 500 },
+    { keyOn: 'peer', limitedBody: 'Too Many Requests' }]) {
+    const { base } = await mockApi(t, options);
+    const result = await checkEdgePair({ baseUrl: base, log: () => {} });
+    assert.equal(result.verdict, 'inconclusive', JSON.stringify(options));
+  }
+});
+
+test('cf-pair forges True-Client-IP and CF-Connecting-IP identically, a new documentation address each attempt', async (t) => {
+  const { base, seen } = await mockApi(t, { keyOn: 'pair' });
+  await checkEdgePair({ baseUrl: base, log: () => {} });
+  assert.equal(seen.pairs.length, 25);
+  assert.ok(seen.pairs.every(([tcip, cf]) => tcip === cf && /^192\.0\.2\.[0-9]+$/.test(tcip)));
+  assert.equal(new Set(seen.pairs.map(([tcip]) => tcip)).size, 25);
+});
+
+test('runChecks runs the cf-pair pass by default name and logs only statuses and verdicts', async (t) => {
+  const { base } = await mockApi(t, { keyOn: 'pair', cfRefuse: true });
+  const lines = [];
+  assert.equal(await runChecks({ baseUrl: base, kinds: ['cf-pair'], log: (l) => lines.push(l) }), 0);
+  for (const line of lines) assert.match(line, /^cf-pair (attempt [0-9]+: [0-9]{3}|verdict: (safe|spoofable|inconclusive)[^@]*)$/);
+});
+
+test('the CLI runs staff, portal and cf-pair by default', async (t) => {
+  const { out, code } = await cli([(await mockApi(t, { keyOn: 'peer' })).base]);
+  assert.equal(code, 0);
+  for (const kind of ['staff', 'portal', 'cf-pair']) assert.match(out, new RegExp(`^${kind} verdict: safe`, 'm'));
 });
 
 test('every attempt uses a different .test email and a different forged X-Forwarded-For, with the site Origin', async (t) => {
