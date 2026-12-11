@@ -212,6 +212,7 @@ export function gatewayQrOpenSince(now = new Date()): Date {
 export function unsettledGatewayReservation(): Prisma.GatewayPaymentWhereInput {
   return {
     paymentId: null,
+    releasedAt: null,
     OR: [
       { status: 'CREATED', externalId: null },
       { settlementError: { not: null } },

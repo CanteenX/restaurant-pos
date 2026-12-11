@@ -13,8 +13,12 @@ import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
 import {
   MOCK_DECLINE_PAISE,
+  MOCK_NETWORK_ERROR_PAISE,
+  MockPaymentGateway,
   signMockWebhook,
 } from './../src/integration-hub/payments/mock-gateway';
+import { getProvider } from './../src/integration-hub/providers/registry';
+import { PermissionsSyncService } from './../src/permissions/permissions-sync.service';
 import { PrismaService } from './../src/prisma/prisma.service';
 
 const tag = randomUUID().slice(0, 6);
@@ -333,5 +337,194 @@ describe('Payment gateway (e2e)', () => {
         idempotencyKey: randomUUID(),
       })
       .expect(403);
+  });
+  describe('releasing a stuck attempt', () => {
+    const RELEASE = 'payments.gateway.release';
+    const release = (id: string, body: object) =>
+      owner.post(`${P}/attempts/${id}/release${q}`).send(body);
+    const valid = {
+      reason: 'Guest paid cash; provider dashboard shows no capture',
+      providerChecked: true,
+    };
+    const cash = (orderId: string, amount: number) =>
+      owner
+        .post(`/api/v1/orders/${orderId}/checkout${q}`)
+        .send({ payments: [{ method: 'CASH', amount }] });
+    // A create that timed out: CREATED with no provider reference.
+    const stuckCreate = async () => {
+      const orderId = await newOrder(MOCK_NETWORK_ERROR_PAISE / 100);
+      await attempt(orderId).expect(201);
+      const created = await prisma.gatewayPayment.findFirstOrThrow({
+        where: { orderId },
+      });
+      expect(created).toMatchObject({ status: 'CREATED', externalId: null });
+      // Past the window in which the create call could still be in flight.
+      const a = await prisma.gatewayPayment.update({
+        where: { id: created.id },
+        data: { createdAt: new Date(Date.now() - 5 * 60_000) },
+      });
+      return { orderId, a };
+    };
+
+    it('needs an explicit grant that no role gets, even after startup sync', async () => {
+      const { a } = await stuckCreate();
+      await release(a.id, valid).expect(403);
+      await app.get(PermissionsSyncService).sync();
+      const permission = await prisma.permission.findUniqueOrThrow({
+        where: { key: RELEASE },
+      });
+      expect(
+        await prisma.rolePermission.count({
+          where: { permissionId: permission.id },
+        }),
+      ).toBe(0);
+      await release(a.id, valid).expect(403);
+      const ownerUser = await prisma.user.findFirstOrThrow({
+        where: { email: `pg-a-${tag}@example.com` },
+      });
+      await prisma.userPermissionOverride.create({
+        data: {
+          userId: ownerUser.id,
+          permissionId: permission.id,
+          effect: 'GRANT',
+        },
+      });
+    });
+
+    it('refuses a create that may still be in flight', async () => {
+      const { a } = await stuckCreate();
+      await prisma.gatewayPayment.update({
+        where: { id: a.id },
+        data: { createdAt: new Date() },
+      });
+      await release(a.id, valid).expect(409);
+    });
+
+    it('requires a reason and the provider check confirmation', async () => {
+      const { a } = await stuckCreate();
+      await release(a.id, { providerChecked: true }).expect(400);
+      await release(a.id, { reason: '  ', providerChecked: true }).expect(400);
+      await release(a.id, {
+        reason: 'x'.repeat(301),
+        providerChecked: true,
+      }).expect(400);
+      await release(a.id, { reason: valid.reason }).expect(400);
+      await release(a.id, { ...valid, providerChecked: false }).expect(400);
+    });
+
+    it('unblocks checkout for a timed-out create and audits who and why', async () => {
+      const { orderId, a } = await stuckCreate();
+      const total = MOCK_NETWORK_ERROR_PAISE / 100;
+      await cash(orderId, total).expect(409);
+      const res = await release(a.id, valid).expect(201);
+      expect(res.body).toMatchObject({
+        id: a.id,
+        settled: false,
+        released: true,
+        releaseReason: valid.reason,
+      });
+      await release(a.id, valid).expect(409); // only once
+      await cash(orderId, total).expect(201);
+      const audit = await prisma.auditLog.findFirstOrThrow({
+        where: { action: 'payment.gateway_released', entityId: orderId },
+      });
+      expect(audit.userId).toBeTruthy();
+      expect(audit.metadata).toMatchObject({
+        attemptId: a.id,
+        reason: valid.reason,
+        providerVerified: false,
+      });
+      // Releasing never records money.
+      expect(await payments(orderId)).toHaveLength(1);
+      expect((await payments(orderId))[0].method).toBe('CASH');
+    });
+
+    it('releases a flagged attempt the provider reports as not captured', async () => {
+      const orderId = await newOrder(200);
+      const a = (await attempt(orderId).expect(201)).body;
+      await webhook({
+        externalId: a.externalId,
+        status: 'SUCCEEDED',
+        amountMinor: 100,
+      }).expect(200);
+      // The provider later closed the QR unpaid.
+      (getProvider('mock-gateway') as MockPaymentGateway).simulate(
+        a.externalId,
+        'EXPIRED',
+      );
+      await cash(orderId, 200).expect(409);
+      const res = await release(a.id, valid).expect(201);
+      expect(res.body.released).toBe(true);
+      await cash(orderId, 200).expect(201);
+      const audit = await prisma.auditLog.findFirstOrThrow({
+        where: { action: 'payment.gateway_released', entityId: orderId },
+      });
+      expect(audit.metadata).toMatchObject({
+        providerVerified: true,
+        providerStatus: 'EXPIRED',
+      });
+    });
+
+    it('refuses an attempt the provider confirms captured', async () => {
+      const orderId = await newOrder(300);
+      const a = (await attempt(orderId).expect(201)).body;
+      await webhook({
+        externalId: a.externalId,
+        status: 'SUCCEEDED',
+        amountMinor: 100,
+      }).expect(200);
+      (getProvider('mock-gateway') as MockPaymentGateway).simulate(
+        a.externalId,
+        'SUCCEEDED',
+      );
+      await release(a.id, valid).expect(409);
+      const row = await prisma.gatewayPayment.findUniqueOrThrow({
+        where: { id: a.id },
+      });
+      expect(row.releasedAt).toBeNull();
+      await cash(orderId, 300).expect(409);
+    });
+
+    it('refuses a captured-but-unsettled or a settled attempt', async () => {
+      // Captured after the bill was closed another way: SUCCEEDED + flagged.
+      const closed = await newOrder(81);
+      const late = (await attempt(closed).expect(201)).body;
+      await owner
+        .post(`/api/v1/orders/${closed}/checkout${q}`)
+        .send({
+          payments: [{ method: 'CASH', amount: 81 }],
+          overrideOpenGatewayQr: true,
+        })
+        .expect(201);
+      await webhook({
+        externalId: late.externalId,
+        status: 'SUCCEEDED',
+      }).expect(200);
+      await release(late.id, valid).expect(409);
+
+      const paid = await newOrder(82);
+      const settled = (await attempt(paid).expect(201)).body;
+      await webhook({
+        externalId: settled.externalId,
+        status: 'SUCCEEDED',
+      }).expect(200);
+      await release(settled.id, valid).expect(409);
+      expect(
+        await prisma.gatewayPayment.count({
+          where: {
+            id: { in: [late.id, settled.id] },
+            releasedAt: { not: null },
+          },
+        }),
+      ).toBe(0);
+    });
+
+    it('keeps release inside the restaurant and branch', async () => {
+      const { a } = await stuckCreate();
+      await other
+        .post(`${P}/attempts/${a.id}/release${q}`)
+        .send(valid)
+        .expect(403);
+    });
   });
 });

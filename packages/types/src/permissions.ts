@@ -16,6 +16,7 @@ export const PERMISSIONS = [
   { key: "refunds.process", label: "Process Refunds", category: "Orders" },
   { key: "orders.delete", label: "Delete Past Transactions (admin password)", category: "Orders" },
   { key: "bills.print", label: "Print Bills", category: "Orders" },
+  { key: "payments.gateway.release", label: "Release Stuck Online Payments", category: "Orders" },
   { key: "bills.resendReceipt", label: "Resend Digital Receipts", category: "Orders" },
   { key: "tables.view", label: "View Floors & Tables (read-only)", category: "Tables" },
   { key: "tables.manage", label: "Manage Tables", category: "Tables" },
@@ -51,10 +52,12 @@ export const PERMISSIONS = [
 
 export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
 
-// Financial projections requiring an explicit grant even for built-in roles.
+// Financial projections and money-risk actions requiring an explicit grant
+// even for built-in roles (startup sync never backfills these).
 export const EXPLICIT_GRANT_PERMISSIONS: ReadonlySet<PermissionKey> = new Set([
   "reports.bills.read",
   "accounting.daybook.view",
+  "payments.gateway.release",
 ]);
 
 // A "manage" permission always includes its read-only counterpart, so roles

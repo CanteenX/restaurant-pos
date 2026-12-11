@@ -448,6 +448,89 @@ run('Order lock writer races (e2e)', () => {
     );
   });
 
+  describe('releasing a stuck gateway attempt', () => {
+    const stuck = async (orderId: string) =>
+      prisma.gatewayPayment.create({
+        data: {
+          restaurantId,
+          branchId: BRANCH,
+          orderId,
+          provider: 'razorpay',
+          method: 'UPI',
+          amount: 200,
+          status: 'CREATED',
+          idempotencyKey: `race-${randomUUID()}`,
+          createdById: ownerId,
+          createdAt: new Date(Date.now() - 5 * 60_000),
+        },
+      });
+    const releaseInput = {
+      reason: 'Create timed out; provider dashboard shows nothing',
+      providerChecked: true as const,
+    };
+
+    it(
+      'a checkout queued behind a release goes through',
+      async () => {
+        const gateway = app.get(PaymentGatewayService);
+        const order = await takeaway();
+        const attempt = await stuck(order.id);
+        const settled = await raceBehind(lockRows('orders', [order.id]), [
+          () =>
+            gateway.releaseAttempt(
+              { id: ownerId, restaurantId },
+              BRANCH,
+              attempt.id,
+              releaseInput,
+            ),
+          () =>
+            orders.checkout(BRANCH, order.id, ownerId, {
+              requestId: randomUUID(),
+              payments: [{ method: 'CASH', amount: 200 }],
+            } as any),
+        ]);
+        expect(statuses(settled)).toEqual(['fulfilled', 'fulfilled']);
+        const after = await prisma.order.findUniqueOrThrow({
+          where: { id: order.id },
+        });
+        expect(after.status).toBe('PAID');
+      },
+      TEST_MS,
+    );
+
+    it(
+      'a checkout ahead of the release is still refused, then the release applies',
+      async () => {
+        const gateway = app.get(PaymentGatewayService);
+        const order = await takeaway();
+        const attempt = await stuck(order.id);
+        const settled = await raceBehind(lockRows('orders', [order.id]), [
+          () =>
+            orders.checkout(BRANCH, order.id, ownerId, {
+              requestId: randomUUID(),
+              payments: [{ method: 'CASH', amount: 200 }],
+            } as any),
+          () =>
+            gateway.releaseAttempt(
+              { id: ownerId, restaurantId },
+              BRANCH,
+              attempt.id,
+              releaseInput,
+            ),
+        ]);
+        expect(statuses(settled)).toEqual(['rejected', 'fulfilled']);
+        expect(
+          await prisma.payment.count({ where: { orderId: order.id } }),
+        ).toBe(0);
+        const row = await prisma.gatewayPayment.findUniqueOrThrow({
+          where: { id: attempt.id },
+        });
+        expect(row.releasedAt).not.toBeNull();
+      },
+      TEST_MS,
+    );
+  });
+
   describe('bill edits against a partial payment', () => {
     it(
       'adding items queued behind the first payment is refused',

@@ -14,7 +14,9 @@ import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import {
   createGatewayPaymentSchema,
+  releaseGatewayPaymentSchema,
   type CreateGatewayPaymentDto,
+  type ReleaseGatewayPaymentDto,
   type SessionUser,
 } from '@nventra/types';
 import type { Request } from 'express';
@@ -80,12 +82,38 @@ export class PaymentGatewayController {
     @CurrentUser() user: SessionUser,
     @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
-    @Body(new ZodValidationPipe(z.object({
-      externalId: z.string().min(1).max(80),
-    }).strict())) body: { externalId: string },
+    @Body(
+      new ZodValidationPipe(
+        z
+          .object({
+            externalId: z.string().min(1).max(80),
+          })
+          .strict(),
+      ),
+    )
+    body: { externalId: string },
   ) {
     await this.branchAccess.assertAccess(user.restaurantId, branchId);
     return this.svc.reconcileCreate(user, branchId, id, body.externalId);
+  }
+
+  /**
+   * Releases a stuck reservation (a create that timed out, or an attempt
+   * flagged for reconciliation) so the bill can be paid another way. Never
+   * records money. Staff must check the provider dashboard first; captured
+   * payments are refused. Explicit-grant permission only.
+   */
+  @Auth('payments.gateway.release')
+  @Post('attempts/:id/release')
+  async release(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(releaseGatewayPaymentSchema))
+    body: ReleaseGatewayPaymentDto,
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.svc.releaseAttempt(user, branchId, id, body);
   }
 
   @Auth('bills.print')

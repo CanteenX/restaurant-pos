@@ -64,6 +64,15 @@ describe('Control permission registry', () => {
     }
   });
 
+  it('requires an explicit grant to release a stuck online payment', () => {
+    expect(EXPLICIT_GRANT_PERMISSIONS.has('payments.gateway.release')).toBe(
+      true,
+    );
+    for (const keys of Object.values(DEFAULT_ROLE_PERMISSIONS)) {
+      expect(keys).not.toContain('payments.gateway.release');
+    }
+  });
+
   it('keeps roles out of code: no preset catalog is exported', () => {
     expect('CONTROL_ROLE_PRESETS' in types).toBe(false);
   });

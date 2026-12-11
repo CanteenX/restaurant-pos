@@ -8,13 +8,17 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Prisma, type GatewayPayment } from '@prisma/client';
-import type { CreateGatewayPaymentDto } from '@nventra/types';
+import type {
+  CreateGatewayPaymentDto,
+  ReleaseGatewayPaymentDto,
+} from '@nventra/types';
 import { lockOrders } from '../../modules/orders/order-lock';
 import { OrdersService } from '../../modules/orders/orders.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { ProviderContext } from '../providers/provider';
 import { getProvider } from '../providers/registry';
 import { decryptSecret } from '../secret-box';
+import { assertReleasable, sameReleaseState } from './gateway-release';
 import {
   gatewayQrPastClose,
   isPaymentGateway,
@@ -109,6 +113,9 @@ export class PaymentGatewayService {
       failureMessage: a.failureMessage,
       settled: a.paymentId !== null,
       settlementError: a.settlementError,
+      released: a.releasedAt !== null,
+      releasedAt: a.releasedAt,
+      releaseReason: a.releaseReason,
       createdAt: a.createdAt,
       updatedAt: a.updatedAt,
     };
@@ -409,6 +416,100 @@ export class PaymentGatewayService {
       );
     }
     return this.view(await this.applyReport(attempt, report));
+  }
+
+  /**
+   * Staff release of a stuck reservation (permission payments.gateway.release,
+   * granted to no role by default). Asks the provider first, outside any
+   * transaction, and refuses anything it reports captured; then re-checks and
+   * writes under the shared order lock with an audit row. Records no money.
+   */
+  async releaseAttempt(
+    user: { id: string; restaurantId: string },
+    branchId: string,
+    id: string,
+    dto: ReleaseGatewayPaymentDto,
+  ) {
+    const attempt = await this.prisma.gatewayPayment.findFirst({
+      where: { id, branchId, restaurantId: user.restaurantId },
+    });
+    if (!attempt) throw new NotFoundException('Payment attempt not found');
+    assertReleasable(attempt);
+    const provider = attempt.externalId
+      ? await this.providerStatusForRelease(user.restaurantId, attempt)
+      : null;
+
+    const released = await this.prisma.$transaction(async (tx) => {
+      await lockOrders(tx, branchId, attempt.orderId);
+      const current = await tx.gatewayPayment.findUniqueOrThrow({
+        where: { id },
+      });
+      assertReleasable(current);
+      if (!sameReleaseState(attempt, current)) {
+        throw new ConflictException(
+          'The online payment changed while it was being checked. Refresh and try again.',
+        );
+      }
+      await tx.gatewayPayment.update({
+        where: { id },
+        data: {
+          releasedAt: new Date(),
+          releasedById: user.id,
+          releaseReason: dto.reason,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          userId: user.id,
+          action: 'payment.gateway_released',
+          entity: 'Order',
+          entityId: attempt.orderId,
+          metadata: {
+            attemptId: id,
+            provider: attempt.provider,
+            externalId: attempt.externalId,
+            amount: attempt.amount.toFixed(2),
+            status: current.status,
+            settlementError: current.settlementError,
+            reason: dto.reason,
+            providerVerified: provider !== null,
+            providerStatus: provider?.status ?? null,
+          },
+        },
+      });
+      return tx.gatewayPayment.findUniqueOrThrow({ where: { id } });
+    });
+    return this.view(released);
+  }
+
+  /** The provider's current status; refuses when it is captured or unknown. */
+  private async providerStatusForRelease(
+    restaurantId: string,
+    attempt: GatewayPayment,
+  ): Promise<PaymentStatusResult> {
+    const ctx = await this.context(restaurantId, attempt.provider);
+    if (!ctx) {
+      throw new ConflictException(
+        'The payment gateway is not connected, so this payment cannot be checked. Reconnect it before releasing.',
+      );
+    }
+    let report: PaymentStatusResult;
+    try {
+      report = await this.gateway(attempt.provider).fetchStatus(
+        ctx,
+        attempt.externalId!,
+      );
+    } catch (e) {
+      throw new ConflictException(
+        `Could not check the payment at the provider, so it cannot be released: ${mapGatewayError(e).message}`,
+      );
+    }
+    if (report.status === 'SUCCEEDED') {
+      throw new ConflictException(
+        'The provider reports this payment as captured. It cannot be released: settle or refund it at the provider.',
+      );
+    }
+    return report;
   }
 
   async reconcileCreate(

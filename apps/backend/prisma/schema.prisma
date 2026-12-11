@@ -1952,6 +1952,12 @@ model GatewayPayment {
   settledAt       DateTime?
   settlementError String?
 
+  // A person released this stuck reservation (no money recorded; see
+  // PaymentGatewayService.releaseAttempt). It no longer blocks the bill.
+  releasedAt    DateTime?
+  releasedById  String?
+  releaseReason String?
+
   createdById String
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
