@@ -1,5 +1,5 @@
 /* Nventra Control Center design system entry (Tailwind v4 + shadcn/ui tokens).
-   Layer order: the legacy screen styles (styles.css, helpdesk.css) sit ABOVE
+   Layer order: the legacy screen styles (styles.css) sit ABOVE
    Tailwind's preflight but BELOW components and utilities, so un-migrated
    screens keep their look while every ui/* component and utility class wins. */
 @layer theme, base, legacy, components, utilities;
@@ -7,7 +7,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "./styles.css" layer(legacy);
-@import "./helpdesk.css" layer(legacy);
 
 @source "../components";
 @source "../lib";
