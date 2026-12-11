@@ -67,7 +67,7 @@ for (const p of PAGES) {
           await expect(page.getByRole("main").getByRole("button", { name: "कस्टमाइज़ करें", exact: true })).toBeVisible();
         }
         if (p.name === "pos") {
-          await expect(page.getByRole("main").getByPlaceholder("मेन्यू खोजें…", { exact: true })).toBeVisible();
+          await expect(page.getByRole("main").getByRole("button", { name: "आइटम तौलें", exact: true })).toBeVisible();
         }
         if (p.name === "customers") {
           await expect(page.getByRole("button", { name: "नया ग्राहक" })).toBeVisible();
