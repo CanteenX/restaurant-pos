@@ -18,8 +18,10 @@ import {
   type SessionUser,
 } from '@nventra/types';
 import type { Request } from 'express';
+import { z } from 'zod';
 import { Auth } from '../../common/decorators/auth.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { RequiredBranchIdPipe } from '../../common/pipes/required-branch-id.pipe';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { BranchAccessService } from '../../common/services/branch-access.service';
 import { PaymentGatewayService } from './payment-gateway.service';
@@ -70,6 +72,20 @@ export class PaymentGatewayController {
   @Get('attempts/:id')
   get(@CurrentUser() user: SessionUser, @Param('id') id: string) {
     return this.svc.get(user.restaurantId, id);
+  }
+
+  @Auth('bills.print', 'settings.manage')
+  @Post('attempts/:id/reconcile-create')
+  async reconcileCreate(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(z.object({
+      externalId: z.string().min(1).max(80),
+    }).strict())) body: { externalId: string },
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.svc.reconcileCreate(user, branchId, id, body.externalId);
   }
 
   @Auth('bills.print')

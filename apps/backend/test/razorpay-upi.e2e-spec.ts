@@ -374,6 +374,29 @@ describe('Razorpay UPI QR (e2e, mock server)', () => {
       expect(await prisma.payment.count({ where: { orderId } })).toBe(0);
     });
 
+    it('recovers a captured QR only when its provider reference matches the reservation', async () => {
+      const orderId = await newOrder(90);
+      const a = (await attempt(orderId).expect(201)).body;
+      const other = (await attempt(await newOrder(90)).expect(201)).body;
+      await prisma.gatewayPayment.update({
+        where: { id: a.id },
+        data: { externalId: null, status: 'CREATED' },
+      });
+      await pastClose(a.id);
+      const reconcile = (externalId: string) =>
+        owner.post(`${P}/attempts/${a.id}/reconcile-create${q}`).send({ externalId });
+      await reconcile(other.externalId).expect(404);
+      await reconcile(a.externalId).expect(409);
+      await request(mock.url).post(`/__mock/qr_codes/${a.externalId}/pay`).send({}).expect(200);
+      const recovered = await reconcile(a.externalId).expect(201);
+      expect(recovered.body).toMatchObject({ status: 'SUCCEEDED', settled: true });
+      await reconcile(a.externalId).expect(201);
+      expect(await prisma.payment.count({ where: { orderId } })).toBe(1);
+      expect(await prisma.auditLog.count({
+        where: { entityId: orderId, action: 'payment.gateway_create_reconciled' },
+      })).toBe(1);
+    });
+
     it('still reports the open QR to the till and takes an override', async () => {
       const orderId = await newOrder(90);
       const a = (await attempt(orderId).expect(201)).body;
