@@ -18,7 +18,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { BranchAccessService } from '../../common/services/branch-access.service';
 import { EmailService } from '../email/email.service';
-import { assertCanViewReport } from './reports.service';
+import { assertCanViewReport, canViewReport } from './reports.service';
 import { ReportSchedulesService } from './report-schedules.service';
 
 const createSchema = z.object({
@@ -47,7 +47,9 @@ export class ReportSchedulesController {
     await this.branchAccess.assertAccess(u.restaurantId, branchId);
     return {
       emailConfigured: this.email.isConfigured(),
-      schedules: await this.schedules.list(branchId),
+      schedules: (await this.schedules.list(branchId)).filter((schedule) =>
+        canViewReport(u.permissions, schedule.reportKey),
+      ),
     };
   }
 
@@ -62,7 +64,7 @@ export class ReportSchedulesController {
   ) {
     assertCanViewReport(u.permissions, body.reportKey);
     await this.branchAccess.assertAccess(u.restaurantId, branchId);
-    return this.schedules.create(branchId, body);
+    return this.schedules.create(branchId, u.id, body);
   }
 
   @Auth('reports.access', 'data.export')
@@ -75,7 +77,7 @@ export class ReportSchedulesController {
     @Body() body: z.infer<typeof activeSchema>,
   ) {
     await this.branchAccess.assertAccess(u.restaurantId, branchId);
-    return this.schedules.setActive(branchId, id, body.isActive);
+    return this.schedules.setActive(branchId, id, u.permissions, body.isActive);
   }
 
   @Auth('reports.access', 'data.export')
@@ -86,7 +88,7 @@ export class ReportSchedulesController {
     @Param('id') id: string,
   ) {
     await this.branchAccess.assertAccess(u.restaurantId, branchId);
-    return this.schedules.sendNow(branchId, id);
+    return this.schedules.sendNow(branchId, id, u.permissions);
   }
 
   @Auth('reports.access', 'data.export')
@@ -98,6 +100,6 @@ export class ReportSchedulesController {
     @Param('id') id: string,
   ) {
     await this.branchAccess.assertAccess(u.restaurantId, branchId);
-    return this.schedules.remove(branchId, id);
+    return this.schedules.remove(branchId, id, u.permissions);
   }
 }

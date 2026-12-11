@@ -104,7 +104,11 @@ nothing about it is tied to a specific machine or network:
 
 **Sessions.** A login stays valid while it is used and signs out after
 `SESSION_IDLE_MINUTES` (default 60) of inactivity, and never lasts longer
-than `SESSION_MAX_HOURS` (default 12) after sign-in, however active. `POST
+than `SESSION_MAX_HOURS` (default 12) after sign-in, however active. The
+web app warns and signs a browser out after the same idle window without
+a tap or key press (the Kitchen Display is exempt so an unattended kitchen
+tablet keeps receiving tickets); `SESSION_IDLE_SIGNOUT=false` turns that
+browser-side sign-out off. `POST
 /api/v1/auth/sessions/revoke` signs the caller out of every device, and
 `POST /api/v1/auth/sessions/revoke/:userId` (needs `users.manage`) does the
 same for a staff member; a password reset or 2FA reset by an admin, and
@@ -161,7 +165,7 @@ by phase.
 | 12 | Branch Management — branch switcher, cross-branch overview, branch-to-branch stock transfers | ✅ |
 | 13 | Analytics — live dashboard plus 18 reports (peak hours, food cost & margins, retention…) with print, CSV, Excel and PDF export, and scheduled report emails | ✅ |
 | 14 | Marketing — coupons, happy-hour discounts, email (your SMTP) / SMS / WhatsApp campaigns with opt-out | ✅ |
-| 15 | Finance — daily cash closing, expenses, monthly budgets | ✅ · 🚧 petty cash, expense approvals |
+| 15 | Finance — daily cash closing, expenses, monthly budgets | ✅ expense approvals · 🚧 petty cash (API done, screen pending) |
 | 16 | Maintenance — equipment register, service schedules with overdue flags | ✅ |
 | 17 | Documents — SOPs, contracts, recipes, purchase paperwork, with file attachments (PDF, images, Office) | ✅ |
 | 18 | Security — RBAC, audit log, two-factor sign-in with recovery codes, backup/restore, session expiry, PIN login | ✅ |
@@ -384,8 +388,32 @@ git clone https://github.com/CanteenX/restaurant-pos.git
 cd restaurant-pos
 cp .env.example .env        # set JWT_SECRET, POSTGRES_PASSWORD and UPDATER_TOKEN (openssl rand -hex 32)
 docker compose up -d --build
-docker exec nventra-pos-backend npx ts-node prisma/seed.ts   # optional: demo data + login; upsert-based, safe to re-run
+docker compose exec backend ./container-entrypoint.sh node dist/prisma/seed.js   # optional demo data
 ```
+
+### Use published images
+
+With the repository checked out and `.env` configured as above, use a POSIX
+shell to select the published version for every Compose command:
+
+```bash
+export APP_VERSION=1.1.0
+docker compose pull postgres db-setup backend web
+docker compose build updater
+docker compose up -d --no-build
+```
+
+The backend and web images are published on GHCR. The updater sidecar is built
+locally from `updater/`, so a bare `docker compose pull` also attempts to pull an
+updater image that the release workflow does not publish. Without an explicit
+`APP_VERSION`, Compose uses `:dev`, which is intended for local builds and is
+not a published release tag. Replace `1.1.0` with the intended published version
+when upgrading; see [UPGRADING.md](docs/UPGRADING.md) and back up first.
+
+The stock Compose file uses fixed `container_name` values. It supports one
+stock stack per host; a second project on the same host conflicts with those
+names. Do not change an existing installation's volume or container identity
+without a tested migration.
 
 ### Client IPs (reverse proxy, Cloudflare)
 
@@ -408,7 +436,7 @@ container:
 The Postgres user and database are now `nventra` / `nventra_pos` (previously
 the upstream names), and the login cookie is `nventra_session` (it used the
 upstream prefix before). Postgres only creates its user and database on an
-empty volume, so the backend container renames the old ones in place the first
+empty volume, so database setup renames the old ones in place the first
 time it starts on an existing volume. Your data stays where it is: just update
 and start as usual (`git pull && ./install.sh`, `apt upgrade`, or the CasaOS
 update). There is no need to delete the volume.
@@ -444,15 +472,18 @@ git pull
 ```
 
 Re-running [`install.sh`](install.sh) is safe any time — it never overwrites
-an existing `.env` or touches existing data. It rebuilds the backend + web
-images and restarts the stack; the backend runs `prisma migrate deploy`
-automatically on startup, so any new database migrations from the pull are
-applied before it starts accepting traffic. If you installed manually
+an existing `.env` or deletes existing data. It rebuilds the backend + web
+images and restarts the stack. The `db-setup` service applies migrations with
+a dedicated schema owner before starting the API with a separate runtime login.
+Use the updated installer or Compose definition for the first upgrade to this
+layout. See the [upgrade guide](docs/UPGRADING.md). If you installed manually
 instead, the equivalent is:
 
 ```bash
 git pull
-docker compose up -d --build
+docker compose build
+docker compose stop backend
+docker compose up -d --no-build
 ```
 
 **Local dev (no Docker for the apps):**

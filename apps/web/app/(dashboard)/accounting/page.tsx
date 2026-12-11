@@ -20,15 +20,18 @@ import { ApiError } from "@/lib/api";
 import { useI18n, type TranslationKey } from "@/lib/i18n/context";
 import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { ApprovalThreshold, ExpenseStatusBadge, PendingExpenses } from "@/components/accounting/expense-approvals";
+import { PettyCashTab } from "@/components/accounting/petty-cash-tab";
 import { TallyTab } from "@/components/accounting/tally-tab";
 import { BalanceSheetTab, BankTab, BudgetsTab } from "@/components/accounting/finance-tabs";
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
-const TABS = ["expenses", "cashClose", "profitLoss", "balanceSheet", "budgets", "bank", "gst", "tally", "branches"] as const;
+const TABS = ["expenses", "cashClose", "pettyCash", "profitLoss", "balanceSheet", "budgets", "bank", "gst", "tally", "branches"] as const;
 type Tab = (typeof TABS)[number];
 const TAB_LABEL: Record<Tab, TranslationKey> = {
   expenses: "acct.tab.expenses",
   cashClose: "acct.tab.cashClose",
+  pettyCash: "acct.tab.pettyCash",
   profitLoss: "acct.tab.profitLoss",
   balanceSheet: "acct.tab.balanceSheet",
   budgets: "acct.tab.budgets",
@@ -109,6 +112,8 @@ function Expenses({ branchId }: { branchId: string | null }) {
           <Button onClick={submit} disabled={addExpense.isPending}>{t("acct.exp.add")}</Button>
         </div>
       </Card>
+      <PendingExpenses branchId={branchId} />
+      <ApprovalThreshold branchId={branchId} />
       <RangePicker range={range} onChange={setRange} />
       <Card className="flex flex-col divide-y divide-border p-2">
         {isLoading ? (
@@ -123,6 +128,7 @@ function Expenses({ branchId }: { branchId: string | null }) {
                 </span>
                 <span className="flex items-center gap-3">
                   {formatCurrency(e.amount)}
+                  <ExpenseStatusBadge status={e.status} />
                   <Button size="sm" variant="outline" onClick={() => deleteExpense.mutate(e.id, { onError: (err) => toast.error(errMsg(err)) })}>
                     {t("acct.exp.delete")}
                   </Button>
@@ -338,6 +344,7 @@ export default function AccountingPage() {
       </div>
       {tab === "expenses" && <Expenses branchId={branchId} />}
       {tab === "cashClose" && <CashClose branchId={branchId} />}
+      {tab === "pettyCash" && <PettyCashTab branchId={branchId} />}
       {tab === "profitLoss" && <ProfitLossTab branchId={branchId} />}
       {tab === "balanceSheet" && <BalanceSheetTab branchId={branchId} />}
       {tab === "budgets" && <BudgetsTab branchId={branchId} />}

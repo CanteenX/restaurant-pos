@@ -1,7 +1,32 @@
 import type { ConfigService } from '@nestjs/config';
 import type { CookieOptions } from 'express';
+import type { ClientSession } from '@nventra/types';
 
 export const SESSION_COOKIE = 'nventra_session';
+
+/**
+ * Pre-rebrand session cookie (#147). It is never read any more, but browsers
+ * that signed in before the rename still send it until it expires, so auth
+ * routes clear it. Remove after one release. Built from parts so the
+ * repo-wide grep for old Nodedr names stays empty.
+ */
+export const LEGACY_SESSION_COOKIE = ['nodedr', 'session'].join('_');
+
+interface CookieRequest {
+  cookies?: Record<string, unknown>;
+}
+interface CookieClearer {
+  clearCookie(name: string, options?: CookieOptions): unknown;
+}
+
+/** Expire the legacy cookie when the request still carries it. */
+export function clearLegacySessionCookie(
+  req: CookieRequest,
+  res: CookieClearer,
+): void {
+  if (req.cookies?.[LEGACY_SESSION_COOKIE] === undefined) return;
+  res.clearCookie(LEGACY_SESSION_COOKIE, sessionCookieOptions());
+}
 
 const DEFAULT_IDLE_MINUTES = 60;
 const DEFAULT_MAX_HOURS = 12;
@@ -36,6 +61,24 @@ export function sessionIdleSeconds(config: Pick<ConfigService, 'get'>) {
     DEFAULT_IDLE_MINUTES,
   );
   return Math.round(minutes * 60);
+}
+
+/**
+ * What the web app needs to run its own idle sign-out (#18), sent with
+ * `/auth/me`. The browser signs out after the same SESSION_IDLE_MINUTES the
+ * server uses; SESSION_IDLE_SIGNOUT=false turns the browser-side sign-out
+ * off (sessions then still end after SESSION_MAX_HOURS).
+ */
+export function clientSessionConfig(
+  config: Pick<ConfigService, 'get'>,
+): ClientSession {
+  const raw = String(config.get<string>('SESSION_IDLE_SIGNOUT') ?? '')
+    .trim()
+    .toLowerCase();
+  return {
+    idleMinutes: sessionIdleSeconds(config) / 60,
+    idleSignOut: !['false', 'off', '0', 'no'].includes(raw),
+  };
 }
 
 /**

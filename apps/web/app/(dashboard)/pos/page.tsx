@@ -16,6 +16,7 @@ import { ModifierPickerDialog } from "@/components/pos/modifier-picker-dialog";
 import { ScaleDialog } from "@/components/pos/scale-dialog";
 import { PosTablePicker } from "@/components/pos/pos-table-picker";
 import { ProductGrid } from "@/components/pos/product-grid";
+import { BarcodeScanner } from "@/components/pos/barcode-scanner";
 import { Card } from "@/components/ui/card";
 import { useBranch } from "@/hooks/use-branch";
 import { useMenuItems, type MenuItem } from "@/hooks/use-menu";
@@ -264,7 +265,7 @@ function PosPageInner() {
     <div className="flex h-[calc(100dvh-10rem)] flex-col gap-4 lg:h-[calc(100dvh-8rem)]">
       <StatusNote note={note} onClear={clearNote} />
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-full flex-1 max-sm:empty:hidden sm:min-w-0">
           <KitchenProgressWidget branchId={branchId} />
         </div>
         <button
@@ -310,8 +311,14 @@ function PosPageInner() {
         </Card>
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 overflow-hidden lg:grid-cols-[1fr_360px]">
-          <Card className="min-h-0 overflow-hidden p-3 sm:p-5">
-            <ProductGrid branchId={branchId} onSelect={handleSelect} />
+          <Card className="flex min-h-0 flex-col overflow-hidden p-3 sm:p-5">
+            <BarcodeScanner
+              key={JSON.stringify([branchId, orderType, tableId, existingOrder?.id, activeOrder?.id])}
+              branchId={branchId}
+              disabled={!!activeOrder || !!pickerItem}
+              onSelect={handleSelect}
+            />
+            <div className="min-h-0 flex-1"><ProductGrid branchId={branchId} onSelect={handleSelect} /></div>
           </Card>
 
           <Card

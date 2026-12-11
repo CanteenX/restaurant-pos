@@ -11,7 +11,12 @@ import { Label } from "@/components/ui/label";
 import { QueryError } from "@/components/ui/query-error";
 import { PaymentMethodButtons } from "@/components/pos/payment-method-buttons";
 import { CustomerPicker } from "@/components/pos/customer-picker";
+import { ReceiptEmailField, RECEIPT_EMAIL_PATTERN } from "@/components/pos/receipt-email-field";
+import { useReceiptEmailStatus, useResendReceiptEmail } from "@/hooks/use-receipt-email";
 import { SplitBillDialog } from "@/components/pos/split-bill-dialog";
+import { GatewayUpiQr } from "@/components/pos/gateway-upi-qr";
+import { useAvailableGateways, useOpenGatewayAttempt } from "@/hooks/use-payment-gateway";
+import { gatewayHold, type GatewayQrPhase } from "@/lib/gateway-qr";
 import type { Customer } from "@/hooks/use-customers";
 import { lookupGiftCard } from "@/hooks/use-gift-cards";
 import { CancelOrderDialog, useCanCancelOrders } from "@/components/orders/cancel-order-dialog";
@@ -141,6 +146,17 @@ export function CheckoutPanel({
     );
   const [completed, setCompleted] = useState<CheckoutResult | null>(null);
   const { data: settings } = useDisplaySettings(branchId);
+  const receiptsOn = !!settings?.restaurant.digitalReceiptsEnabled;
+  const [receiptEmail, setReceiptEmail] = useState(initialCustomer?.receiptEmail ?? "");
+  const [receiptConsent, setReceiptConsent] = useState(!!initialCustomer?.receiptEmail);
+  const canResendReceipt = hasPermission(me?.user, "bills.resendReceipt");
+  const receiptStatus = useReceiptEmailStatus(completed?.id ?? null, branchId, receiptsOn && !!completed);
+  const resendReceipt = useResendReceiptEmail(order.id, branchId);
+  const selectCustomer = (c: Customer | null) => {
+    setCustomer(c);
+    setReceiptEmail(c?.receiptEmail ?? "");
+    setReceiptConsent(!!c?.receiptEmail);
+  };
 
   // What the guest has typed in, as numbers. Once a payment has been taken the
   // server locks the figures, so these stop mattering (and are not sent).
@@ -213,8 +229,29 @@ export function CheckoutPanel({
   const upiAmount = plan.valid ? plan.applied : remainingDue;
   const upiVpa = settings?.restaurant.upiVpa;
   const upiName = settings?.restaurant.upiPayeeName || settings?.restaurant.name;
+  // A connected gateway (Razorpay) replaces the static QR with a dynamic one.
+  const { data: gateways } = useAvailableGateways();
+  const gateway = gateways?.[0] ?? null;
+  // The server is the source of truth for an open QR (survives reloads and
+  // method switches, and a gateway switched off with a QR open); the mounted
+  // QR's own phase covers the moment before.
+  const { data: openQr } = useOpenGatewayAttempt(branchId, order.id, remainingDue > 0);
+  const openAttempt = openQr?.attempt ?? null;
+  const [gatewayPhase, setGatewayPhase] = useState<GatewayQrPhase | null>(null);
+  // While a gateway QR can still be paid, any manual payment could collect the
+  // bill twice; the server refuses it too unless the cashier overrides.
+  const [overrideFor, setOverrideFor] = useState<string | null>(null);
+  const hold = gatewayHold({
+    gateway,
+    localPhase: gatewayPhase,
+    serverOpen: openAttempt,
+    overridden: overrideFor === order.id,
+    method,
+  });
+  const overrideQr = hold.live && !hold.held;
+  const manualUpiHeld = hold.held;
   const upiUri =
-    method !== "UPI" || !upiVpa || !(upiAmount > 0)
+    method !== "UPI" || gateway || !upiVpa || !(upiAmount > 0)
       ? null
       : buildUpiUri({
           vpa: upiVpa,
@@ -244,8 +281,20 @@ export function CheckoutPanel({
     return attempt.current.id;
   };
 
+  // Digital receipt: the address goes with the payment only when the guest
+  // agreed; unticking a saved consent withdraws it.
+  const receiptAddress = receiptEmail.trim();
+  const receiptEmailBad = receiptsOn && receiptConsent && receiptAddress !== "" && !RECEIPT_EMAIL_PATTERN.test(receiptAddress);
+  const receiptDto: { receiptEmail?: string; receiptEmailConsent?: boolean } = !receiptsOn
+    ? {}
+    : receiptConsent && receiptAddress !== "" && !receiptEmailBad
+      ? { receiptEmail: receiptAddress, receiptEmailConsent: true }
+      : customer?.receiptEmail && !receiptConsent
+        ? { receiptEmailConsent: false }
+        : {};
+
   const handleCheckout = () => {
-    if (!bill || repricing) return;
+    if (!bill || repricing || manualUpiHeld || receiptEmailBad) return;
     const payments =
       plan.applied > 0
         ? [
@@ -265,6 +314,8 @@ export function CheckoutPanel({
       giftCardCode: giftCardBalance !== null ? giftCardCode : undefined,
       payments,
       allowPartial: plan.partial || undefined,
+      ...(overrideQr ? { overrideOpenGatewayQr: true } : {}),
+      ...receiptDto,
     };
     checkout.mutate(
       { orderId: order.id, dto: { ...dto, requestId: requestIdFor(dto) } },
@@ -324,6 +375,31 @@ export function CheckoutPanel({
           <p className="text-xs text-muted-foreground">
             {t("pos.checkout.pointsRedeemed", { count: completed.loyaltyPointsRedeemed })}
           </p>
+        )}
+        {receiptsOn && receiptStatus.data?.hasEmail && (
+          <div className="flex flex-col items-center gap-1 text-xs text-muted-foreground" data-testid="receipt-email-status">
+            <p>
+              {receiptStatus.data.status === "SENT"
+                ? t("pos.checkout.receiptEmail.sentTo", { email: receiptStatus.data.maskedEmail ?? "" })
+                : t("pos.checkout.receiptEmail.notSent", { email: receiptStatus.data.maskedEmail ?? "" })}
+            </p>
+            {canResendReceipt && (
+              <Button
+                variant="outline"
+                className="h-11"
+                disabled={resendReceipt.isPending}
+                onClick={() =>
+                  resendReceipt.mutate(undefined, {
+                    onSuccess: () => toast.success(t("pos.checkout.receiptEmail.resent")),
+                    onError: (err) =>
+                      toast.error(err instanceof ApiError ? err.message : t("pos.checkout.receiptEmail.resendFailed")),
+                  })
+                }
+              >
+                {t("pos.checkout.receiptEmail.resend")}
+              </Button>
+            )}
+          </div>
         )}
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           <Button
@@ -479,7 +555,16 @@ export function CheckoutPanel({
         </div>
       )}
 
-      <CustomerPicker branchId={branchId} customer={customer} onSelect={setCustomer} />
+      <CustomerPicker branchId={branchId} customer={customer} onSelect={selectCustomer} />
+
+      {receiptsOn && (
+        <ReceiptEmailField
+          email={receiptEmail}
+          consent={receiptConsent}
+          onEmail={setReceiptEmail}
+          onConsent={setReceiptConsent}
+        />
+      )}
 
       <div className="grid grid-cols-2 gap-4">
         <div className="flex flex-col gap-2">
@@ -689,9 +774,20 @@ export function CheckoutPanel({
             </div>
           )}
 
-          {method === "UPI" && remainingDue > 0 && (
+          {method === "UPI" && remainingDue > 0 && !(manualUpiHeld && !gateway) && (
             <div className="flex flex-col items-center gap-2 rounded-xl border border-border bg-white p-4">
-              {upiUri ? (
+              {gateway && (
+                <GatewayUpiQr
+                  gateway={gateway}
+                  branchId={branchId}
+                  orderId={order.id}
+                  amount={upiAmount}
+                  isPartial={upiAmount < remainingDue}
+                  resume={openAttempt}
+                  onPhaseChange={setGatewayPhase}
+                />
+              )}
+              {!gateway && upiUri && (
                 <>
                   <QRCodeSVG value={upiUri} size={176} level="M" marginSize={1} />
                   <p className="text-xs font-medium text-[#17251d]">
@@ -699,7 +795,8 @@ export function CheckoutPanel({
                   </p>
                   <p className="text-[11px] text-neutral-500">{t("pos.checkout.upiOnDisplay")}</p>
                 </>
-              ) : (
+              )}
+              {!gateway && !upiUri && (
                 <p className="text-center text-xs text-neutral-600">
                   {t("pos.checkout.noUpiBefore")} <Link href="/settings" className="font-medium underline">{t("pos.checkout.noUpiLink")}</Link> {t("pos.checkout.noUpiAfter")}
                 </p>
@@ -783,10 +880,23 @@ export function CheckoutPanel({
 
       {/* Pinned to the bottom of the scrolling panel on phones, so billing is always one tap away. */}
       <div className="sticky bottom-0 z-10 -mx-1 bg-card px-1 pb-1 pt-2 max-lg:border-t max-lg:border-border max-lg:shadow-[0_-8px_12px_-10px_rgba(0,0,0,0.25)]">
+        {hold.live && (
+          <div className="mb-2 flex flex-col items-center gap-1 text-center" data-testid="gateway-qr-hold">
+            <p id="manual-upi-held" className="text-xs text-muted-foreground" role="status">
+              {overrideQr ? t("pos.gatewayQr.overrideOn") : t("pos.gatewayQr.manualHeld", { gateway: hold.gatewayName ?? "" })}
+            </p>
+            {hold.showOverride && (
+              <Button variant="outline" size="sm" onClick={() => setOverrideFor(order.id)}>
+                {t("pos.gatewayQr.override")}
+              </Button>
+            )}
+          </div>
+        )}
         <Button
           className="h-12 w-full text-base"
-          disabled={checkout.isPending || !bill || repricing || !plan.valid}
+          disabled={checkout.isPending || !bill || repricing || !plan.valid || manualUpiHeld}
           onClick={handleCheckout}
+          aria-describedby={manualUpiHeld ? "manual-upi-held" : undefined}
         >
           {checkout.isPending
             ? t("pos.checkout.processing")

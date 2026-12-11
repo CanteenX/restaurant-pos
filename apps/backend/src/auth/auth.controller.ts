@@ -18,6 +18,7 @@ import {
   registerSchema,
   twoFactorCodeSchema,
   twoFactorDisableSchema,
+  type ClientSession,
   type SessionUser,
 } from '@nventra/types';
 import { Throttle } from '@nestjs/throttler';
@@ -31,7 +32,9 @@ import { TwoFactorService } from './two-factor.service';
 import { SessionService } from './session.service';
 import {
   SESSION_COOKIE,
+  clearLegacySessionCookie,
   sessionCookieOptions,
+  clientSessionConfig,
   sessionIdleSeconds,
 } from './session';
 
@@ -39,6 +42,7 @@ import {
 @Controller('v1/auth')
 export class AuthController {
   private readonly cookieMaxAgeMs: number;
+  private readonly clientSession: ClientSession;
 
   constructor(
     private readonly authService: AuthService,
@@ -47,6 +51,7 @@ export class AuthController {
     config: ConfigService,
   ) {
     this.cookieMaxAgeMs = sessionIdleSeconds(config) * 1000;
+    this.clientSession = clientSessionConfig(config);
   }
 
   // Tighter than the app-wide default — unauthenticated and creates a full
@@ -56,10 +61,11 @@ export class AuthController {
   @UsePipes(new ZodValidationPipe(registerSchema))
   async register(
     @Body() body: unknown,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
     const { token, user } = await this.authService.register(body as never);
-    this.setSessionCookie(res, token);
+    this.setSessionCookie(req, res, token);
     return { user };
   }
 
@@ -70,10 +76,11 @@ export class AuthController {
   @UsePipes(new ZodValidationPipe(loginSchema))
   async login(
     @Body() body: unknown,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
     const { token, user } = await this.authService.login(body as never);
-    this.setSessionCookie(res, token);
+    this.setSessionCookie(req, res, token);
     return { user };
   }
 
@@ -97,7 +104,7 @@ export class AuthController {
       body as never,
       req.ip ?? 'unknown',
     );
-    this.setSessionCookie(res, token);
+    this.setSessionCookie(req, res, token);
     return { user };
   }
 
@@ -108,19 +115,21 @@ export class AuthController {
   async deleteMe(
     @CurrentUser() user: SessionUser,
     @Body() body: { password?: string },
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
     await this.authService.deleteOwnAccount(
       user.id,
       String(body?.password ?? ''),
+      req.ip ?? 'unknown',
     );
-    res.clearCookie(SESSION_COOKIE, sessionCookieOptions());
+    this.clearSessionCookies(req, res);
     return { ok: true };
   }
 
   @Post('logout')
-  logout(@Res({ passthrough: true }) res: Response) {
-    res.clearCookie(SESSION_COOKIE, sessionCookieOptions());
+  logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    this.clearSessionCookies(req, res);
     return { ok: true };
   }
 
@@ -131,10 +140,11 @@ export class AuthController {
   @Post('sessions/revoke')
   async revokeMySessions(
     @CurrentUser() user: SessionUser,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
     await this.sessions.revokeAll(user.id);
-    res.clearCookie(SESSION_COOKIE, sessionCookieOptions());
+    this.clearSessionCookies(req, res);
     return { ok: true };
   }
 
@@ -145,7 +155,7 @@ export class AuthController {
     @CurrentUser() user: SessionUser,
     @Param('userId') userId: string,
   ) {
-    return this.sessions.revokeForStaff(user.id, user.restaurantId, userId);
+    return this.sessions.revokeForStaff(user, user.restaurantId, userId);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -178,8 +188,14 @@ export class AuthController {
   twoFactorDisable(
     @CurrentUser() user: SessionUser,
     @Body() body: { password: string; code: string },
+    @Req() req: Request,
   ) {
-    return this.twoFactor.disable(user.id, body.password, body.code);
+    return this.twoFactor.disable(
+      user.id,
+      body.password,
+      body.code,
+      req.ip ?? 'unknown',
+    );
   }
 
   // An owner/admin unlocks a staff member who lost their authenticator.
@@ -189,13 +205,19 @@ export class AuthController {
     @CurrentUser() user: SessionUser,
     @Param('userId') userId: string,
   ) {
-    return this.twoFactor.adminReset(user.id, user.restaurantId, userId);
+    return this.twoFactor.adminReset(user, user.restaurantId, userId);
   }
 
   @UseGuards(JwtAuthGuard)
   @Get('me')
-  me(@CurrentUser() user: unknown) {
-    return { user };
+  me(
+    @CurrentUser() user: unknown,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    // Only the legacy cookie: the current session stays as it is.
+    clearLegacySessionCookie(req, res);
+    return { user, session: this.clientSession };
   }
 
   // Public and unauthenticated — the marketing/login page needs this before
@@ -209,11 +231,17 @@ export class AuthController {
     return { isSetup };
   }
 
-  private setSessionCookie(res: Response, token: string) {
+  private setSessionCookie(req: Request, res: Response, token: string) {
+    clearLegacySessionCookie(req, res);
     res.cookie(
       SESSION_COOKIE,
       token,
       sessionCookieOptions(this.cookieMaxAgeMs),
     );
+  }
+
+  private clearSessionCookies(req: Request, res: Response) {
+    res.clearCookie(SESSION_COOKIE, sessionCookieOptions());
+    clearLegacySessionCookie(req, res);
   }
 }

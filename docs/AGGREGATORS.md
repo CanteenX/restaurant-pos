@@ -2,7 +2,8 @@
 
 Status: design, agreed for issues #57 (mock), #58 (status loop) and #59
 (menu / item on-off). What the inbound endpoint does today is documented in
-[INTEGRATIONS.md](INTEGRATIONS.md#zomato-swiggy-and-aggregators).
+[INTEGRATIONS.md](INTEGRATIONS.md#zomato-swiggy-and-aggregators). #57 and #58
+are built; section 7 lists what #58 shipped and where it differs.
 
 ## 1. Partner assumptions
 
@@ -198,17 +199,30 @@ Canonical `order.created` gains optional fields; nothing monetary is trusted:
 
 ### 4.6 Menu and availability (#59)
 
-- `IntegrationItemMap { connectionId, menuItemId, externalItemId,
-  lastAvailable Boolean?, syncedAt }` with unique `(connectionId, menuItemId)`
-  and `(connectionId, externalItemId)`.
-- "Off" means `isActive = false`, or stock tracking says zero sellable. No new
-  sold-out column: #59 hooks `MenuService.updateItem` (isActive change) and
-  the stock movement that crosses zero, and enqueues `item.availability` with
-  dedupeKey `<menuItemId>:<available>:<minute>`; `lastAvailable` suppresses
-  repeats.
-- Menu push is on demand (settings action) and debounced on menu change
-  (one `menu.push` per connection per minute via dedupeKey). Prices sent are
-  the tax-inclusive `price` with `taxRatePercent`, straight from the menu.
+- Item map: `IntegrationConnection.config.itemMap` (`{ "<menuItemId>":
+  "<platform item id>" }`, saved with the connection; no migration). An
+  unmapped dish is sent under our own id.
+- "Off" means `isActive = false`. `MenuService.updateItem` enqueues
+  `item.availability` when `isActive` changes; every menu write (item
+  create/edit/delete, category and add-on group changes, bulk price change,
+  menu CSV import) enqueues `menu.push` for the branch, in the same
+  transaction. Stock crossing zero is not hooked yet.
+- Delivery reads live state (the item's current `isActive`, the branch's
+  current menu), so a queued row always sends the newest data. A new edit is
+  coalesced into a row for the same item/branch only while that row is
+  PENDING and not yet attempted; once a row was sent, the next edit queues a
+  new one. (`dedupeKey` = `<kind>:<id>:<uuid>`.)
+- Outlets: when the connection has an outlet map (`config.outlets`), calls go
+  once per platform outlet mapped to the branch, with `outletId` in the body;
+  a branch with no outlet on a mapped connection is skipped (on-demand publish
+  answers 400). Without an outlet map the call carries no `outletId`.
+  Every menu and availability body also carries our `branchId`, so a partner
+  serving a multi-branch merchant without an outlet map routes per branch
+  (as it does inbound) instead of overwriting one menu with another.
+- On-demand publish: `POST /integration-hub/:provider/menu-sync { branchId }`
+  (`settings.manage`) queues only for that connection.
+- Prices sent are the tax-inclusive `price` (and `halfPrice` when the dish has
+  a half portion) with `taxRatePercent`, straight from the menu.
 
 ## 5. Changes to follow-up issues
 
@@ -257,3 +271,29 @@ Simulated conditions: `failNext('500' | '401' | '429' | 'timeout')`
 duplicate delivery (`push(..., { times: 2 })`), out-of-order delivery
 (`pushSequence(..., { reverse: true })`), bad signature (`badSignature`) and
 stale timestamp (`ageSeconds`). Its unit tests run with `pnpm test`.
+
+## 7. What #58 built
+
+- Contract (`providers/provider.ts`): `PlatformOrderStatus`,
+  `OutboundError { retryable, httpStatus }`, `itemAvailability` / `menuSync`
+  capabilities (false everywhere until #59), `normalizeWebhook` hook (called
+  before schema validation; signature checks stay in the hub).
+  `updateOrderStatus(ctx, externalOrderId, status, { reason, idempotencyKey,
+  at })` - the idempotency key is the outbox row id, stable across retries.
+- `PartnerApiProvider` (`providers/partner-api.provider.ts`), key
+  `partner-api`, as in 4.2. Outbound calls use the webhook SSRF guard
+  (`WEBHOOKS_ALLOW_PRIVATE` / `WEBHOOKS_ALLOW_INSECURE` relax it for local
+  mocks only).
+- `IntegrationOutbox` (migration `integration_outbox`) as in 4.3, plus
+  `orderId` / `branchId` columns used for per-order ordering and for the
+  dead-letter notification. Service: `outbox/integration-outbox.service.ts`
+  (global `IntegrationOutboxModule`); policy: `outbox/outbox-policy.ts`.
+- Hooks as in 4.4: `acceptOrder`, `withdrawOrder` (decline -> REJECTED,
+  cancel -> CANCELLED, `origin: 'platform'` skips), `updateKotStatus` (last
+  live ticket READY), `DeliveryService.setStatus` (PICKED_UP -> DISPATCHED,
+  DELIVERED).
+- Inbound mapping as in 4.5 (`aggregator-mapping.ts`): `outletId`, add-ons,
+  platform money recorded + `price_mismatch`. **Not yet:**
+  `items[].externalItemId` - it needs the #59 item map.
+- Tests: `src/integration-hub/aggregator-adapter.spec.ts`,
+  `test/aggregator-flow.e2e-spec.ts` (`AGG_E2E=1`, against the mock).

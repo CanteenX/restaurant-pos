@@ -1,5 +1,6 @@
 "use client";
 
+import { useI18n } from "@/lib/i18n/context";
 import { Crown } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,7 @@ import { benefitSummary, expiryLabel, upgradeTiers } from "@/lib/membership-form
 import { toast } from "@/lib/toast";
 
 export function MembershipCard({ branchId, customerId }: { branchId: string | null; customerId: string }) {
+  const { t } = useI18n();
   const { data: me } = useCurrentUser();
   const canManage = hasPermission(me?.user, "memberships.manage");
   const { data, isLoading, isError } = useCustomerMembership(branchId, customerId);
@@ -35,7 +37,7 @@ export function MembershipCard({ branchId, customerId }: { branchId: string | nu
         toast.success(ok);
         setTierId("");
       },
-      (e) => toast.error(e instanceof ApiError ? e.message : "Could not update membership"),
+      (e) => toast.error(e instanceof ApiError ? e.message : t("customers.membership.updateFailed")),
     );
   const selected = options.find((t) => t.id === tierId)?.id ?? options[0]?.id ?? "";
 
@@ -43,7 +45,7 @@ export function MembershipCard({ branchId, customerId }: { branchId: string | nu
     <Card className="flex flex-col gap-3 p-5" data-testid="membership-card">
       <div className="flex items-center gap-2">
         <Crown className="h-4 w-4 text-muted-foreground" aria-hidden />
-        <h2 className="text-[18px] font-medium text-foreground">Membership</h2>
+        <h2 className="text-[18px] font-medium text-foreground">{t("customers.detail.membership")}</h2>
       </div>
       {benefit.tierId ? (
         <p className="text-sm text-foreground">
@@ -53,14 +55,14 @@ export function MembershipCard({ branchId, customerId }: { branchId: string | nu
           </span>
         </p>
       ) : (
-        <p className="text-sm text-muted-foreground">No current membership.</p>
+        <p className="text-sm text-muted-foreground">{t("customers.membership.none")}</p>
       )}
       {canManage && (
         <div className="flex flex-wrap items-center gap-2">
           {options.length > 0 && (
             <>
               <select
-                aria-label="Tier"
+                aria-label={t("customers.membership.tier")}
                 className="h-9 rounded-lg border border-border bg-background px-2 text-sm"
                 value={selected}
                 onChange={(e) => setTierId(e.target.value)}
@@ -74,11 +76,11 @@ export function MembershipCard({ branchId, customerId }: { branchId: string | nu
                 disabled={!selected || enrol.isPending || upgrade.isPending}
                 onClick={() =>
                   benefit.tierId
-                    ? run(() => upgrade.mutateAsync(selected), "Membership upgraded")
-                    : run(() => enrol.mutateAsync(selected), "Customer enrolled")
+                    ? run(() => upgrade.mutateAsync(selected), t("customers.membership.upgraded"))
+                    : run(() => enrol.mutateAsync(selected), t("customers.membership.enrolled"))
                 }
               >
-                {benefit.tierId ? "Upgrade" : "Enrol"}
+                {benefit.tierId ? t("customers.membership.upgrade") : t("customers.membership.enrol")}
               </Button>
             </>
           )}
@@ -88,10 +90,10 @@ export function MembershipCard({ branchId, customerId }: { branchId: string | nu
               variant="outline"
               disabled={expire.isPending}
               onClick={() => {
-                if (confirm("End this membership now?")) run(() => expire.mutateAsync(), "Membership ended");
+                if (confirm(t("customers.membership.confirmEnd"))) run(() => expire.mutateAsync(), t("customers.membership.ended"));
               }}
             >
-              End membership
+              {t("customers.membership.end")}
             </Button>
           )}
         </div>
@@ -102,7 +104,7 @@ export function MembershipCard({ branchId, customerId }: { branchId: string | nu
             <li key={h.id} className="flex items-center justify-between gap-2 p-2">
               <span className="text-muted-foreground">{new Date(h.startsAt).toLocaleDateString()}</span>
               <span className="min-w-0 flex-1 truncate text-foreground">{h.tier.name}</span>
-              <span className="text-muted-foreground">{h.endReason ? h.endReason.toLowerCase() : "current"}</span>
+              <span className="text-muted-foreground">{h.endReason ? h.endReason.toLowerCase() : t("customers.membership.current")}</span>
             </li>
           ))}
         </ul>

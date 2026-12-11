@@ -119,6 +119,10 @@ token, so treat it like any other API secret. Give it only the scopes it
 needs: for a typical website `locations:read`, `menu:read`, `orders:write`,
 `orders:read` and, only if the site must show or forward the customer's mobile
 and address, `orders:read_customer`.
+`customers:read` is only used by the [GraphQL API](graphql-api.md) and
+exposes customer profiles (personal data); a website does not need it.
+`menu:availability` (GraphQL only) lets a back-office system mark dishes sold
+out or back on; a website does not need it either.
 
 To expose the API on the internet, and a complete Next.js example, see
 [website-integration.md](website-integration.md).
@@ -229,7 +233,7 @@ The response is the order in the shape below (without customer details):
   "createdAt": "...", "scheduledFor": null, "notes": null,
   "items": [{ "name": "Margherita", "quantity": 2, "unitPrice": 200, "lineTotal": 400,
               "kitchenNote": null, "modifiers": [] }],
-  "totals": { "subtotal": 400, "tax": 19.05, "discount": 0, "deliveryFee": 40, "total": 440, "paid": 0 },
+  "totals": { "subtotal": 400, "tax": 19.05, "discount": 0, "tip": 0, "deliveryFee": 40, "total": 440, "paid": 0 },
   "fulfillment": { "deliveryStatus": "UNASSIGNED", "etaAt": "...", "deliveredAt": null }
 }
 ```
@@ -351,6 +355,15 @@ website can show the price before the guest orders:
   `totals.deliveryFee`. A location with no zones has no fee or zone check.
 - `scheduledFor` — ISO time at least 10 minutes ahead. The kitchen ticket is
   released about 25 minutes before it (click & collect / pre-orders).
+
+## GraphQL
+
+The same integration API keys (and staff sessions) also work against a
+GraphQL endpoint at `/api/v1/graphql` — see [graphql-api.md](graphql-api.md)
+for the reference and [GRAPHQL.md](GRAPHQL.md) for worked examples, including
+the `createOrder` and `setMenuItemAvailability` mutations.
+
+---
 
 ## 3. Webhooks (events pushed to your system)
 

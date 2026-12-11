@@ -5,14 +5,21 @@ import { BranchTimeService } from '../../common/services/branch-time.service';
 import { AccountingModule } from '../accounting/accounting.module';
 import { ReportSchedulesController } from './report-schedules.controller';
 import { ReportSchedulesService } from './report-schedules.service';
+import { BillSearchController } from './bill-search.controller';
+import { BillSearchService } from './bill-search.service';
 import { ReportsController } from './reports.controller';
 import { ReportsService } from './reports.service';
 
 @Module({
   imports: [AccountingModule, AuditModule],
-  controllers: [ReportsController, ReportSchedulesController],
+  controllers: [
+    ReportsController,
+    ReportSchedulesController,
+    BillSearchController,
+  ],
   providers: [
     ReportsService,
+    BillSearchService,
     ReportSchedulesService,
     BranchAccessService,
     BranchTimeService,

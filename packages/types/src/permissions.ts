@@ -16,18 +16,21 @@ export const PERMISSIONS = [
   { key: "refunds.process", label: "Process Refunds", category: "Orders" },
   { key: "orders.delete", label: "Delete Past Transactions (admin password)", category: "Orders" },
   { key: "bills.print", label: "Print Bills", category: "Orders" },
+  { key: "bills.resendReceipt", label: "Resend Digital Receipts", category: "Orders" },
   { key: "tables.view", label: "View Floors & Tables (read-only)", category: "Tables" },
   { key: "tables.manage", label: "Manage Tables", category: "Tables" },
   { key: "menu.view", label: "View Menu (read-only)", category: "Menu" },
   { key: "menu.manage", label: "Manage Menu", category: "Menu" },
   { key: "inventory.manage", label: "Manage Inventory", category: "Inventory" },
   { key: "reports.access", label: "Access Reports", category: "Reports" },
+  { key: "reports.bills.read", label: "Read Settled Bills", category: "Reports" },
   { key: "users.manage", label: "Manage Users", category: "Admin" },
   { key: "reports.financial.view", label: "View Financial Reports", category: "Reports" },
   { key: "data.export", label: "Export Data", category: "Reports" },
   { key: "kds.manage", label: "Manage Kitchen Display", category: "Kitchen" },
   { key: "reservations.manage", label: "Manage Reservations", category: "Reservations" },
   { key: "settings.manage", label: "Manage Settings", category: "Admin" },
+  { key: "settings.emailTemplates", label: "Manage Email Templates & Branding", category: "Admin" },
   { key: "customers.manage", label: "Manage Customers & Loyalty", category: "CRM" },
   { key: "memberships.manage", label: "Manage Membership Tiers & Enrolments", category: "CRM" },
   { key: "audit_log.view", label: "View Audit Log", category: "Admin" },
@@ -37,13 +40,22 @@ export const PERMISSIONS = [
   { key: "delivery.manage", label: "Manage Deliveries", category: "Delivery" },
   { key: "delivery.rider", label: "Use the Rider App (own deliveries)", category: "Delivery" },
   { key: "staff.manage", label: "Manage Staff Schedules, Leave & Payroll", category: "Staff" },
+  { key: "accounting.daybook.view", label: "View Accounting Day Book", category: "Accounting" },
   { key: "accounting.manage", label: "Manage Accounting", category: "Accounting" },
+  { key: "expenses.approve", label: "Approve Expenses Above the Threshold", category: "Accounting" },
+  { key: "petty_cash.manage", label: "Manage Petty Cash", category: "Accounting" },
   { key: "marketing.manage", label: "Manage Coupons, Promotions & Campaigns", category: "Marketing" },
   { key: "operations.manage", label: "Manage Equipment & Documents", category: "Operations" },
   { key: "system.update", label: "Manage App Updates", category: "Admin" },
 ] as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
+
+// Financial projections requiring an explicit grant even for built-in roles.
+export const EXPLICIT_GRANT_PERMISSIONS: ReadonlySet<PermissionKey> = new Set([
+  "reports.bills.read",
+  "accounting.daybook.view",
+]);
 
 // A "manage" permission always includes its read-only counterpart, so roles
 // that predate the *.view keys (and custom roles) keep working unchanged.
@@ -52,8 +64,9 @@ export const PERMISSION_IMPLIES: Partial<Record<PermissionKey, PermissionKey[]>>
   "tables.manage": ["tables.view"],
 };
 
-/** True when `held` satisfies `required`, directly or through PERMISSION_IMPLIES. */
+/** True when held directly or implied, unless explicitly denied with a !key marker. */
 export function permissionSatisfied(held: readonly string[], required: string): boolean {
+  if (held.includes(`!${required}`)) return false;
   if (held.includes(required)) return true;
   return Object.entries(PERMISSION_IMPLIES).some(
     ([owner, implied]) => held.includes(owner) && (implied as string[]).includes(required),
@@ -86,14 +99,14 @@ export type StaffRole = (typeof STAFF_ROLES)[number];
 // permission remains individually toggleable afterward (stored per-role in
 // the DB, this is just the initial grant set).
 export const DEFAULT_ROLE_PERMISSIONS: Record<StaffRole, PermissionKey[]> = {
-  OWNER: PERMISSIONS.map((p) => p.key),
-  ADMINISTRATOR: PERMISSIONS.map((p) => p.key),
+  OWNER: PERMISSIONS.map((p) => p.key).filter((key) => !EXPLICIT_GRANT_PERMISSIONS.has(key)),
+  ADMINISTRATOR: PERMISSIONS.map((p) => p.key).filter((key) => !EXPLICIT_GRANT_PERMISSIONS.has(key)),
   RESTAURANT_MANAGER: [
     "sales.view", "orders.create", "orders.edit", "orders.cancel", "orders.accept",
-    "discounts.apply", "discounts.unlimited", "bills.print", "tables.manage", "tables.view", "menu.manage", "menu.view",
+    "discounts.apply", "discounts.unlimited", "bills.print", "bills.resendReceipt", "tables.manage", "tables.view", "menu.manage", "menu.view",
     "inventory.manage", "reports.access", "kds.manage",
     "reservations.manage", "customers.manage", "memberships.manage", "refunds.process",
-    "attendance.manage", "delivery.manage", "staff.manage", "accounting.manage", "marketing.manage", "operations.manage",
+    "attendance.manage", "delivery.manage", "staff.manage", "accounting.manage", "expenses.approve", "petty_cash.manage", "marketing.manage", "operations.manage",
   ],
   CASHIER: [
     "orders.create", "orders.edit", "orders.accept", "bills.print", "discounts.apply",
@@ -107,6 +120,90 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<StaffRole, PermissionKey[]> = {
   CHEF: ["kds.manage", "orders.accept", "menu.manage", "menu.view"],
   BARTENDER: ["orders.create", "orders.accept", "kds.manage", "menu.view", "tables.view"],
   DELIVERY_STAFF: ["orders.edit", "delivery.manage", "delivery.rider"],
-  ACCOUNTANT: ["sales.view", "dashboard.sales.view", "reports.access", "reports.financial.view", "data.export", "accounting.manage"],
+  ACCOUNTANT: ["sales.view", "dashboard.sales.view", "reports.access", "reports.financial.view", "data.export", "accounting.manage", "petty_cash.manage"],
   INVENTORY_MANAGER: ["inventory.manage", "reports.access"],
 };
+
+// Control Center staff use a separate permission catalog and explicit grants.
+export const CONTROL_PERMISSIONS = Object.freeze([
+  "cc.staff.read",
+  "cc.staff.manage",
+  "cc.role.manage",
+  "cc.business.read",
+  "cc.business.manage",
+  "cc.plan.read",
+  "cc.plan.manage",
+  "cc.audit.read",
+  "cc.billing.read",
+  "cc.billing.manage",
+  "cc.hosted.read",
+  "cc.hosted.manage",
+  "cc.portal.read",
+  "cc.portal.create",
+  "cc.portal.manage",
+  "cc.ticket.read",
+  "cc.ticket.manage",
+  "cc.ticket.reply",
+] as const);
+
+export type ControlPermissionKey = (typeof CONTROL_PERMISSIONS)[number];
+
+const controlPermissionKeys: ReadonlySet<string> = new Set(CONTROL_PERMISSIONS);
+
+function isControlPermissionKey(value: unknown): value is ControlPermissionKey {
+  return typeof value === "string" && controlPermissionKeys.has(value);
+}
+
+function readControlGrants(value: unknown): ReadonlySet<ControlPermissionKey> | null {
+  if (!Array.isArray(value)) return null;
+  const keys: readonly unknown[] = value;
+  const grants = new Set<ControlPermissionKey>();
+  for (const key of keys) {
+    if (!isControlPermissionKey(key)) return null;
+    grants.add(key);
+  }
+  return grants;
+}
+
+export function controlPermissionSatisfied(held: unknown, required: ControlPermissionKey): boolean {
+  return readControlGrants(held)?.has(required) ?? false;
+}
+
+export interface ControlStaffGrantScope {
+  readonly staffId: string;
+  readonly grants: unknown;
+}
+
+function isCanonicalStaffId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length === 36 &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)
+  );
+}
+
+/** Compare canonical staff IDs and grant snapshots loaded by the caller. */
+export function canManageControlStaff(
+  actor: ControlStaffGrantScope,
+  subject: ControlStaffGrantScope,
+  requested: unknown,
+): boolean {
+  if (
+    !isCanonicalStaffId(actor.staffId) ||
+    !isCanonicalStaffId(subject.staffId) ||
+    actor.staffId === subject.staffId
+  ) return false;
+
+  const actorGrants = readControlGrants(actor.grants);
+  if (!actorGrants?.has("cc.staff.manage")) return false;
+
+  const subjectGrants = readControlGrants(subject.grants);
+  const requestedGrants = readControlGrants(requested);
+  if (!subjectGrants || !requestedGrants) return false;
+
+  return (
+    actorGrants.size > subjectGrants.size &&
+    [...subjectGrants].every((key) => actorGrants.has(key)) &&
+    [...requestedGrants].every((key) => actorGrants.has(key))
+  );
+}

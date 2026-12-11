@@ -2,6 +2,11 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import {
+  assertCanResetCredentials,
+  ceilingUserInclude,
+  loadCeilingActor,
+} from '../common/privilege-ceiling';
 
 /** "Log out of all devices": invalidates every JWT a user holds. */
 @Injectable()
@@ -27,20 +32,36 @@ export class SessionService {
     return tokenVersion;
   }
 
+  /**
+   * Drops live sockets only. For callers that bumped tokenVersion inside
+   * their own transaction (password reset, invite accept) and run this
+   * after it commits.
+   */
+  disconnect(userId: string): void {
+    this.realtime.disconnectUser(userId);
+  }
+
   /** An admin signs a staff member of their own restaurant out everywhere. */
   async revokeForStaff(
-    actorId: string,
+    actor: { id: string },
     restaurantId: string,
     targetUserId: string,
   ) {
     const target = await this.prisma.user.findFirst({
       where: { id: targetUserId, restaurantId },
-      select: { id: true },
+      include: ceilingUserInclude,
     });
     if (!target) throw new NotFoundException('Staff member not found');
+    // #229/#236: signing someone else out everywhere is a credential reset,
+    // so it needs strictly more access than theirs (the owner: anyone).
+    // Signing yourself out everywhere is always allowed.
+    if (targetUserId !== actor.id) {
+      const me = await loadCeilingActor(this.prisma, actor, restaurantId);
+      assertCanResetCredentials(me, target);
+    }
     await this.revokeAll(targetUserId);
     await this.audit.record({
-      userId: actorId,
+      userId: actor.id,
       action: 'sessions.revoked',
       entity: 'User',
       entityId: targetUserId,
