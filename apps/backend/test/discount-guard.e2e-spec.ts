@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument -- supertest bodies are untyped by design */
 // Discount cap, mandatory reason and part/over payment recorded through the
 // real HTTP API and database. Opt-in:
@@ -68,6 +69,7 @@ run('Discount guardrails and payment recording (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
 
     owner = request.agent(app.getHttpServer());

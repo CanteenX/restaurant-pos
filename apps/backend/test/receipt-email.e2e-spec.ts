@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment -- supertest bodies are untyped by design */
 // Digital receipt email (#222): consent, one receipt per payment, resend with
 // its own permission, the turned-off template, tenant isolation and amounts.
@@ -181,6 +182,7 @@ describe('Digital receipt email (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api');
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     a = await makeTenant('Alpha');
     b = await makeTenant('Beta');

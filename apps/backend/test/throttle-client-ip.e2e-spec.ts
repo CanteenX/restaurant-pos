@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 // Login throttling keys per real client, not per proxy (#19). In the compose
 // topology the backend's only peer is the web container, which rewrites
 // X-Forwarded-For to the one address it resolved (apps/web/lib/client-ip.mjs).
@@ -45,6 +46,7 @@ describe('Login throttle per client IP (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api');
     await app.init();
+    await listenOnLoopback(app);
   });
 
   afterAll(async () => {

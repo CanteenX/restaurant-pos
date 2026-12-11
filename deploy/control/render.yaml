@@ -17,7 +17,7 @@ services:
     plan: free
     region: singapore # same region as the Neon project
     repo: https://github.com/CanteenX/restaurant-pos
-    branch: master
+    branch: staging # Control ships from staging, independent of POS releases on master (owner decision 11 Dec 2026)
     autoDeployTrigger: off # deploys are manual: migrate first, then deploy (runbook)
     dockerContext: .
     dockerfilePath: ./deploy/control/render.Dockerfile # last stage "render" (blueprints cannot pick a target)

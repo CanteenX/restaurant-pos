@@ -456,7 +456,7 @@ chat, tickets or the repo.
    deploy of a new release (the order is always **migrate, then deploy**).
    After the **first** bootstrap, check the role grants (go-live checklist below).
 4. **Render.** New Blueprint from `deploy/control/render.yaml`. It creates only
-   `nventra-control` (free plan, Singapore, manual deploys) and generates
+   `nventra-control` (free plan, Singapore, manual deploys from the `staging` branch, so Control ships independently of POS releases on `master`) and generates
    `CONTROL_PROXY_SECRET`; `CONTROL_EDGE=render` and
    `CONTROL_REQUIRE_PROXY_SECRET=true` are preset (leave both). When asked,
    enter, as dashboard values only:
@@ -504,7 +504,11 @@ chat, tickets or the repo.
   `control_portal` in `control_portal_runtime`, `control_operator` in
   `control_staff_operator`, `control_mail` in `control_mail_worker`) and, for the
   admin, only the `ADMIN` option on the roles it created: **no** `INHERIT` or
-  `SET` membership of `control_owner`. Anything else: stop and report it.
+  `SET` membership of `control_owner`. Then run the same command with `-c '\du'`:
+  **no** role may show `Superuser`. Inspect all nine bootstrap roles (`control_owner`, `control_api`, `control_portal`, `control_operator`, `control_mail`, `control_runtime`, `control_portal_runtime`, `control_staff_operator`, `control_mail_worker`) and the Neon owner role
+  (the Control roles come from `deploy/control/bootstrap.sh`). Neon may list its
+  own internal roles too: exempt only roles named `neon_*` or `cloud_admin` that neither the bootstrap nor you created.
+  Any other role, or a `Superuser` flag on any role above: stop and report it.
 - [ ] `https://<service>.onrender.com/api/control/v1/health` returns 200.
 - [ ] The owner signed in, enrolled 2FA and saved the recovery codes.
 - [ ] **HARD GATE: client address.** Render does not document its forwarding
@@ -516,14 +520,24 @@ chat, tickets or the repo.
   For staff and portal sign-in it makes 25 failed attempts, each with a
   **different non-existent** `.test` email (so the per-account limit of 8 never
   trips) and a **different forged** `X-Forwarded-For`. The per-address limit is
-  24 per 10 minutes, so a safe edge returns **429 by attempt 25**. It prints
-  only status codes and a verdict per sign-in, and exits 0 only when both are
-  `safe`. `spoofable` (exit 1, all 401) means Render passes the client's hop
-  through: **do not go live**; report it. `inconclusive` (exit 2) means a
-  404/403/5xx or network error: fix that and run it again. Running it locks
-  your own address out of sign-in for 10 minutes.
-- [ ] Then confirm a real account can still sign in **from another network**
-  (the check above must not have affected other addresses).
+  24 per 10 minutes, so a safe edge returns **429 by attempt 25**. Only the
+  app's own limiter answer counts: a 429 whose body is exactly
+  `Too many attempts` with `Content-Type: text/plain`. Redirects are not
+  followed: any 3xx is `inconclusive`. A 429 from anything else (for example Render's edge)
+  proves nothing and gives `inconclusive`. It prints only status codes and a
+  verdict per sign-in, and exits 0 only when both are `safe`. `spoofable`
+  (exit 1, all 401) means Render passes the client's hop through: **do not go
+  live**; report it. `inconclusive` (exit 2) means a 404/403/5xx, a network
+  error or a 429 that is not the app's: fix that and run it again. Running it
+  locks your own address out of sign-in for 10 minutes.
+- [ ] Then, while the lockout is still active, first confirm that signing in
+  from your own network now says `Too many attempts`, and sign in from another
+  network **straight after the check**, for example a phone on mobile data with
+  Wi-Fi off. The limiter bucket expires 10 minutes after its **first** attempt
+  (later attempts do not extend it), so the window is shorter than 10 minutes
+  after the run ends. Success shows the lockout hit only your address. If your
+  own network no longer says `Too many attempts`, this proves nothing: run the
+  check again first.
 - [ ] `CONTROL_HEALTH_URL` is set and the keep-alive run shows `status=200`.
 
 ### Client address and the proxy secret
@@ -545,7 +559,12 @@ for the client with the shared secret, as on Vercel:
   can: `render` needs `RENDER=true` (Render sets it on every service),
   `vercel` needs `VERCEL`. Anywhere else (for example a self-hosted
   `next start`, which passes any client-written header through) it is ignored,
-  so a client-chosen header is never trusted:
+  so a client-chosen header is never trusted.
+  **Never set `RENDER` or `VERCEL` yourself on a self-hosted install** (compose,
+  `next start`, any other host). They are the platform markers: with
+  `CONTROL_EDGE` set (for example copied from a blueprint) either one switches
+  on that platform's edge, and the web then trusts a header any client can
+  write, so one person can dodge the sign-in limit or lock others out.
   - `render`: only the **right-most** `X-Forwarded-For` hop, the one added by
     the proxy in front of the web. Render's documentation does not describe its
     forwarding headers (checked: render.com/docs/web-services says its load

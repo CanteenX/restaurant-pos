@@ -26,3 +26,22 @@ test('runbook commands never put a database password on a command line (argv)', 
   const bad = doc.split('\n').filter((line) => commands.test(line) && inlinePassword.test(line));
   assert.deepEqual(bad, [], 'use an --env-file or ~/.pgpass instead of a password in argv');
 });
+
+test('the go-live checklist keeps the xff-check timing, the self-host RENDER/VERCEL warning and the role-grant checks', () => {
+  const doc = readFileSync('docs/CONTROL-DEPLOY.md', 'utf8').replace(/\s+/g, ' ');
+  const gate = doc.indexOf('node deploy/control/xff-check.mjs');
+  const otherNetwork = doc.indexOf('**straight after the check**');
+  assert.ok(gate > 0 && otherNetwork > gate, 'the from-another-network sign-in must follow the xff check and say straight after');
+  const required = {
+    'limiter body': /Only the app's own limiter answer counts: a 429 whose body is exactly `Too many attempts`/,
+    'self-host warning': /\*\*Never set `RENDER` or `VERCEL` yourself on a self-hosted install\*\*/,
+    '\\drg after first bootstrap': /After the first bootstrap, list the role grants as the Neon admin.{0,200}-c '\\drg'`/,
+    'own network first': /first confirm that signing in from your own network now says `Too many attempts`/,
+    'straight after': /sign in from another network \*\*straight after the check\*\*/,
+    'bucket from first attempt': /expires 10 minutes after its \*\*first\*\* attempt/,
+    'roles to inspect': /Inspect all nine bootstrap roles \(`control_owner`, `control_api`, `control_portal`, `control_operator`, `control_mail`, `control_runtime`, `control_portal_runtime`, `control_staff_operator`, `control_mail_worker`\) and the Neon owner role/,
+    'neon internal roles': /only roles named `neon_\*` or `cloud_admin` that neither the bootstrap nor you created/,
+    'no superuser': /-c '\\du'`: \*\*no\*\* role may show `Superuser`/,
+  };
+  for (const [name, pattern] of Object.entries(required)) assert.ok(pattern.test(doc), 'runbook is missing: ' + name);
+});

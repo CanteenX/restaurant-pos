@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- supertest bodies are untyped by design */
 // Unit conversion end-to-end against a REAL, migrated + seeded Postgres.
 // Opt-in (needs a database):
@@ -81,6 +82,7 @@ run('Unit conversion (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     owner = request.agent(app.getHttpServer());
     await owner
       .post('/api/v1/auth/login')

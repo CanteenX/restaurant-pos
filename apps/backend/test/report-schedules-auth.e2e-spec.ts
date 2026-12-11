@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ThrottlerStorage } from '@nestjs/throttler';
@@ -51,6 +52,7 @@ describe('report schedules authorization (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api');
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     const restaurant = await prisma.restaurant.create({
       data: { name: `Report auth ${tag}` },
