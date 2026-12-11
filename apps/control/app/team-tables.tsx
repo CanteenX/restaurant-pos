@@ -43,8 +43,10 @@ export function StaffTable({ staff, roles, manage, busy, personAllowed, onEdit, 
 }) {
   return <TableRegion label="Team table"><Table><Head columns={staffColumns} /><TableBody>
     {staff.map((person) => <TableRow key={person.id} className="align-top">
-      <TableCell className="font-medium">{person.name || <span className={'font-normal ' + muted}>Not provided</span>}</TableCell>
-      <TableCell><span className="block max-w-44 truncate sm:max-w-64" title={person.email}>{person.email}</span></TableCell>
+      <TableCell className="font-medium">{person.name
+        ? <span className="block xl:max-w-40 xl:truncate" title={person.name}>{person.name}</span>
+        : <span className={'font-normal ' + muted}>Not provided</span>}</TableCell>
+      <TableCell><span className="block max-w-44 truncate sm:max-w-64 xl:max-w-32" title={person.email}>{person.email}</span></TableCell>
       <TableCell>{roles.find((r) => r.id === person.roleId)?.name || <span className={muted}>Unassigned</span>}</TableCell>
       <TableCell><StatusBadge tone={person.twoFactorEnabled ? 'success' : 'warning'}>{person.twoFactorEnabled ? 'Enrolled' : 'Not enrolled'}</StatusBadge></TableCell>
       <TableCell>{person.lastSignInAt ? new Date(person.lastSignInAt).toLocaleString() : <span className={muted}>Not recorded</span>}</TableCell>

@@ -30,7 +30,8 @@ test('Team action buttons stay on one line with 26 staff rows at desktop width',
   });
 
   await page.goto('/');
-  const rows = page.getByRole('region', { name: 'Team table' }).getByRole('row');
+  const table = page.getByRole('region', { name: 'Team table' });
+  const rows = table.getByRole('row');
   await expect(rows).toHaveCount(rowCount + 1);
   await captureStaffScreen(page, 'team-table-26-staff-desktop');
 
@@ -44,6 +45,11 @@ test('Team action buttons stay on one line with 26 staff rows at desktop width',
   }
 
   const first = rows.nth(1);
+  const action = await first.getByRole('button', { name: 'Deactivate' }).boundingBox();
+  const tableBox = await table.boundingBox();
+  expect(action).not.toBeNull();
+  expect(tableBox).not.toBeNull();
+  expect(action!.x + action!.width).toBeLessThanOrEqual(tableBox!.x + tableBox!.width);
   await first.getByRole('button', { name: 'Edit access' }).focus();
   await page.keyboard.press('Tab');
   await expect(first.getByRole('button', { name: 'Reset 2FA' })).toBeFocused();
