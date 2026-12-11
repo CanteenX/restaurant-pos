@@ -58,6 +58,7 @@ import { VerifactuService } from '../verifactu/verifactu.service';
 
 import { checkoutFingerprint } from './checkout-fingerprint';
 import {
+  lockCheckoutCustomers,
   lockCustomers,
   lockOrders,
   lockOrdersWithTables,
@@ -1657,16 +1658,7 @@ export class OrdersService {
           // Rank: every customer this checkout can write (buyer, plus the
           // referrer a first paid order rewards) before coupon, gift-card and
           // stock rows. Refunds take the same rank, so they cannot deadlock.
-          const referral = effectiveCustomerId
-            ? await tx.referral.findUnique({
-                where: { referredId: effectiveCustomerId },
-                select: { referrerId: true, status: true },
-              })
-            : null;
-          await lockCustomers(tx, [
-            effectiveCustomerId,
-            referral?.status === 'PENDING' ? referral.referrerId : null,
-          ]);
+          await lockCheckoutCustomers(tx, effectiveCustomerId);
           // Loyalty balances are read again now that the customer is locked.
           const billOrder = order.customerId
             ? {

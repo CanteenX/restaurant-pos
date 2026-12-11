@@ -17,6 +17,7 @@ import { StockService } from './../src/modules/inventory/stock.service';
 import { TransfersService } from './../src/modules/inventory/transfers.service';
 import { WasteService } from './../src/modules/inventory/waste.service';
 import { OrdersService } from './../src/modules/orders/orders.service';
+import { ReferralsService } from './../src/modules/referrals/referrals.service';
 import { ScheduledOrdersService } from './../src/modules/orders/scheduled-orders.service';
 import { WaitlistService } from './../src/modules/waitlist/waitlist.service';
 import { PrismaService } from './../src/prisma/prisma.service';
@@ -685,6 +686,64 @@ run('Order lock writer races (e2e)', () => {
     },
     TEST_MS,
   );
+  it(
+    'a referral attached while checkout holds the buyer waits, then sees the paid order',
+    async () => {
+      const referrals = app.get(ReferralsService);
+      const restaurant = await prisma.restaurant.findUniqueOrThrow({
+        where: { id: restaurantId },
+      });
+      await prisma.restaurant.update({
+        where: { id: restaurantId },
+        data: { referralEnabled: true, referralMinPurchase: 0 },
+      });
+      try {
+        const code = `RC${tag.toUpperCase().replace(/[^A-Z0-9]/g, '0')}`;
+        const referrer = await prisma.customer.create({
+          data: {
+            branchId: BRANCH,
+            name: `Referrer ${tag}`,
+            referralCode: code,
+          },
+        });
+        const buyer = await customer();
+        const order = await takeaway(plainItemId, 1, { customerId: buyer.id });
+        // Checkout reads "no referral" and queues on the buyer; the attach
+        // must queue behind it rather than slip a referrer in that checkout
+        // never locked.
+        const settled = await raceBehind(lockRows('customers', [buyer.id]), [
+          () =>
+            orders.checkout(BRANCH, order.id, ownerId, {
+              payments: [{ method: 'CASH', amount: 100 }],
+            } as any),
+          () => referrals.attach(restaurantId, buyer.id, code),
+        ]);
+        expect(statuses(settled)).toEqual(['fulfilled', 'fulfilled']);
+        const attached = (settled[1] as PromiseFulfilledResult<unknown>).value;
+        expect(attached).toEqual({
+          applied: false,
+          reason: 'Referral rewards are for new customers',
+        });
+        expect(
+          await prisma.referral.count({ where: { referredId: buyer.id } }),
+        ).toBe(0);
+        const after = await prisma.customer.findUniqueOrThrow({
+          where: { id: referrer.id },
+        });
+        expect(after.loyaltyPoints).toBe(0);
+      } finally {
+        await prisma.restaurant.update({
+          where: { id: restaurantId },
+          data: {
+            referralEnabled: restaurant.referralEnabled,
+            referralMinPurchase: restaurant.referralMinPurchase,
+          },
+        });
+      }
+    },
+    TEST_MS,
+  );
+
   describe('same-ingredient stock writers', () => {
     const stocked = (currentStock: number) =>
       prisma.ingredient.create({
