@@ -37,6 +37,8 @@ function PortalShell() {
   const { fail, clear } = feedback;
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
+  const signInEmail = useRef<HTMLInputElement>(null);
+  const focusAfterSignOut = useRef(false);
   const requests = useRequestScope();
   const expire = useCallback(() => {
     setAccount(null);
@@ -54,6 +56,12 @@ function PortalShell() {
       if (!(failure instanceof ApiError && failure.status === 401)) fail(failure, 'The customer portal is unavailable.');
     });
   }, [requests, fail]);
+
+  useEffect(() => {
+    if (account !== null || busy || !focusAfterSignOut.current) return;
+    focusAfterSignOut.current = false;
+    signInEmail.current?.focus();
+  }, [account, busy]);
 
   async function run(work: (scope: AbortSignal) => Promise<void>) {
     const scope = requests.current;
@@ -92,7 +100,10 @@ function PortalShell() {
       catch (failure) {
         if (!(failure instanceof ApiError && failure.status === 401)) throw failure;
       }
-      if (!scope.aborted) expire();
+      if (!scope.aborted) {
+        focusAfterSignOut.current = true;
+        expire();
+      }
     });
   }
 
@@ -118,7 +129,7 @@ function PortalShell() {
             {activating ? <FormField label="Activation code" hint="The one-time code Nventra support sent you.">
               <Input className="border-muted-foreground focus-visible:ring-ring" name="code" type="password" autoComplete="off" maxLength={43} required />
             </FormField> : <FormField label="Email">
-              <Input className="border-muted-foreground focus-visible:ring-ring" name="email" type="email" autoComplete="username" maxLength={254} placeholder="you@business.com" required />
+              <Input ref={signInEmail} className="border-muted-foreground focus-visible:ring-ring" name="email" type="email" autoComplete="username" maxLength={254} placeholder="you@business.com" required />
             </FormField>}
             <FormField label="Password" hint={activating ? 'At least 12 characters.' : undefined}>
               <PasswordInput className="border-muted-foreground focus-visible:ring-ring" name="password" autoComplete={activating ? 'new-password' : 'current-password'}

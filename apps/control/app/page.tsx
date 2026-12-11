@@ -32,6 +32,7 @@ export default function ControlCenter() {
   // Email typed at sign-in; only labels the authenticator entry in the enrolment QR code.
   const [account, setAccount] = useState('');
   const [proofOpen, setProofOpen] = useState(false);
+  const proofFocusTarget = useRef<HTMLInputElement | null>(null);
   const available = visibleSections(session?.grants ?? []);
   const active = available.find(([name]) => name === workspace)?.[0] ?? available[0]?.[0];
 
@@ -39,6 +40,7 @@ export default function ControlCenter() {
   const expire = useCallback(() => {
     billingAttempts.current.clear();
     setAccount('');
+    setProofOpen(false);
     setSession(null);
   }, []);
 
@@ -58,11 +60,19 @@ export default function ControlCenter() {
     return () => controller.abort();
   }, []);
 
+  useEffect(() => {
+    if (!proofOpen) return;
+    proofFocusTarget.current?.focus();
+    proofFocusTarget.current = null;
+  }, [proofOpen]);
+
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
     // Never send an enrollment proof the user cannot see: reveal it instead.
     if (!challenge && !invitation && values.get('proof') && !proofOpen) {
+      const proof = event.currentTarget.elements.namedItem('proof');
+      if (proof instanceof HTMLInputElement) proofFocusTarget.current = proof;
       setProofOpen(true);
       return;
     }
