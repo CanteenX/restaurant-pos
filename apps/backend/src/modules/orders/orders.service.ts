@@ -1433,24 +1433,48 @@ export class OrdersService {
     // Points a guest asked to use when ordering online apply here unless staff
     // choose otherwise; they are capped at the balance so an out-of-date
     // request can never block taking payment.
-    const pointsToRedeem =
+    const requestedPoints =
       adj.loyaltyPointsToRedeem ??
       Math.min(order.requestedRedeemPoints, order.customer?.loyaltyPoints ?? 0);
-    if (pointsToRedeem > 0 && !customerId) {
+    if (requestedPoints > 0 && !customerId) {
       throw new BadRequestException(
         'Cannot redeem loyalty points without a customer on the order',
       );
     }
-    const bill = computeBill({
+    const input = {
       lines,
       discountPercent: adj.discountPercent,
       discountFlat: adj.discountFlat,
       autoDiscount: auto.amount,
-      loyaltyDiscountRequested:
-        pointsToRedeem * Number(branch.restaurant.loyaltyPointValue),
       tip: adj.tipAmount,
       deliveryFee: Number(order.deliveryFee),
-    });
+    };
+    const withoutLoyalty = computeBill(input);
+    const centsPerPoint = Math.round(
+      Number(branch.restaurant.loyaltyPointValue) * 100,
+    );
+    const eligibleCents = Math.max(
+      0,
+      Math.round(
+        round2(
+          withoutLoyalty.totalDue -
+            withoutLoyalty.tipAmount -
+            withoutLoyalty.deliveryFee,
+        ) * 100,
+      ),
+    );
+    // Discounts can use only whole points and cannot discount a tip or fee.
+    const pointsToRedeem =
+      centsPerPoint > 0
+        ? Math.min(requestedPoints, Math.floor(eligibleCents / centsPerPoint))
+        : 0;
+    const bill =
+      pointsToRedeem > 0
+        ? computeBill({
+            ...input,
+            loyaltyDiscountRequested: (pointsToRedeem * centsPerPoint) / 100,
+          })
+        : withoutLoyalty;
     return { bill, locked, paid, auto, pointsToRedeem };
   }
 
@@ -1763,24 +1787,13 @@ export class OrdersService {
               }
               actualPointsRedeemed = pointsToRedeem;
               loyaltyDiscountAmount = bill.loyaltyDiscountAmount;
-              // Guarded atomic decrement, not a read-then-write `set`: two
-              // concurrent checkouts redeeming points for the same customer
-              // could otherwise both read the same stale balance and one
-              // redemption would be silently lost. The `loyaltyPoints: { gte }`
-              // guard only lets the update through if the balance is still
-              // sufficient at update time.
-              const redeemResult = await tx.customer.updateMany({
-                where: {
-                  id: effectiveCustomerId,
-                  loyaltyPoints: { gte: pointsToRedeem },
+              // The checkout already owns the buyer's customer row lock.
+              await tx.customer.update({
+                where: { id: effectiveCustomerId },
+                data: {
+                  loyaltyPoints: customer.loyaltyPoints - actualPointsRedeemed,
                 },
-                data: { loyaltyPoints: { decrement: pointsToRedeem } },
               });
-              if (redeemResult.count === 0) {
-                throw new BadRequestException(
-                  'Customer loyalty balance changed — please retry checkout',
-                );
-              }
               await this.referrals.recordOrderPoints(tx, {
                 branchId,
                 customerId: effectiveCustomerId,
