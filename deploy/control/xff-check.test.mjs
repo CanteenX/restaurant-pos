@@ -19,6 +19,8 @@ const AUTH_LIMIT_SOURCE = new URL('../../apps/control-api/src/auth-limit.ts', im
  * identity (8), then 401. `keyOn` decides what "address" means:
  *   'peer'  - the socket (Render appends/overwrites XFF: safe)
  *   'xff'   - the right-most X-Forwarded-For hop as the client sent it (spoofable)
+ *   'tcip'  - True-Client-IP as the client sent it (spoofable: an edge that
+ *             stopped overwriting it, which the gate must catch)
  */
 async function mockApi(t, { keyOn, status, limitedBody = 'Too many attempts', limitedType = 'text/plain; charset=utf-8', location }) {
   const seen = { bodies: [], origins: [], counts: new Map() };
@@ -31,7 +33,12 @@ async function mockApi(t, { keyOn, status, limitedBody = 'Too many attempts', li
       if (status) { res.statusCode = status; if (location) res.setHeader('location', location); res.end(); return; }
       if (req.method !== 'POST' || ![STAFF, PORTAL].includes(req.url)) { res.statusCode = 404; res.end(); return; }
       const { email } = JSON.parse(body);
-      const address = keyOn === 'peer' ? req.socket.remoteAddress : req.headers['x-forwarded-for'].split(',').at(-1).trim();
+      const keys = {
+        peer: () => req.socket.remoteAddress,
+        xff: () => req.headers['x-forwarded-for'].split(',').at(-1).trim(),
+        tcip: () => req.headers['true-client-ip'],
+      };
+      const address = keys[keyOn]();
       const bump = (key) => { const n = (seen.counts.get(key) ?? 0) + 1; seen.counts.set(key, n); return n; };
       const limited = () => { res.statusCode = 429; if (limitedType) res.setHeader('content-type', limitedType); res.end(limitedBody); };
       if (bump(req.url + ':peer:' + address) > PER_ADDRESS) { limited(); return; }
@@ -61,6 +68,13 @@ for (const kind of ['staff', 'portal']) {
     assert.deepEqual(result.statuses, Array(25).fill(401));
   });
 }
+
+test('a forged True-Client-IP that the edge passes through is caught as spoofable', async (t) => {
+  const { base, seen } = await mockApi(t, { keyOn: 'tcip' });
+  const result = await checkXff({ baseUrl: base, kind: 'staff', log: () => {} });
+  assert.equal(result.verdict, 'spoofable');
+  assert.equal(new Set([...seen.counts.keys()].filter((k) => k.includes(':peer:'))).size, 25);
+});
 
 test('every attempt uses a different .test email and a different forged X-Forwarded-For, with the site Origin', async (t) => {
   const { base, seen } = await mockApi(t, { keyOn: 'xff' });

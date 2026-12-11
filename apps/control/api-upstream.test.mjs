@@ -118,21 +118,65 @@ test('vercel edge trusts x-real-ip, else the first x-forwarded-for entry (both o
   assert.equal(viaChain.get(PROXY_CLIENT_HEADER), '198.51.100.7');
 });
 
-test('render edge trusts only the right-most x-forwarded-for hop, so client-written entries lose', () => {
-  const spoofed = new Headers({ 'x-forwarded-for': '9.9.9.9, 8.8.8.8, 203.0.113.9', 'x-real-ip': '9.9.9.9',
-    'true-client-ip': '9.9.9.9', 'cf-connecting-ip': '9.9.9.9', [PROXY_CLIENT_HEADER]: '9.9.9.9' });
-  const out = buildUpstreamHeaders(spoofed, 's', 'render');
-  assert.equal(out.get(PROXY_CLIENT_HEADER), '203.0.113.9');
-  assert.equal(out.get('x-forwarded-for'), '203.0.113.9');
-  assert.equal(out.get('x-real-ip'), '203.0.113.9');
-  assert.equal(buildUpstreamHeaders(new Headers({ 'x-forwarded-for': '203.0.113.9 ' }), 's', 'render').get(PROXY_CLIENT_HEADER), '203.0.113.9');
+// Measured on a Render free web service in Singapore (11 Dec 2026, runbook
+// "Client address and the proxy secret"): Render's Cloudflare edge OVERWRITES
+// true-client-ip and cf-connecting-ip with the connecting address (a forged
+// cf-connecting-ip is refused with 403), while x-forwarded-for keeps whatever
+// the client sent and appends "<client>, <Cloudflare edge>, <Render balancer>".
+const RENDER_CLIENT = '203.0.113.9';
+const renderEdge = (extra = {}) => new Headers({
+  'true-client-ip': RENDER_CLIENT, 'cf-connecting-ip': RENDER_CLIENT,
+  'x-forwarded-for': `${RENDER_CLIENT}, 172.70.219.38, 10.26.224.5`, ...extra,
+});
+const renderClient = (headers) => buildUpstreamHeaders(headers, 's', 'render').get(PROXY_CLIENT_HEADER);
+
+test('render edge trusts the Cloudflare-set true-client-ip when cf-connecting-ip agrees', () => {
+  const out = buildUpstreamHeaders(renderEdge(), 's', 'render');
+  assert.equal(out.get(PROXY_CLIENT_HEADER), RENDER_CLIENT);
+  assert.equal(out.get('x-forwarded-for'), RENDER_CLIENT);
+  assert.equal(out.get('x-real-ip'), RENDER_CLIENT);
+  assert.equal(renderClient(renderEdge({ 'true-client-ip': ` ${RENDER_CLIENT} ` })), RENDER_CLIENT);
 });
 
-test('render edge ignores x-real-ip, true-client-ip and cf-connecting-ip, and sends no address without a hop', () => {
-  for (const headers of [{ 'x-real-ip': '9.9.9.9' }, { 'true-client-ip': '9.9.9.9' }, { 'cf-connecting-ip': '9.9.9.9' },
-    { 'x-forwarded-for': '' }, { 'x-forwarded-for': '9.9.9.9, ' }, { [PROXY_CLIENT_HEADER]: '9.9.9.9' }]) {
-    assert.equal(buildUpstreamHeaders(new Headers(headers), 's', 'render').get(PROXY_CLIENT_HEADER), null, JSON.stringify(headers));
+test('render edge ignores every forged x-forwarded-for chain, including its right-most hop', () => {
+  for (const chain of ['9.9.9.9', '9.9.9.9, 8.8.8.8', `9.9.9.9,${RENDER_CLIENT}, 172.71.198.174, 10.29.61.133`, '9.9.9.9, 10.26.224.5']) {
+    const headers = renderEdge({ 'x-forwarded-for': chain, 'x-real-ip': '9.9.9.9', [PROXY_CLIENT_HEADER]: '9.9.9.9' });
+    const out = buildUpstreamHeaders(headers, 's', 'render');
+    assert.equal(out.get(PROXY_CLIENT_HEADER), RENDER_CLIENT, chain);
+    assert.equal(out.get('x-forwarded-for'), RENDER_CLIENT, chain);
   }
+  assert.equal(renderClient(new Headers({ 'x-forwarded-for': '9.9.9.9, 203.0.113.9, 10.26.224.5' })), null);
+});
+
+test('render edge accepts IPv6 client addresses', () => {
+  assert.equal(renderClient(renderEdge({ 'true-client-ip': '2001:db8::7', 'cf-connecting-ip': '2001:db8::7' })), '2001:db8::7');
+  assert.equal(renderClient(renderEdge({ 'true-client-ip': '2001:DB8::7', 'cf-connecting-ip': '2001:db8::7' })), '2001:db8::7');
+});
+
+test('render edge forwards no address when the trusted pair is missing, malformed or disagrees (fail closed)', () => {
+  const cases = [
+    {}, { 'x-forwarded-for': RENDER_CLIENT }, { 'x-real-ip': RENDER_CLIENT },
+    { 'true-client-ip': RENDER_CLIENT }, { 'cf-connecting-ip': RENDER_CLIENT },
+    { 'true-client-ip': '', 'cf-connecting-ip': '' },
+    { 'true-client-ip': '9.9.9.9', 'cf-connecting-ip': RENDER_CLIENT },
+    { 'true-client-ip': `${RENDER_CLIENT}, 9.9.9.9`, 'cf-connecting-ip': `${RENDER_CLIENT}, 9.9.9.9` },
+    { 'true-client-ip': 'unknown', 'cf-connecting-ip': 'unknown' },
+    { 'true-client-ip': '203.0.113.9:443', 'cf-connecting-ip': '203.0.113.9:443' },
+    { 'true-client-ip': '[2001:db8::7]', 'cf-connecting-ip': '[2001:db8::7]' },
+    { 'true-client-ip': '999.1.1.1', 'cf-connecting-ip': '999.1.1.1' },
+    { [PROXY_CLIENT_HEADER]: '9.9.9.9' },
+  ];
+  for (const headers of cases) {
+    assert.equal(renderClient(new Headers(headers)), null, JSON.stringify(headers));
+  }
+});
+
+test('render edge rejects repeated trusted headers, which arrive comma-joined', () => {
+  const repeated = new Headers();
+  repeated.append('true-client-ip', RENDER_CLIENT);
+  repeated.append('true-client-ip', '9.9.9.9');
+  repeated.append('cf-connecting-ip', RENDER_CLIENT);
+  assert.equal(renderClient(repeated), null);
 });
 
 test('an unknown or unset edge never forwards a client address, but still sends the secret', () => {

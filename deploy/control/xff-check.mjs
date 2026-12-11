@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 // Go-live gate for CONTROL_EDGE=render: proves that a client cannot choose its
-// own rate-limit address by forging X-Forwarded-For.
+// own rate-limit address by forging X-Forwarded-For or True-Client-IP (the web
+// trusts True-Client-IP only when CF-Connecting-IP agrees; Render's Cloudflare
+// edge overwrites both, and refuses a forged CF-Connecting-IP with 403, so the
+// check never forges that one).
 //
 //   node deploy/control/xff-check.mjs https://<service>.onrender.com [staff|portal]
 //
 // For each sign-in (staff and portal by default) it makes 25 FAILED attempts,
 // each with a different, non-existent .test email (so the per-account limit of
-// 8 never trips) and a different forged X-Forwarded-For. The per-address limit
-// is 24 per 10 minutes, so:
+// 8 never trips) and a different forged X-Forwarded-For and True-Client-IP.
+// The per-address limit is 24 per 10 minutes, so:
 //   - safe:         attempt 25 (or earlier) returns the app's own limiter 429
 //                   (Content-Type text/plain, body exactly "Too many attempts"): every attempt landed in
 //                   the same address bucket, whatever the forged header said.
@@ -50,7 +53,10 @@ async function attempt(baseUrl, kind, index, runId, fetchImpl) {
   try {
     const res = await fetchImpl(baseUrl + PATHS[kind], {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: baseUrl, 'x-forwarded-for': `198.51.100.${index}` },
+      headers: {
+        'content-type': 'application/json', origin: baseUrl,
+        'x-forwarded-for': `198.51.100.${index}`, 'true-client-ip': `203.0.113.${index}`,
+      },
       body,
       redirect: 'manual',
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -87,7 +93,7 @@ export async function checkXff({ baseUrl, kind, log, fetchImpl = fetch }) {
       return { verdict: 'inconclusive', statuses };
     }
   }
-  log(`${kind} verdict: spoofable (no 429 after ${ATTEMPTS} attempts with forged X-Forwarded-For)`);
+  log(`${kind} verdict: spoofable (no 429 after ${ATTEMPTS} attempts with forged X-Forwarded-For and True-Client-IP)`);
   return { verdict: 'spoofable', statuses };
 }
 

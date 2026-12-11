@@ -575,26 +575,38 @@ chat, tickets or the repo.
   **no** role may show `Superuser`. Inspect all nine bootstrap roles (`control_owner`, `control_api`, `control_portal`, `control_operator`, `control_mail`, `control_runtime`, `control_portal_runtime`, `control_staff_operator`, `control_mail_worker`) and the Neon owner role
   (the Control roles come from `deploy/control/bootstrap.sh`). Neon may list its
   own internal roles too: exempt only roles named `neon_*` or `cloud_admin` that neither the bootstrap nor you created.
+  One more Neon role is exempt: `token_roles`, which Neon creates with the
+  project (before the owner role; `\du` shows `Cannot login`). Accept it
+  only if it is `NOLOGIN` with no other attributes, no memberships and no
+  privileges:
+  ```sh
+  psql "host=<direct-host> dbname=control user=<neon owner role> sslmode=require" -At -c "SELECT NOT r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolcreaterole AND NOT r.rolcreatedb AND NOT r.rolreplication AND NOT r.rolbypassrls AND r.rolconfig IS NULL AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE r.oid IN (m.member, m.roleid)) AND NOT EXISTS (SELECT 1 FROM pg_shdepend d WHERE d.refobjid = r.oid) AND NOT has_database_privilege(r.oid, current_database(), 'CONNECT') AND NOT has_schema_privilege(r.oid, 'control', 'USAGE') FROM pg_roles r WHERE r.rolname = 'token_roles'"
+  ```
+  Expect exactly `t` (no login, no attribute, no membership either way, owns
+  and is granted nothing in any database, no `CONNECT` on `control`, no
+  `USAGE` on schema `control`). `f` means it changed: stop and report it.
   Any other role, or a `Superuser` flag on any role above: stop and report it.
 - [ ] `https://<service>.onrender.com/api/control/v1/health` returns 200.
 - [ ] The owner signed in, enrolled 2FA and saved the recovery codes.
 - [ ] **HARD GATE: client address.** Render does not document its forwarding
-  headers, so prove a client cannot pick its own rate-limit address. From your
+  headers (what it was measured to forward is in "Client address and the proxy
+  secret"), so prove a client cannot pick its own rate-limit address. From your
   machine, at the repo root:
   ```sh
   node deploy/control/xff-check.mjs https://<service>.onrender.com
   ```
   For staff and portal sign-in it makes 25 failed attempts, each with a
   **different non-existent** `.test` email (so the per-account limit of 8 never
-  trips) and a **different forged** `X-Forwarded-For`. The per-address limit is
+  trips) and a **different forged** `X-Forwarded-For` and `True-Client-IP`. The per-address limit is
   24 per 10 minutes, so a safe edge returns **429 by attempt 25**. Only the
   app's own limiter answer counts: a 429 whose body is exactly
   `Too many attempts` with `Content-Type: text/plain`. Redirects are not
   followed: any 3xx is `inconclusive`. A 429 from anything else (for example Render's edge)
   proves nothing and gives `inconclusive`. It prints only status codes and a
   verdict per sign-in, and exits 0 only when both are `safe`. `spoofable`
-  (exit 1, all 401) means Render passes the client's hop through: **do not go
-  live**; report it. `inconclusive` (exit 2) means a 404/403/5xx, a network
+  (exit 1, all 401) means attempts landed in different address buckets (a
+  client-chosen value, or Render's changing balancer hop, was used): **do not
+  go live**; report it. `inconclusive` (exit 2) means a 404/403/5xx, a network
   error or a 429 that is not the app's: fix that and run it again. Running it
   locks your own address out of sign-in for 10 minutes.
 - [ ] Then, while the lockout is still active, first confirm that signing in
@@ -632,15 +644,31 @@ for the client with the shared secret, as on Vercel:
   `CONTROL_EDGE` set (for example copied from a blueprint) either one switches
   on that platform's edge, and the web then trusts a header any client can
   write, so one person can dodge the sign-in limit or lock others out.
-  - `render`: only the **right-most** `X-Forwarded-For` hop, the one added by
-    the proxy in front of the web. Render's documentation does not describe its
-    forwarding headers (checked: render.com/docs/web-services says its load
-    balancer terminates TLS and forwards to the service; nothing on
-    `X-Forwarded-For`, `True-Client-IP` or `CF-Connecting-IP`), so nothing a
-    client can write further left, or in `X-Real-IP`, `True-Client-IP` or
-    `CF-Connecting-IP`, is trusted. Next.js passes a client-sent
-    `X-Forwarded-For` through unchanged, so this is safe only if Render's load
-    balancer appends (or overwrites) the hop: the go-live checklist proves it.
+  - `render`: `True-Client-IP`, only when `CF-Connecting-IP` holds the same single IP
+    address (IPv4 or IPv6). `X-Forwarded-For` and `X-Real-IP` are never read.
+    Render's documentation does not describe its forwarding headers, so this
+    rests on a measurement. **Measured on 11 Dec 2026** with a temporary
+    free web service in Singapore running a header-echo image, deleted
+    afterwards; requests from one machine with and without forged headers:
+    - Render's edge is Cloudflare (`CF-Ray` on every request). It **overwrites**
+      `True-Client-IP` and `CF-Connecting-IP` with the connecting address: a
+      forged `True-Client-IP` (one or two copies) arrived replaced by the real
+      address, and a forged `CF-Connecting-IP` is refused with `403`
+      (Cloudflare error 1000) before it reaches the service.
+    - `X-Forwarded-For` is **not** reset: whatever the client sent arrives
+      first, then Render appends `<client>, <Cloudflare edge>, <Render
+      balancer>`, for example `198.51.100.7,<client>, 172.71.198.174,
+      10.26.224.5`. The right-most hop is one of several internal Render
+      balancers (it changed between requests), the one before it is one of
+      many Cloudflare edges, and the client's own entries come first, so no
+      fixed position is safe. That is why the first deploy's `xff-check`
+      said `spoofable`: keyed on the right-most hop, attempts spread over a
+      few balancer buckets and never reached the limit.
+    - `X-Real-IP` is stripped; `Forwarded` is passed through as sent.
+    Anything else (either header missing, repeated, not one bare IP, or the
+    two disagreeing) sends **no** client address, the fail-closed shared quota
+    described below. The go-live checklist still proves it on each new
+    service.
   - `vercel`: `x-real-ip`, else the first `x-forwarded-for` entry (Vercel
     overwrites both).
   - unset, unknown (including another case) or off its platform: the web
