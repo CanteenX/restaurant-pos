@@ -797,7 +797,11 @@ describe('Payment gateway (e2e)', () => {
       owner.post(`${P}/attempts/${id}/record${query}`).send(body);
     const refunded = (
       id: string,
-      body: object = { reason, providerRefundChecked: true },
+      body: object = {
+        reason,
+        providerRefundChecked: true,
+        refundReference: 'rfnd_default',
+      },
       query = q,
     ) => owner.post(`${P}/attempts/${id}/refunded${query}`).send(body);
     const cash = (orderId: string, amount: number) =>
@@ -859,9 +863,18 @@ describe('Payment gateway (e2e)', () => {
       await record(a.id, { reason: 'x'.repeat(301) }).expect(400);
       await record(a.id, { reason, amount: 1 }).expect(400);
       await refunded(a.id, { reason }).expect(400);
-      await refunded(a.id, { reason, providerRefundChecked: false }).expect(
-        400,
-      );
+      await refunded(a.id, {
+        reason,
+        providerRefundChecked: false,
+        refundReference: 'rfnd_1',
+      }).expect(400);
+      // The provider's refund reference is required (3-100 characters).
+      await refunded(a.id, { reason, providerRefundChecked: true }).expect(400);
+      await refunded(a.id, {
+        reason,
+        providerRefundChecked: true,
+        refundReference: '  ab ',
+      }).expect(400);
       await refunded(a.id, {
         reason,
         providerRefundChecked: true,
@@ -1002,10 +1015,57 @@ describe('Payment gateway (e2e)', () => {
         refundReference: 'rfnd_123',
         providerRefundChecked: true,
         providerVerified: false,
+        providerQueryOk: true,
+        providerStatus: 'SUCCEEDED',
+        providerCapturedAmount: '306.00',
         reason,
       });
+      expect(
+        (
+          await prisma.gatewayPayment.findUniqueOrThrow({ where: { id: a.id } })
+        ).capturedAmount?.toFixed(2),
+      ).toBe('306.00');
       expect(await audits('payment.gateway_refunded', orderId)).toHaveLength(1);
       await cash(orderId, 306).expect(201);
+    });
+
+    it('audits what the provider captured, even a different amount', async () => {
+      const { orderId, a } = await unsettled(313, 45000);
+      await refunded(a.id).expect(201);
+      const [row] = await audits('payment.gateway_refunded', orderId);
+      expect(row.metadata).toMatchObject({
+        amount: '313.00',
+        providerQueryOk: true,
+        providerStatus: 'SUCCEEDED',
+        providerCapturedAmount: '450.00',
+      });
+    });
+
+    it('still marks refunded when the provider reports nothing captured, and records that', async () => {
+      const { orderId, a } = await unsettled(314, 31400);
+      mock().simulate(a.externalId, 'FAILED');
+      await refunded(a.id).expect(201);
+      const [row] = await audits('payment.gateway_refunded', orderId);
+      expect(row.metadata).toMatchObject({
+        providerQueryOk: true,
+        providerStatus: 'FAILED',
+        providerCapturedAmount: null,
+      });
+    });
+
+    it('still marks refunded when the provider cannot be asked, and records that', async () => {
+      const { orderId, a } = await unsettled(315, 31500);
+      await prisma.gatewayPayment.update({
+        where: { id: a.id },
+        data: { externalId: `gone_${a.id}` },
+      });
+      await refunded(a.id).expect(201);
+      const [row] = await audits('payment.gateway_refunded', orderId);
+      expect(row.metadata).toMatchObject({
+        providerQueryOk: false,
+        providerStatus: null,
+        providerCapturedAmount: null,
+      });
     });
 
     it('is not allowed on an attempt that is not captured and unsettled', async () => {

@@ -38,6 +38,28 @@ import {
   type PaymentStatusResult,
 } from './payment-gateway';
 
+/** What the provider reported when asked; nulls when it could not be asked. */
+export interface ProviderSnapshot {
+  queryOk: boolean;
+  status: PaymentStatusResult['status'] | null;
+  /** Rupees the provider confirms captured; null unless SUCCEEDED with a sane amount. */
+  capturedAmount: Prisma.Decimal | null;
+}
+
+/** The captured amount in a provider report, or null if nothing was captured. */
+function capturedFromReport(
+  report: PaymentStatusResult,
+): Prisma.Decimal | null {
+  if (
+    report.status !== 'SUCCEEDED' ||
+    !Number.isSafeInteger(report.amountMinor) ||
+    report.amountMinor <= 0
+  ) {
+    return null;
+  }
+  return new Prisma.Decimal(report.amountMinor).div(100).toDecimalPlaces(2);
+}
+
 /**
  * Online payments through a gateway adapter. Owns the attempt rows and the one
  * place a confirmed gateway payment becomes an order payment (see
@@ -524,6 +546,30 @@ export class PaymentGatewayService {
   }
 
   /**
+   * Best effort: what the provider reports right now, for the audit trail of
+   * an action that must not depend on the provider being reachable (marking
+   * a payment refunded). Never throws; `queryOk: false` when it could not ask.
+   */
+  async providerSnapshot(
+    restaurantId: string,
+    attempt: GatewayPayment,
+  ): Promise<ProviderSnapshot> {
+    try {
+      const report = await this.askProvider(restaurantId, attempt, 'checked');
+      return {
+        queryOk: true,
+        status: report.status,
+        capturedAmount: capturedFromReport(report),
+      };
+    } catch (e) {
+      this.logger.warn(
+        `gateway attempt ${attempt.id}: provider status unavailable for the audit: ${e instanceof Error ? e.message : String(e)}`,
+      );
+      return { queryOk: false, status: null, capturedAmount: null };
+    }
+  }
+
+  /**
    * The amount the provider confirms captured, for recording it on the bill.
    * Fails closed unless the provider reports SUCCEEDED with a sane amount.
    */
@@ -532,16 +578,13 @@ export class PaymentGatewayService {
     attempt: GatewayPayment,
   ): Promise<Prisma.Decimal> {
     const report = await this.askProvider(restaurantId, attempt, 'recorded');
-    if (
-      report.status !== 'SUCCEEDED' ||
-      !Number.isSafeInteger(report.amountMinor) ||
-      report.amountMinor <= 0
-    ) {
+    const captured = capturedFromReport(report);
+    if (!captured) {
       throw new ConflictException(
         'The provider does not confirm this payment as captured, so it cannot be recorded. Check the provider dashboard.',
       );
     }
-    return new Prisma.Decimal(report.amountMinor).div(100).toDecimalPlaces(2);
+    return captured;
   }
 
   /** The provider's current status; refuses when it is captured or unknown. */

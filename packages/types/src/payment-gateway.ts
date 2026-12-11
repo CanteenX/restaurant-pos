@@ -54,12 +54,12 @@ export const refundedGatewayPaymentSchema = z
       error:
         "Refund the payment in the provider dashboard and confirm it before marking it refunded",
     }),
+    /** The provider's refund id, so the refund can be found again. */
     refundReference: z
       .string()
       .trim()
-      .max(100)
-      .optional()
-      .transform((v) => v || undefined),
+      .min(3, "Enter the provider's refund reference (3 to 100 characters)")
+      .max(100, "Enter the provider's refund reference (3 to 100 characters)"),
   })
   .strict();
 export type RefundedGatewayPaymentDto = z.infer<

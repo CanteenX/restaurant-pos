@@ -150,7 +150,10 @@ export class GatewayResolutionService {
   /**
    * Closes the attempt after staff refunded it in the provider dashboard.
    * Records nothing on the bill. The providers' API here cannot report
-   * refunds, so this relies on the confirmation and the audit row.
+   * refunds, so this relies on the confirmation, the provider's refund
+   * reference and the audit row. What the provider reports as captured is
+   * asked first (best effort) and kept with the audit, so a captured payment
+   * cannot be closed without a trace of how much it was.
    */
   async refunded(
     user: Actor,
@@ -162,6 +165,10 @@ export class GatewayResolutionService {
     const attempt = await this.find(user, branchId, id);
     if (attempt.resolution === 'REFUNDED') return this.gateway.view(attempt);
     assertResolvable(attempt);
+    const provider = await this.gateway.providerSnapshot(
+      user.restaurantId,
+      attempt,
+    );
     const row = await this.prisma.$transaction(async (tx) => {
       await lockOrders(tx, branchId, attempt.orderId);
       const current = await tx.gatewayPayment.findUniqueOrThrow({
@@ -185,7 +192,8 @@ export class GatewayResolutionService {
           resolvedAt: new Date(),
           resolvedById: user.id,
           resolutionReason: dto.reason,
-          refundReference: dto.refundReference ?? null,
+          refundReference: dto.refundReference,
+          capturedAmount: provider.capturedAmount,
         },
       });
       await tx.auditLog.create({
@@ -200,9 +208,12 @@ export class GatewayResolutionService {
             externalId: attempt.externalId,
             amount: attempt.amount.toFixed(2),
             settlementError: current.settlementError,
-            refundReference: dto.refundReference ?? null,
+            refundReference: dto.refundReference,
             providerRefundChecked: true,
             providerVerified: false,
+            providerQueryOk: provider.queryOk,
+            providerStatus: provider.status,
+            providerCapturedAmount: provider.capturedAmount?.toFixed(2) ?? null,
             reason: dto.reason,
           },
         },

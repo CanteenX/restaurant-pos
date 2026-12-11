@@ -125,12 +125,17 @@ outcome wins.
   - Refused when the bill is already closed or paid: refund the guest instead
     and mark it refunded.
 - **Mark refunded** (`POST /attempts/:id/refunded?branchId=`,
-  `{ reason, providerRefundChecked: true, refundReference? }`, reference up to
-  100 characters): staff refunded it in the provider dashboard first. The
-  attempt is closed with `resolution = REFUNDED`, nothing is recorded on the
-  bill, and the bill is freed. The adapters cannot report refunds, so this
-  relies on the confirmation and the `payment.gateway_refunded` audit row
-  (`providerVerified: false`). A settlement for an attempt marked refunded is
+  `{ reason, providerRefundChecked: true, refundReference }`, the provider's
+  refund reference is required, 3 to 100 characters): staff refunded it in the
+  provider dashboard first. The attempt is closed with `resolution = REFUNDED`,
+  nothing is recorded on the bill, and the bill is freed. The adapters cannot
+  report refunds, so this relies on the confirmation, the reference and the
+  `payment.gateway_refunded` audit row (`providerVerified: false`). Before
+  closing it, the server asks the provider (best effort) what it captured and
+  stores `providerQueryOk`, `providerStatus` and `providerCapturedAmount` in
+  the audit row, and the captured amount in the attempt's `capturedAmount`.
+  If the provider cannot be asked, or reports nothing captured, the action
+  still goes through and the audit row says so. A settlement for an attempt marked refunded is
   refused, so the money never lands on the bill afterwards.
 
 `GET /orders/:orderId/attempts/unresolved?branchId=` lists the bill's
