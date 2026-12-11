@@ -419,50 +419,89 @@ export class PaymentGatewayService {
     id: string,
     externalId: string,
   ) {
+    const assignment = { userId: user.id, branchId };
+    const assertAssigned = async (db: Prisma.TransactionClient) => {
+      const allowed = await db.userBranch.findUnique({
+        where: { userId_branchId: assignment },
+        select: { userId: true },
+      });
+      if (!allowed) throw new NotFoundException('Payment attempt not found');
+    };
+    await assertAssigned(this.prisma);
     const attempt = await this.prisma.gatewayPayment.findFirst({
       where: { id, branchId, restaurantId: user.restaurantId },
     });
     if (!attempt) throw new NotFoundException('Payment attempt not found');
-    if (attempt.externalId === externalId) return this.refresh(user.restaurantId, id);
-    if (attempt.externalId || attempt.status !== 'CREATED' || attempt.paymentId) {
-      throw new ConflictException('Payment attempt is no longer awaiting reconciliation');
+    if (attempt.externalId === externalId)
+      return this.refresh(user.restaurantId, id);
+    if (
+      attempt.externalId ||
+      attempt.status !== 'CREATED' ||
+      attempt.paymentId
+    ) {
+      throw new ConflictException(
+        'Payment attempt is no longer awaiting reconciliation',
+      );
     }
     const gateway = this.gateway(attempt.provider);
     const ctx = await this.context(user.restaurantId, attempt.provider);
     if (!ctx || !gateway.recoverPayment) {
-      throw new BadRequestException('Payment recovery is unavailable for this gateway');
+      throw new BadRequestException(
+        'Payment recovery is unavailable for this gateway',
+      );
     }
     const amountMinor = toMinorUnits(attempt.amount);
-    let report: PaymentStatusResult;
+    let report: PaymentStatusResult & { configuredAmountMinor: number };
     try {
       report = await gateway.recoverPayment(ctx, externalId, {
         attemptId: attempt.id,
         idempotencyKey: attempt.idempotencyKey,
-        amountMinor,
       });
     } catch (error) {
       if (mapGatewayError(error).code === 'NOT_FOUND') {
         throw new NotFoundException('No matching provider payment');
       }
-      throw new BadRequestException('Could not verify the payment at the provider');
+      throw new BadRequestException(
+        'Could not verify the payment at the provider',
+      );
     }
+    const mismatched =
+      report.configuredAmountMinor !== amountMinor ||
+      report.amountMinor !== amountMinor;
     if (
       report.externalId !== externalId ||
-      report.amountMinor !== amountMinor ||
-      (report.status !== 'SUCCEEDED' && report.status !== 'EXPIRED')
+      (!mismatched &&
+        report.status !== 'SUCCEEDED' &&
+        report.status !== 'EXPIRED')
     ) {
-      throw new ConflictException('Provider must confirm the exact payment or an unpaid closed QR');
+      throw new ConflictException(
+        'Provider must confirm the exact payment or an unpaid closed QR',
+      );
     }
+    const settlementError = mismatched
+      ? 'Provider amount requires manual reconciliation'
+      : null;
 
     const linked = await this.prisma.$transaction(async (tx) => {
       await lockOrders(tx, branchId, attempt.orderId);
+      await assertAssigned(tx);
       const updated = await tx.gatewayPayment.updateMany({
         where: { id, status: 'CREATED', externalId: null, paymentId: null },
-        data: { externalId, status: report.status, failureCode: null, failureMessage: null },
+        data: {
+          externalId,
+          status: report.status,
+          failureCode: null,
+          failureMessage: null,
+          settlementError,
+        },
       });
-      const current = await tx.gatewayPayment.findUniqueOrThrow({ where: { id } });
+      const current = await tx.gatewayPayment.findUniqueOrThrow({
+        where: { id },
+      });
       if (current.externalId !== externalId) {
-        throw new ConflictException('Payment attempt changed during reconciliation');
+        throw new ConflictException(
+          'Payment attempt changed during reconciliation',
+        );
       }
       if (updated.count) {
         await tx.auditLog.create({
@@ -471,13 +510,20 @@ export class PaymentGatewayService {
             action: 'payment.gateway_create_reconciled',
             entity: 'Order',
             entityId: attempt.orderId,
-            metadata: { attemptId: id, externalId, providerStatus: report.status },
+            metadata: {
+              attemptId: id,
+              externalId,
+              providerStatus: report.status,
+              amountMismatch: mismatched,
+            },
           },
         });
       }
       return current;
     });
-    return this.view(await this.applyReport(linked, report));
+    return this.view(
+      mismatched ? linked : await this.applyReport(linked, report),
+    );
   }
 
   /** Public webhook: any failure to verify is a plain 401. */
@@ -531,20 +577,36 @@ export class PaymentGatewayService {
     attempt: GatewayPayment,
     report: PaymentStatusResult,
   ): Promise<GatewayPayment> {
-    let current = attempt;
-    const next = nextAttemptStatus(current.status, report.status);
-    if (next) {
+    const current = await this.prisma.$transaction(async (tx) => {
+      await lockOrders(tx, attempt.branchId, attempt.orderId);
+      const latest = await tx.gatewayPayment.findUniqueOrThrow({
+        where: { id: attempt.id },
+      });
+      const next = nextAttemptStatus(latest.status, report.status);
+      if (!next) return latest;
       if (
         next === 'SUCCEEDED' &&
-        report.amountMinor !== toMinorUnits(current.amount)
+        report.amountMinor !== toMinorUnits(latest.amount)
       ) {
-        // Already flagged: a person is on it, do not log it again.
-        if (current.settlementError) return current;
-        return this.flag(current, 'The gateway confirmed a different amount');
+        if (latest.settlementError) return latest;
+        const reason = 'The gateway confirmed a different amount';
+        const flagged = await tx.gatewayPayment.update({
+          where: { id: latest.id },
+          data: { settlementError: reason },
+        });
+        await tx.auditLog.create({
+          data: {
+            userId: latest.createdById,
+            action: 'payment.gateway_unsettled',
+            entity: 'Order',
+            entityId: latest.orderId,
+            metadata: { attemptId: latest.id, reason },
+          },
+        });
+        return flagged;
       }
-      // Compare-and-set on the status we read; a concurrent report wins once.
-      await this.prisma.gatewayPayment.updateMany({
-        where: { id: current.id, status: current.status },
+      return tx.gatewayPayment.update({
+        where: { id: latest.id },
         data: {
           status: next,
           failureCode:
@@ -555,10 +617,7 @@ export class PaymentGatewayService {
               : (report.failureMessage?.slice(0, 300) ?? null),
         },
       });
-      current = await this.prisma.gatewayPayment.findUniqueOrThrow({
-        where: { id: current.id },
-      });
-    }
+    });
     if (
       current.status === 'SUCCEEDED' &&
       !current.paymentId &&
@@ -595,26 +654,29 @@ export class PaymentGatewayService {
       select: { id: true },
     });
     if (!payment) return this.flag(attempt, error ?? 'Settlement failed');
-    await this.prisma.gatewayPayment.updateMany({
-      where: { id: attempt.id, paymentId: null },
-      data: { paymentId: payment.id, settledAt: new Date() },
+    return this.prisma.$transaction(async (tx) => {
+      const update = await tx.gatewayPayment.updateMany({
+        where: { id: attempt.id, paymentId: null },
+        data: { paymentId: payment.id, settledAt: new Date() },
+      });
+      if (update.count) {
+        await tx.auditLog.create({
+          data: {
+            userId: attempt.createdById,
+            action: 'payment.gateway_settled',
+            entity: 'Order',
+            entityId: attempt.orderId,
+            metadata: {
+              attemptId: attempt.id,
+              provider: attempt.provider,
+              externalId: attempt.externalId,
+              amount: attempt.amount.toFixed(2),
+            },
+          },
+        });
+      }
+      return tx.gatewayPayment.findUniqueOrThrow({ where: { id: attempt.id } });
     });
-    const settled = await this.prisma.gatewayPayment.findUniqueOrThrow({
-      where: { id: attempt.id },
-    });
-    await this.audit.record({
-      userId: attempt.createdById,
-      action: 'payment.gateway_settled',
-      entity: 'Order',
-      entityId: attempt.orderId,
-      metadata: {
-        attemptId: attempt.id,
-        provider: attempt.provider,
-        externalId: attempt.externalId,
-        amount: attempt.amount.toFixed(2),
-      },
-    });
-    return settled;
   }
 
   /** The money moved at the gateway but the order could not take it: needs a person. */
