@@ -119,7 +119,7 @@ jobs:
         run: pnpm -r --if-present test
 
       - name: Release image drift guard
-        run: node --test scripts/ci-checkout.test.cjs scripts/release-images.test.cjs scripts/upgrade-docs.test.cjs scripts/published-install-docs.test.cjs scripts/control-deploy-docs.test.cjs scripts/control-render-blueprint.test.cjs deploy/control/supervisor.test.mjs deploy/control/xff-check.test.mjs
+        run: node --test scripts/ci-checkout.test.cjs scripts/release-images.test.cjs scripts/upgrade-docs.test.cjs scripts/published-install-docs.test.cjs scripts/control-deploy-docs.test.cjs scripts/control-render-blueprint.test.cjs deploy/control/supervisor.test.mjs deploy/control/xff-check.test.mjs deploy/control/bootstrap-local.test.mjs
 
       - name: Control table accessibility checks
         run: node --test e2e/control-table-access.test.cjs
@@ -130,6 +130,7 @@ jobs:
           docker compose --env-file deploy/control/.env.example -f deploy/control/docker-compose.yml \
             --profile tls --profile ops --profile mail config -q
           sh -n deploy/control/bootstrap.sh
+          sh -n deploy/control/bootstrap-local.sh
           bash -n deploy/control/audit-checkpoint.sh
 
       - name: Managed database startup, recovery and PostgreSQL role checks
