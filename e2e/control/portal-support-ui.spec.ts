@@ -237,7 +237,7 @@ test('a customer raises a ticket through the portal UI and sees it, with staff-a
   await customer.goto('/portal');
   await customer.getByRole('button', { name: 'Activate account' }).click();
   await customer.getByLabel('Activation code').fill(activationCode);
-  await customer.getByLabel('Password').fill(fixturePassword);
+  await customer.getByLabel('Password', { exact: true }).fill(fixturePassword);
   await customer.getByRole('button', { name: 'Set password' }).click();
   await customer.getByRole('button', { name: 'Tickets' }).click();
   await customer.getByLabel('Subject').fill('Kitchen display blank');

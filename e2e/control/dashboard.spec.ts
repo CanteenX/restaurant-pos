@@ -20,7 +20,14 @@ async function passwordStep(page: Page, email: string, enrollment = false) {
   await page.goto('/');
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);
-  if (enrollment) await page.getByLabel('Enrollment proof').fill(proof);
+  if (enrollment) {
+    // The one-time proof sits behind the "First-time setup?" disclosure.
+    const disclosure = page.getByRole('button', { name: 'First-time setup?' });
+    await expect(page.getByLabel('Enrollment proof')).toBeHidden();
+    await disclosure.click();
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+    await page.getByLabel('Enrollment proof').fill(proof);
+  }
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByLabel('Verification code')).toBeVisible();
   expect((await page.request.get(prefix + '/staff/session')).status()).toBe(401);
