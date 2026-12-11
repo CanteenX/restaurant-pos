@@ -160,3 +160,7 @@ try {
 } finally {
     [IO.Directory]::Delete($scratch, $true)
 }
+
+# An expected mock Docker failure leaves LASTEXITCODE nonzero. Report success
+# to the Actions PowerShell wrapper only after every assertion and cleanup.
+exit 0
