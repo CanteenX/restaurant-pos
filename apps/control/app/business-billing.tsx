@@ -34,9 +34,9 @@ type Payment = {
 export type BillingAttempts = RefObject<Map<string, string>>;
 
 export function useOperationList<T>(path: string, refresh: number, onError: Failure) {
-  const [result, setResult] = useState<{ path: string; page?: Page<T> }>();
+  const [result, setResult] = useState<{ path: string; page?: Page<T>; failureRefresh?: number }>();
   const page = result?.path === path ? result.page : undefined;
-  const failed = result?.path === path && !result.page;
+  const failed = result?.path === path && result.failureRefresh === refresh;
   const [loading, setLoading] = useState(false);
   const request = useRef<AbortController | undefined>(undefined);
   const paging = useRef(false);
@@ -48,7 +48,7 @@ export function useOperationList<T>(path: string, refresh: number, onError: Fail
       if (!controller.signal.aborted) setResult({ path, page: result });
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
-      setResult({ path });
+      setResult({ path, failureRefresh: refresh });
       onError(error);
     });
     return () => controller.abort();
@@ -66,7 +66,7 @@ export function useOperationList<T>(path: string, refresh: number, onError: Fail
       } } : current);
     } catch (error) {
       if (!signal.aborted) {
-        setResult({ path });
+        setResult({ path, failureRefresh: refresh });
         onError(error);
       }
     } finally {
