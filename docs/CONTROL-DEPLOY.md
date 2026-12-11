@@ -365,9 +365,12 @@ browser --HTTPS--> https://<service>.onrender.com   (one Render free web service
 
 Files: [`deploy/control/render.yaml`](../deploy/control/render.yaml) (the one
 service), [`deploy/control/render.Dockerfile`](../deploy/control/render.Dockerfile)
-(image; last stage `render`), `deploy/control/supervisor.mjs` (starts the API,
-waits for its health, then starts the web; forwards SIGTERM/SIGINT; any child
-exit stops the container so Render restarts it; never logs environment values),
+(image; last stage `render`, with `tini` as PID 1), `deploy/control/supervisor.mjs`
+(starts the API, waits for its health, then starts the web; forwards
+SIGTERM/SIGINT; any child exit or spawn failure stops the container so Render
+restarts it; never logs environment values; the web child gets an allowlisted
+environment only, so it never holds the database URLs or auth keys),
+`deploy/control/xff-check.mjs` (go-live client-address gate),
 [`.github/workflows/control-keepalive.yml`](../.github/workflows/control-keepalive.yml),
 `apps/control/api-upstream.mjs` + `proxy.ts` (web proxy), `deploy/control/bootstrap.sh`.
 The web on Vercel is a documented alternative ("Alternative: web on Vercel").
@@ -504,13 +507,23 @@ chat, tickets or the repo.
   `SET` membership of `control_owner`. Anything else: stop and report it.
 - [ ] `https://<service>.onrender.com/api/control/v1/health` returns 200.
 - [ ] The owner signed in, enrolled 2FA and saved the recovery codes.
-- [ ] Client address (Render does not document its forwarding headers, so prove
-  it): with a test account, make enough failed sign-ins to trip the per-address
-  limit while sending a **different forged** `X-Forwarded-For: 203.0.113.<n>`
-  header on each attempt (`curl -H`). The limit must still trip. If it never
-  trips, the right-most hop is client-controlled: delete `CONTROL_EDGE` (all
-  sign-ins then share one quota, which is safe but coarse) and report it.
-- [ ] Then confirm a different account can still sign in from another network.
+- [ ] **HARD GATE: client address.** Render does not document its forwarding
+  headers, so prove a client cannot pick its own rate-limit address. From your
+  machine, at the repo root:
+  ```sh
+  node deploy/control/xff-check.mjs https://<service>.onrender.com
+  ```
+  For staff and portal sign-in it makes 25 failed attempts, each with a
+  **different non-existent** `.test` email (so the per-account limit of 8 never
+  trips) and a **different forged** `X-Forwarded-For`. The per-address limit is
+  24 per 10 minutes, so a safe edge returns **429 by attempt 25**. It prints
+  only status codes and a verdict per sign-in, and exits 0 only when both are
+  `safe`. `spoofable` (exit 1, all 401) means Render passes the client's hop
+  through: **do not go live**; report it. `inconclusive` (exit 2) means a
+  404/403/5xx or network error: fix that and run it again. Running it locks
+  your own address out of sign-in for 10 minutes.
+- [ ] Then confirm a real account can still sign in **from another network**
+  (the check above must not have affected other addresses).
 - [ ] `CONTROL_HEALTH_URL` is set and the keep-alive run shows `status=200`.
 
 ### Client address and the proxy secret
@@ -520,13 +533,19 @@ socket peer is the web in the same container (127.0.0.1), so the web vouches
 for the client with the shared secret, as on Vercel:
 
 - `apps/control/proxy.ts` reads `CONTROL_EDGE` and `CONTROL_PROXY_SECRET` at
-  request time. For `/api/control/v1/*` it drops any client-sent
+  request time. For `/api/control/v1/*` it refuses (400) any path with a `.` or
+  `..` segment, an encoded dot or an encoded slash, drops any client-sent
   `x-control-proxy-secret` and `x-control-client-ip`, **sets** (never appends)
-  `x-control-client-ip` to the address the configured edge vouches for, adds
-  `x-control-proxy-secret`, and rewrites to the API (`127.0.0.1:4002` here).
-  The secret is a request header to the API only: never in the build output,
-  the page or a response.
-- **`CONTROL_EDGE` selects the trusted header** (unset by default):
+  `x-control-client-ip` to the address an honoured edge vouches for, and
+  **always** adds `x-control-proxy-secret` when `CONTROL_PROXY_SECRET` is set,
+  then rewrites to the API (`127.0.0.1:4002` here). The secret is a request
+  header to the API only: never in the build output, the page or a response.
+- **`CONTROL_EDGE` selects only the client-address header** (unset by default),
+  and is honoured **only on its own platform**, which sets a marker no client
+  can: `render` needs `RENDER=true` (Render sets it on every service),
+  `vercel` needs `VERCEL`. Anywhere else (for example a self-hosted
+  `next start`, which passes any client-written header through) it is ignored,
+  so a client-chosen header is never trusted:
   - `render`: only the **right-most** `X-Forwarded-For` hop, the one added by
     the proxy in front of the web. Render's documentation does not describe its
     forwarding headers (checked: render.com/docs/web-services says its load
@@ -538,11 +557,14 @@ for the client with the shared secret, as on Vercel:
     balancer appends (or overwrites) the hop: the go-live checklist proves it.
   - `vercel`: `x-real-ip`, else the first `x-forwarded-for` entry (Vercel
     overwrites both).
-  - unset or anything else (including another case): the web trusts **no**
-    client-address header and does **not** send the secret (a startup warning
-    says so, without values). That is the self-host default: a plain `next
-    start` passes any client-written header through. On the compose stack,
-    Caddy and `CONTROL_TRUSTED_PROXIES` do this job.
+  - unset, unknown (including another case) or off its platform: the web
+    sends **no** client address (the secret is still sent, so the lockdown
+    keeps working). The API then keys every sign-in on its peer, the web at
+    127.0.0.1: **all sign-ins share ONE quota, so anyone can lock everyone
+    out** with 24 failed attempts per 10 minutes. That is an emergency
+    fallback for a few hours, not a safe setting; a startup warning says so
+    (without values). On the compose stack, Caddy and
+    `CONTROL_TRUSTED_PROXIES` do this job instead.
 - The API (`apps/control-api/src/client-address.ts`) uses `x-control-client-ip`
   **only** when `x-control-proxy-secret` equals its own `CONTROL_PROXY_SECRET`
   (constant-time compare over SHA-256 digests) and the value is one bare IP

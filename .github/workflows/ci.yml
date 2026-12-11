@@ -117,7 +117,7 @@ jobs:
         run: pnpm -r --if-present test
 
       - name: Release image drift guard
-        run: node --test scripts/release-images.test.cjs scripts/upgrade-docs.test.cjs scripts/published-install-docs.test.cjs scripts/control-deploy-docs.test.cjs scripts/control-render-blueprint.test.cjs deploy/control/supervisor.test.mjs
+        run: node --test scripts/release-images.test.cjs scripts/upgrade-docs.test.cjs scripts/published-install-docs.test.cjs scripts/control-deploy-docs.test.cjs scripts/control-render-blueprint.test.cjs deploy/control/supervisor.test.mjs deploy/control/xff-check.test.mjs
 
       - name: Control table accessibility checks
         run: node --test e2e/control-table-access.test.cjs

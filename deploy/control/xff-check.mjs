@@ -1,0 +1,100 @@
+#!/usr/bin/env node
+// Go-live gate for CONTROL_EDGE=render: proves that a client cannot choose its
+// own rate-limit address by forging X-Forwarded-For.
+//
+//   node deploy/control/xff-check.mjs https://<service>.onrender.com [staff|portal]
+//
+// For each sign-in (staff and portal by default) it makes 25 FAILED attempts,
+// each with a different, non-existent .test email (so the per-account limit of
+// 8 never trips) and a different forged X-Forwarded-For. The per-address limit
+// is 24 per 10 minutes, so:
+//   - safe:         attempt 25 (or earlier) returns 429: every attempt landed
+//                   in the same address bucket, whatever the forged header said.
+//   - spoofable:    all 25 return 401: each forged hop got its own bucket.
+//   - inconclusive: anything else (404 gate, 403 origin, 5xx, network error).
+// Output is status codes and verdicts only: never emails or passwords.
+// Running it locks the tester's own address out of sign-in for 10 minutes.
+// Exit code: 0 all safe, 1 any spoofable, 2 otherwise.
+import { randomBytes } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+
+const ATTEMPTS = 25;
+const PER_ADDRESS_LIMIT = 24;
+const REQUEST_TIMEOUT_MS = 30_000;
+const PATHS = {
+  staff: '/api/control/v1/staff/session/challenge',
+  portal: '/api/control/v1/portal/session',
+};
+const LOOPBACK = ['127.0.0.1', 'localhost', '[::1]'];
+const EXIT = { safe: 0, spoofable: 1, inconclusive: 2 };
+
+/** Exact https origin, or http on loopback (tests). Returns undefined when unsafe. */
+export function parseBaseUrl(value) {
+  if (!value || !URL.canParse(value)) return undefined;
+  const url = new URL(value);
+  const ok = url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK.includes(url.hostname));
+  return ok && url.origin === value.replace(/\/$/, '') ? url.origin : undefined;
+}
+
+async function attempt(baseUrl, kind, index, runId, fetchImpl) {
+  const body = JSON.stringify({
+    email: `xff-${runId}-${index}@nventra-xff-check.test`,
+    password: randomBytes(18).toString('hex'),
+  });
+  try {
+    const res = await fetchImpl(baseUrl + PATHS[kind], {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: baseUrl, 'x-forwarded-for': `198.51.100.${index}` },
+      body,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    await res.arrayBuffer().catch(() => undefined);
+    return res.status;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * @param {{ baseUrl: string, kind: 'staff' | 'portal', log: (line: string) => void, fetchImpl?: typeof fetch }} options
+ * @returns {Promise<{ verdict: 'safe' | 'spoofable' | 'inconclusive', statuses: number[] }>}
+ */
+export async function checkXff({ baseUrl, kind, log, fetchImpl = fetch }) {
+  const runId = randomBytes(4).toString('hex');
+  const statuses = [];
+  for (let index = 1; index <= ATTEMPTS; index += 1) {
+    const status = await attempt(baseUrl, kind, index, runId, fetchImpl);
+    statuses.push(status);
+    log(`${kind} attempt ${index}: ${String(status).padStart(3, '0')}`);
+    if (status === 429) {
+      log(`${kind} verdict: safe (429 at attempt ${index}; the address limit is ${PER_ADDRESS_LIMIT})`);
+      return { verdict: 'safe', statuses };
+    }
+    if (status !== 401) {
+      log(`${kind} verdict: inconclusive (unexpected status; expected 401 or 429)`);
+      return { verdict: 'inconclusive', statuses };
+    }
+  }
+  log(`${kind} verdict: spoofable (no 429 after ${ATTEMPTS} attempts with forged X-Forwarded-For)`);
+  return { verdict: 'spoofable', statuses };
+}
+
+/** Runs the check for each kind and returns the process exit code. */
+export async function runChecks({ baseUrl, kinds, log, fetchImpl = fetch }) {
+  const verdicts = [];
+  for (const kind of kinds) verdicts.push((await checkXff({ baseUrl, kind, log, fetchImpl })).verdict);
+  if (verdicts.includes('spoofable')) return EXIT.spoofable;
+  return verdicts.every((v) => v === 'safe') ? EXIT.safe : EXIT.inconclusive;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [rawBase, rawKind] = process.argv.slice(2);
+  const baseUrl = parseBaseUrl(rawBase);
+  const kinds = rawKind === undefined ? ['staff', 'portal'] : [rawKind];
+  if (!baseUrl || !kinds.every((k) => k in PATHS)) {
+    process.stderr.write('usage: xff-check.mjs <base URL: exact https origin> [staff|portal]\n');
+    process.exit(EXIT.inconclusive);
+  }
+  const log = (line) => process.stdout.write(line + '\n');
+  process.exit(await runChecks({ baseUrl, kinds, log }));
+}
