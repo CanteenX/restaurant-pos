@@ -48,3 +48,18 @@ test('each browser spec signs in with its own staff fixture so TOTP codes are ne
   const shared = [...owners].filter(([, files]) => files.some((file) => file.startsWith('portal-support-ui')) && files.length > 1);
   assert.deepEqual(shared, []);
 });
+
+test('the portal UI spec waits only for a section its least-privilege staff user can see', () => {
+  const { readFileSync } = require('node:fs');
+  const grants = [];
+  const db = { staff: { createMany: async ({ data }) => grants.push(...data) }, business: { create: async ({ data }) => data },
+    outlet: { create: async () => ({}) }, $executeRaw: async () => 0 };
+  process.env.CONTROL_AUTH_KEY ??= 'k'.repeat(32);
+  return require('./control/portal-support-fixture.cjs')(db, 'hash').then(() => {
+    const user = grants.find((row) => row.email === 'portal-ui-staff@example.test');
+    assert.equal(user.grants.includes('cc.ticket.read'), false, 'least privilege: no ticket grants');
+    const spec = readFileSync(__dirname + '/control/portal-support-ui.spec.ts', 'utf8');
+    assert.doesNotMatch(spec, /name: 'Helpdesk'/, 'Helpdesk needs cc.ticket.read, which this user lacks');
+    assert.match(spec, /name: 'Client operations'/);
+  });
+});
