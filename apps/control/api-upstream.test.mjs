@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   apiRewrites, buildUpstreamHeaders, PROXY_CLIENT_HEADER, PROXY_SECRET_HEADER, readProxySecret, resolveApiUpstream,
-  readEdge, stripProxyHeaders, upstreamTarget,
+  isSafeProxyPath, readEdge, stripProxyHeaders, upstreamTarget,
 } from './api-upstream.mjs';
 
 const REJECTED = 'Invalid Control API origin';
@@ -74,28 +74,41 @@ test('proxy secret is optional but must be strong when set', () => {
   assert.equal(readProxySecret({}), undefined);
   assert.equal(readProxySecret({ CONTROL_EDGE: 'vercel', CONTROL_PROXY_SECRET: 'a'.repeat(64) }), 'a'.repeat(64));
   assert.equal(readProxySecret({ CONTROL_EDGE: 'render', CONTROL_PROXY_SECRET: 'a'.repeat(64) }), 'a'.repeat(64));
+  assert.equal(readProxySecret({ CONTROL_PROXY_SECRET: 'a'.repeat(64) }), 'a'.repeat(64));
   for (const edge of ['vercel', 'render', undefined]) {
     assert.throws(() => readProxySecret({ CONTROL_EDGE: edge, CONTROL_PROXY_SECRET: 'short' }), /CONTROL_PROXY_SECRET/);
     assert.throws(() => readProxySecret({ CONTROL_EDGE: edge, CONTROL_PROXY_SECRET: 'a b'.repeat(20) }), /CONTROL_PROXY_SECRET/);
   }
 });
 
-test('CONTROL_EDGE selects a known platform; unset or unknown trusts none', () => {
+test('CONTROL_EDGE is honoured only on its own platform; unset or unknown trusts none', () => {
   assert.equal(readEdge({}), undefined);
   assert.equal(readEdge({ CONTROL_EDGE: '' }), undefined);
-  assert.equal(readEdge({ CONTROL_EDGE: 'vercel' }), 'vercel');
-  assert.equal(readEdge({ CONTROL_EDGE: 'render' }), 'render');
+  assert.equal(readEdge({ CONTROL_EDGE: 'vercel', VERCEL: '1' }), 'vercel');
+  assert.equal(readEdge({ CONTROL_EDGE: 'render', RENDER: 'true' }), 'render');
   for (const unknown of ['Render', 'VERCEL', 'cloudflare', ' render', 'render ', 'constructor', '__proto__']) {
-    assert.equal(readEdge({ CONTROL_EDGE: unknown }), undefined);
+    assert.equal(readEdge({ CONTROL_EDGE: unknown, RENDER: 'true', VERCEL: '1' }), undefined);
   }
 });
 
-test('without a known edge the secret is never sent, whatever else is set', () => {
-  const secret = 'b'.repeat(64);
-  for (const env of [{ CONTROL_PROXY_SECRET: secret }, { CONTROL_PROXY_SECRET: secret, VERCEL: '1' },
-    { CONTROL_PROXY_SECRET: secret, CONTROL_EDGE: 'heroku' }]) {
-    assert.equal(readProxySecret(env), undefined);
+test('an edge is ignored off its platform, so a self-hosted web never trusts client-written headers', () => {
+  for (const env of [{ CONTROL_EDGE: 'vercel' }, { CONTROL_EDGE: 'vercel', VERCEL: '' }, { CONTROL_EDGE: 'vercel', RENDER: 'true' },
+    { CONTROL_EDGE: 'render' }, { CONTROL_EDGE: 'render', RENDER: '1' }, { CONTROL_EDGE: 'render', RENDER: 'TRUE' },
+    { CONTROL_EDGE: 'render', VERCEL: '1' }]) {
+    assert.equal(readEdge(env), undefined, JSON.stringify(env));
   }
+});
+
+test('the secret is sent whenever it is set; the edge only chooses where the client address comes from', () => {
+  const secret = 'b'.repeat(64);
+  for (const env of [{ CONTROL_PROXY_SECRET: secret }, { CONTROL_PROXY_SECRET: secret, CONTROL_EDGE: 'render' },
+    { CONTROL_PROXY_SECRET: secret, CONTROL_EDGE: 'heroku' }]) {
+    assert.equal(readProxySecret(env), secret);
+  }
+  const spoofy = new Headers({ 'x-real-ip': '9.9.9.9', 'x-forwarded-for': '9.9.9.9, 8.8.8.8', [PROXY_CLIENT_HEADER]: '9.9.9.9' });
+  const out = buildUpstreamHeaders(spoofy, secret, readEdge({ CONTROL_EDGE: 'vercel' }));
+  assert.equal(out.get(PROXY_SECRET_HEADER), secret);
+  assert.equal(out.get(PROXY_CLIENT_HEADER), null, 'off-platform edge must not forward a client-chosen address');
 });
 
 test('vercel edge trusts x-real-ip, else the first x-forwarded-for entry (both overwritten by Vercel)', () => {
@@ -122,12 +135,12 @@ test('render edge ignores x-real-ip, true-client-ip and cf-connecting-ip, and se
   }
 });
 
-test('an unknown or unset edge never forwards a client address', () => {
+test('an unknown or unset edge never forwards a client address, but still sends the secret', () => {
   const headers = new Headers({ 'x-real-ip': '9.9.9.9', 'x-forwarded-for': '9.9.9.9', [PROXY_CLIENT_HEADER]: '9.9.9.9' });
   for (const edge of [undefined, 'heroku']) {
-    const out = buildUpstreamHeaders(headers, undefined, edge);
+    const out = buildUpstreamHeaders(headers, 's'.repeat(44), edge);
     assert.equal(out.get(PROXY_CLIENT_HEADER), null);
-    assert.equal(out.get(PROXY_SECRET_HEADER), null);
+    assert.equal(out.get(PROXY_SECRET_HEADER), 's'.repeat(44));
   }
 });
 
@@ -184,5 +197,17 @@ test('the rewrite target keeps path and query as sent and never leaves the upstr
   assert.equal(upstreamTarget({ pathname: '/api/control/v1%2Fhealth', search: '' }, upstream).pathname, '/api/control/v1%2Fhealth');
   for (const pathname of ['//evil.example/api/control/v1/x', '/\\evil.example/api', '/api/control/v1/../../x']) {
     assert.equal(upstreamTarget({ pathname, search: '' }, upstream).origin, upstream);
+  }
+});
+
+test('proxied paths with dot-segments, encoded dots or encoded slashes are refused', () => {
+  assert.equal(isSafeProxyPath('/api/control/v1/health'), true);
+  assert.equal(isSafeProxyPath('/api/control/v1/staff/session/challenge'), true);
+  assert.equal(isSafeProxyPath('/api/control/v1/tickets/a.b/replies'), true);
+  for (const path of ['/api/control/v1/../health', '/api/control/v1/./health', '/api/control/v1/..', '/api/control/v1/.',
+    '/api/control/v1/%2e%2e/health', '/api/control/v1/%2E%2E/health', '/api/control/v1/.%2e/x', '/api/control/v1/%2e/x',
+    '/api/control/v1%2fhealth', '/api/control/v1%2Fhealth', '/api/control/v1/a%5cb', '/api/control/v1/a\\b',
+    '/api/control/v1/%252e%252e/x']) {
+    assert.equal(isSafeProxyPath(path), false, path);
   }
 });

@@ -9,7 +9,8 @@ const upstream = resolveApiUpstream(process.env);
 readProxySecret(process.env);
 if (process.env.CONTROL_PROXY_SECRET && !readEdge(process.env)) {
   // Values are never printed.
-  console.warn('CONTROL_PROXY_SECRET is set but CONTROL_EDGE is not "vercel" or "render": the secret is not sent.');
+  console.warn('No client-address edge is honoured (CONTROL_EDGE unset, unknown or not on its platform): '
+    + 'every sign-in shares ONE rate-limit quota, so anyone can lock everyone out. Emergency fallback only.');
 }
 
 export default {

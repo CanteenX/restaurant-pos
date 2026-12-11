@@ -42,24 +42,27 @@ const MIN_PROXY_SECRET_LENGTH = 32;
 
 /**
  * Which platform edge sits in front of the web, from CONTROL_EDGE. It decides
- * which request header carries the real client address (see clientAddress).
- * Unset or unknown (including a different case) means none: the web then
- * trusts no client-address header and never sends the proxy secret, which is
- * the safe default for self-hosted `next start`, where any header a client
- * writes is passed through.
+ * only which request header carries the real client address (see
+ * clientAddress). An edge is honoured only on its own platform, which sets a
+ * marker the client cannot: `vercel` needs VERCEL (set by Vercel), `render`
+ * needs RENDER=true (set by Render on every service). Anywhere else (a
+ * self-hosted `next start`, where any client-written header is passed through),
+ * and when unset or unknown, the web trusts no client-address header.
  *
  * @param {Record<string, string | undefined>} env
  * @returns {'vercel' | 'render' | undefined}
  */
 export function readEdge(env) {
-  const edge = env.CONTROL_EDGE;
-  return edge === 'vercel' || edge === 'render' ? edge : undefined;
+  if (env.CONTROL_EDGE === 'vercel' && env.VERCEL) return 'vercel';
+  if (env.CONTROL_EDGE === 'render' && env.RENDER === 'true') return 'render';
+  return undefined;
 }
 
 /**
- * The secret the web proxy presents to the API, or undefined when unset or
- * when no known edge is configured (then it is not sent at all). Throws if set
- * but too weak. Errors never contain the value.
+ * The secret the web proxy presents to the API, or undefined when unset.
+ * Always sent when set: without an honoured edge the web simply forwards no
+ * client address, so the secret never makes a client-chosen header trusted.
+ * Throws if set but too weak. Errors never contain the value.
  */
 export function readProxySecret(env) {
   const secret = env.CONTROL_PROXY_SECRET;
@@ -67,7 +70,34 @@ export function readProxySecret(env) {
   if (secret.length < MIN_PROXY_SECRET_LENGTH || !/^[\x21-\x7e]+$/.test(secret)) {
     throw new Error('Invalid CONTROL_PROXY_SECRET (use 32+ printable characters, e.g. openssl rand -hex 32)');
   }
-  return readEdge(env) ? secret : undefined;
+  return secret;
+}
+
+const MAX_DECODE_PASSES = 3;
+
+/**
+ * False for a proxied path that could step outside its prefix once decoded:
+ * a `.` or `..` segment, a backslash, or an encoded slash/backslash, checked
+ * on the raw path and after each of up to three decoding passes (so `%2e%2e`
+ * and `%252e%252e` are caught). Undecodable paths are refused too.
+ *
+ * @param {string} pathname
+ */
+export function isSafeProxyPath(pathname) {
+  let current = pathname;
+  for (let pass = 0; pass <= MAX_DECODE_PASSES; pass += 1) {
+    if (current.includes('\\') || /%2f|%5c/i.test(current)) return false;
+    if (current.split('/').some((segment) => segment === '.' || segment === '..')) return false;
+    let decoded;
+    try {
+      decoded = decodeURIComponent(current);
+    } catch {
+      return false;
+    }
+    if (decoded === current) return true;
+    current = decoded;
+  }
+  return false;
 }
 
 /**
