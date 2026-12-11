@@ -4,6 +4,7 @@ import { Controller, Get, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 
+import { readProxySecret } from './client-address.js';
 import { readControlPort, readStaffConfig } from './config.js';
 import { StaffAuth } from './staff/staff-auth.js';
 import { readStaffInviteMail } from './staff/staff-lifecycle.js';
@@ -40,6 +41,7 @@ class ControlApiModule {}
 
 export async function createControlApi(env: NodeJS.ProcessEnv) {
   const port = readControlPort(env);
+  readProxySecret(env); // fail fast on a weak cloud proxy secret; the value is never logged
   const config = readStaffConfig(env);
   const portalConfig = readPortalConfig(env);
   const resources = portalConfig && readPortalResources(env);

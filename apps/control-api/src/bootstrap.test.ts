@@ -58,6 +58,13 @@ void test('partial staff configuration fails closed without echoing secret mater
   );
 });
 
+void test('refuses a weak CONTROL_PROXY_SECRET at startup without echoing it', async () => {
+  for (const value of ['do-not-echo-short-proxy-secret', 'has space '.repeat(4)]) {
+    await assert.rejects(createControlApi({ CONTROL_API_PORT: '4002', CONTROL_PROXY_SECRET: value }), (error: Error) =>
+      /^Invalid CONTROL_PROXY_SECRET/.test(error.message) && !error.message.includes(value));
+  }
+});
+
 void test('redacts malformed JSON on a mistyped API route before routing', async (t) => {
   const origin = 'https://control.example.test';
   const { app } = await createControlApi({ CONTROL_API_PORT: '4002',

@@ -37,6 +37,7 @@ export function apiRewrites(upstream) {
 }
 
 export const PROXY_SECRET_HEADER = 'x-control-proxy-secret';
+export const PROXY_CLIENT_HEADER = 'x-control-client-ip';
 const MIN_PROXY_SECRET_LENGTH = 32;
 
 /** The secret the web proxy presents to the API, or undefined when unset. Throws if too weak to be one. */
@@ -51,10 +52,12 @@ export function readProxySecret(env) {
 
 /**
  * Request headers for the upstream call. Always drops any client-supplied
- * proxy-secret header (so it cannot be forged or replayed), pins the client
- * address to a single value taken from the platform (x-real-ip, else the first
- * x-forwarded-for entry; Vercel overwrites both), and adds the shared secret
- * when configured.
+ * proxy-secret and client-address headers (so they cannot be forged or
+ * replayed), sets the client address to a single value taken from the platform
+ * (x-real-ip, else the first x-forwarded-for entry; Vercel overwrites both),
+ * and adds the shared secret when configured. Every value is SET, never
+ * appended. The API trusts x-control-client-ip only next to the right secret;
+ * Render's edge may append to x-forwarded-for, so the API does not read that.
  *
  * @param {Headers} incoming
  * @param {string | undefined} secret
@@ -63,8 +66,10 @@ export function readProxySecret(env) {
 export function buildUpstreamHeaders(incoming, secret) {
   const headers = new Headers(incoming);
   headers.delete(PROXY_SECRET_HEADER);
+  headers.delete(PROXY_CLIENT_HEADER);
   const client = incoming.get('x-real-ip')?.trim() || incoming.get('x-forwarded-for')?.split(',')[0]?.trim();
   if (client) {
+    headers.set(PROXY_CLIENT_HEADER, client);
     headers.set('x-forwarded-for', client);
     headers.set('x-real-ip', client);
   }

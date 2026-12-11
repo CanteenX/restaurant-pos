@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { apiRewrites, resolveApiUpstream } from './api-upstream.mjs';
+import {
+  apiRewrites, buildUpstreamHeaders, PROXY_CLIENT_HEADER, PROXY_SECRET_HEADER, readProxySecret, resolveApiUpstream,
+} from './api-upstream.mjs';
 
 const REJECTED = 'Invalid Control API origin';
 
@@ -67,8 +69,6 @@ test('builds the rewrite only for the Control API prefix', () => {
   assert.deepEqual(apiRewrites(undefined), []);
 });
 
-import { buildUpstreamHeaders, PROXY_SECRET_HEADER, readProxySecret } from './api-upstream.mjs';
-
 test('proxy secret is optional but must be strong when set', () => {
   assert.equal(readProxySecret({}), undefined);
   assert.equal(readProxySecret({ CONTROL_PROXY_SECRET: 'a'.repeat(64) }), 'a'.repeat(64));
@@ -92,4 +92,17 @@ test('upstream headers pin the client address to one value', () => {
   assert.equal(viaChain.get('x-forwarded-for'), '198.51.100.7');
   assert.equal(viaChain.get('x-real-ip'), '198.51.100.7');
   assert.equal(buildUpstreamHeaders(new Headers(), undefined).get('x-forwarded-for'), null);
+});
+
+test('proxy overwrites, never appends to, the client address header the API trusts', () => {
+  const forged = { [PROXY_CLIENT_HEADER]: '9.9.9.9', 'x-forwarded-for': '9.9.9.9, 8.8.8.8' };
+  const out = buildUpstreamHeaders(new Headers({ ...forged, 'x-real-ip': '203.0.113.9' }), 'a'.repeat(64));
+  assert.equal(out.get(PROXY_CLIENT_HEADER), '203.0.113.9');
+  assert.equal(out.get('x-forwarded-for'), '203.0.113.9');
+  assert.equal(out.get('x-real-ip'), '203.0.113.9');
+});
+
+test('proxy drops a forged client address header when the platform gave none', () => {
+  const out = buildUpstreamHeaders(new Headers({ [PROXY_CLIENT_HEADER]: '9.9.9.9' }), 'a'.repeat(64));
+  assert.equal(out.get(PROXY_CLIENT_HEADER), null);
 });

@@ -38,7 +38,7 @@ services:
       - key: CONTROL_PORTAL_DATABASE_URL
         sync: false # Neon DIRECT url for login control_portal
       - key: CONTROL_PROXY_SECRET
-        sync: false # same value as the Vercel env var; needs the API-side check (see runbook)
+        sync: false # 32+ chars, SAME value as on Vercel; lets the API trust the client address the web proxy sends
       - key: CONTROL_PORTAL_SUPPORT_EMAIL
         sync: false
       - key: CONTROL_STAFF_INVITE_MAIL_ENABLED
