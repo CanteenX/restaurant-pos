@@ -44,6 +44,7 @@ COPY --from=builder /repo/apps/control/node_modules ./apps/control/node_modules
 COPY --from=builder /repo/apps/control/.next ./apps/control/.next
 COPY --from=builder /repo/apps/control/package.json ./apps/control/package.json
 COPY --from=builder /repo/apps/control/next.config.mjs ./apps/control/next.config.mjs
+COPY --from=builder /repo/apps/control/api-upstream.mjs ./apps/control/api-upstream.mjs
 WORKDIR /repo/apps/control
 USER node
 EXPOSE 3002
