@@ -17,7 +17,7 @@ Release notes for changes that affect existing installs. Newest first.
 
 **In-app update failure.** If the new backend cannot take the lock, the updater sees it exit and rolls back to the previous version. Rolling back to v1.1.x starts the old backend, which takes no lock. A `rollback_failed` status after a v1.2.0-or-later rollback means a second writer still holds the lock; stop it as above, then start the backend.
 
-**Rollback to v1.1.x (accepted risk).** The v1.2.0 migration `20261210102100_checkout_attempt_results` only adds the `checkout_attempt_results` table; v1.1.x ignores it, so rolling back needs no database change and the table can stay. After a rollback the checkout/bill concurrency races fixed in #391 and the multi-writer exposure return until you upgrade again. The owner accepted this on 11 Dec 2026. Keep the pre-upgrade backup as described below.
+**Rollback to v1.1.x (accepted risk).** The v1.2.0 migrations are additive: `20261210102100_checkout_attempt_results` adds the `checkout_attempt_results` table, and `20261211120000_gateway_payment_release` adds three nullable columns (`releasedAt`, `releasedById`, `releaseReason`) to `gateway_payments`. v1.1.x ignores both, so rolling back needs no database change and they can stay. After a rollback the checkout/bill concurrency races fixed in #391 and the multi-writer exposure return until you upgrade again. The owner accepted this on 11 Dec 2026. Keep the pre-upgrade backup as described below.
 
 ## Starting with published POS images
 
