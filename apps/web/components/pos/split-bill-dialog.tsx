@@ -11,8 +11,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatCurrency } from "@/lib/format";
-import { guestShares, unassignedLines, type Assignments } from "@/lib/split-bill";
+import { StatusNote, useStatusNote } from "@/components/ui/status-note";
+import { copyText } from "@/lib/copy-text";
+import { useI18n } from "@/lib/i18n/context";
+import { clampGuests, guestShares, unassignedLines, type Assignments } from "@/lib/split-bill";
 
 export interface SplitBillLine {
   id: string;
@@ -39,9 +41,11 @@ export function SplitBillDialog({
   balanceDue: number;
   onPickAmount: (amount: number) => void;
 }) {
+  const { t, formatCurrency } = useI18n();
   const [guestText, setGuestText] = useState("2");
   const [assignments, setAssignments] = useState<Assignments>({});
-  const guests = Math.min(12, Math.max(2, Math.floor(Number(guestText) || 2)));
+  const copyNote = useStatusNote();
+  const guests = clampGuests(guestText);
 
   const shares = useMemo(
     () => guestShares({ guests, lines: lines.map((l) => ({ id: l.id, total: l.total })), assignments, bill }),
@@ -57,22 +61,23 @@ export function SplitBillDialog({
     });
 
   const summary = shares
-    .map((s) => `Guest ${s.guest}: ${formatCurrency(s.total)} (tax ${formatCurrency(s.tax)})`)
+    .map((s) =>
+      t("pos.split.guestSummary", { guest: s.guest, total: formatCurrency(s.total), tax: formatCurrency(s.tax) }),
+    )
     .join("\n");
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>Split bill by guest</DialogTitle>
+          <DialogTitle>{t("pos.split.title")}</DialogTitle>
           <DialogDescription>
-            Tick who had each item. An item with several guests is shared equally. Discount, tip and
-            tax are spread in proportion.
+            {t("pos.split.help")}
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex items-center gap-2">
-          <Label htmlFor="split-guests" className="text-xs text-muted-foreground">Guests</Label>
+          <Label htmlFor="split-guests" className="text-xs text-muted-foreground">{t("pos.split.guests")}</Label>
           <Input
             id="split-guests"
             type="number"
@@ -80,6 +85,7 @@ export function SplitBillDialog({
             max="12"
             value={guestText}
             onChange={(e) => setGuestText(e.target.value)}
+            onBlur={() => setGuestText(String(guests))}
             className="h-8 w-16 text-center"
           />
         </div>
@@ -88,7 +94,7 @@ export function SplitBillDialog({
           <table className="w-full text-sm" data-testid="split-lines">
             <thead>
               <tr className="text-left text-xs text-muted-foreground">
-                <th className="py-1 pr-2 font-medium">Item</th>
+                <th className="py-1 pr-2 font-medium">{t("pos.split.item")}</th>
                 {Array.from({ length: guests }, (_, g) => (
                   <th key={g} className="px-2 py-1 text-center font-medium">G{g + 1}</th>
                 ))}
@@ -106,7 +112,7 @@ export function SplitBillDialog({
                       <input
                         type="checkbox"
                         className="size-4"
-                        aria-label={`${l.name} for guest ${g + 1}`}
+                        aria-label={t("pos.split.itemForGuest", { item: l.name, guest: g + 1 })}
                         checked={(assignments[l.id]?.[g] ?? 0) > 0}
                         onChange={() => toggle(l.id, g)}
                       />
@@ -120,7 +126,7 @@ export function SplitBillDialog({
 
         {pending.length > 0 && (
           <p className="text-xs text-muted-foreground">
-            {pending.length} item{pending.length === 1 ? "" : "s"} not assigned yet — shared equally for now.
+            {t(pending.length === 1 ? "pos.split.unassignedOne" : "pos.split.unassignedOther", { count: pending.length })}
           </p>
         )}
 
@@ -128,8 +134,8 @@ export function SplitBillDialog({
           {shares.map((s) => (
             <li key={s.guest} className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
               <span className="text-sm">
-                Guest {s.guest}
-                <span className="ml-2 text-xs text-muted-foreground">tax {formatCurrency(s.tax)}</span>
+                {t("pos.split.guestLabel", { guest: s.guest })}
+                <span className="ml-2 text-xs text-muted-foreground">{t("pos.split.tax", { amount: formatCurrency(s.tax) })}</span>
               </span>
               <span className="flex items-center gap-3">
                 <span className="font-semibold tabular-nums" data-testid={`split-share-${s.guest}`}>
@@ -143,7 +149,7 @@ export function SplitBillDialog({
                     onOpenChange(false);
                   }}
                 >
-                  Pay
+                  {t("pos.split.pay")}
                 </Button>
               </span>
             </li>
@@ -153,10 +159,14 @@ export function SplitBillDialog({
         <Button
           type="button"
           variant="outline"
-          onClick={() => void navigator.clipboard?.writeText(summary)}
+          onClick={async () => {
+            const ok = await copyText(summary);
+            copyNote.show(ok ? "success" : "error", ok ? "Summary copied" : "Could not copy. Select the amounts and copy them manually.");
+          }}
         >
-          Copy per-guest summary
+          {t("pos.split.copy")}
         </Button>
+        <StatusNote note={copyNote.note} onClear={copyNote.clear} />
       </DialogContent>
     </Dialog>
   );

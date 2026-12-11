@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -6,8 +7,11 @@ import { PrismaService } from '../../prisma/prisma.service';
 export class BranchTimeService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async tzForBranch(branchId: string): Promise<string> {
-    const branch = await this.prisma.branch.findUnique({
+  async tzForBranch(
+    branchId: string,
+    db: Pick<Prisma.TransactionClient, 'branch'> = this.prisma,
+  ): Promise<string> {
+    const branch = await db.branch.findUnique({
       where: { id: branchId },
       select: { restaurant: { select: { timezone: true } } },
     });

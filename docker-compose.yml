@@ -1,3 +1,11 @@
+x-backend-image: &backend-image
+  build:
+    context: .
+    dockerfile: apps/backend/Dockerfile
+    args:
+      APP_VERSION: "${APP_VERSION:-dev}"
+  image: ghcr.io/canteenx/nventra-pos-backend:${APP_VERSION:-dev}
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -7,7 +15,7 @@ services:
       POSTGRES_USER: nventra
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nventra_dev_pw}
       POSTGRES_DB: nventra_pos
-    # Not published to the host — only the backend needs it, over the
+    # Not published to the host — setup and the backend connect over the
     # internal Docker network. Uncomment `ports` below for local psql access.
     expose:
       - "5432"
@@ -21,22 +29,39 @@ services:
       timeout: 5s
       retries: 10
 
+  db-setup:
+    <<: *backend-image
+    container_name: nventra-pos-db-setup
+    command: ["setup"]
+    environment:
+      NVENTRA_DB_HOST: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nventra_dev_pw}
+      NVENTRA_DATABASE_URL_FILE: /run/nventra-db/runtime-url
+    volumes:
+      - db_runtime_auth:/run/nventra-db
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   backend:
-    build:
-      context: .
-      dockerfile: apps/backend/Dockerfile
-      args:
-        APP_VERSION: "${APP_VERSION:-dev}"
-    # Same name CI publishes. `up --build` tags the local build with it, and
-    # the in-app "Update now" button (see the `updater` service below) pulls
-    # the published image of a newer version under it.
-    image: ghcr.io/canteenx/nventra-pos-backend:${APP_VERSION:-dev}
+    <<: *backend-image
     container_name: nventra-pos-backend
+    # Lets the updater (updater/server.js) tell a good update from a broken
+    # one: a new version that never reports healthy is rolled back. The long
+    # start_period covers `prisma migrate deploy` on a slow box.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
     restart: unless-stopped
     environment:
-      DATABASE_URL: "postgresql://nventra:${POSTGRES_PASSWORD:-nventra_dev_pw}@postgres:5432/nventra_pos"
+      NVENTRA_DATABASE_URL_FILE: /run/nventra-db/runtime-url
       JWT_SECRET: ${JWT_SECRET:?set a real JWT_SECRET in .env for anything beyond local dev}
-      JWT_EXPIRES_IN: "12h"
+      SESSION_IDLE_MINUTES: "${SESSION_IDLE_MINUTES:-60}"
+      SESSION_IDLE_SIGNOUT: "${SESSION_IDLE_SIGNOUT:-true}"
+      SESSION_MAX_HOURS: "${SESSION_MAX_HOURS:-12}"
       PORT: "4000"
       CORS_ORIGIN: "${FRONTEND_ORIGIN:-http://localhost:1995}"
       COOKIE_SECURE: "${COOKIE_SECURE:-false}"
@@ -53,6 +78,7 @@ services:
       # Integration API (website) limits per API key, per minute.
       INTEGRATION_WRITE_LIMIT_PER_MIN: "${INTEGRATION_WRITE_LIMIT_PER_MIN:-30}"
       INTEGRATION_READ_LIMIT_PER_MIN: "${INTEGRATION_READ_LIMIT_PER_MIN:-300}"
+      GRAPHQL_LIMIT_PER_MIN: "${GRAPHQL_LIMIT_PER_MIN:-120}"
       UPLOADS_DIR: "/data/uploads"
       # Spain VERI*FACTU (Settings > VERI*FACTU). The producer identifier is a legal fact only the software
       # producer can supply; leave it unset and the branch reports exactly what is missing. See docs/verifactu.md.
@@ -65,7 +91,14 @@ services:
       # container below to pull the latest published images. Unset these two
       # and the Update button simply says this install can't update itself.
       UPDATER_URL: "http://updater:8080"
-      UPDATER_TOKEN: "${UPDATER_TOKEN:-nodedr-restaurant-updater}"
+      # Shared secret with the updater, which holds the Docker socket. No
+      # default: install.sh generates a random one into .env.
+      UPDATER_TOKEN: "${UPDATER_TOKEN:?set UPDATER_TOKEN in .env (./install.sh generates one)}"
+      # Where releases come from (see .env.example). GHCR_TOKEN is only
+      # needed when the published images are private.
+      UPDATE_REPO: "${UPDATE_REPO:-CanteenX/restaurant-pos}"
+      UPDATE_IMAGE_REPO: "${UPDATE_IMAGE_REPO:-ghcr.io/canteenx/nventra-pos-backend}"
+      GHCR_TOKEN: "${GHCR_TOKEN:-}"
       # Optional: S3 backup config can also be set from Settings > Backup
       # (persisted to the `backup_config` DB row, which takes priority over
       # these). Uncomment for a headless/CasaOS-style deployment that
@@ -77,16 +110,28 @@ services:
       # S3_BACKUP_REGION: "auto"
       # S3_BACKUP_INTERVAL_DAYS: "3"
       # S3_BACKUP_RETAIN_COUNT: "2"
+      # Local scheduled backups to a USB drive / NAS folder (docs/BACKUPS.md).
+      # Off unless LOCAL_BACKUP_ROOT is set; uncomment it together with the
+      # matching volume line below. Interval/retention/sub-folder can also be
+      # changed from the app (PUT /api/v1/backups/local/config).
+      # LOCAL_BACKUP_ROOT: "/backups"
+      # LOCAL_BACKUP_DIR: ""                # sub-folder inside the root
+      # LOCAL_BACKUP_INTERVAL_HOURS: "24"
+      # LOCAL_BACKUP_RETAIN_COUNT: "7"
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-setup:
+        condition: service_completed_successfully
     # Not published to the host — reachable only via the web service's
     # server-side /api proxy, same reasoning as nodedr-pos (keeps the API
     # off the LAN, shrinks attack surface).
     expose:
       - "4000"
     volumes:
+      - db_runtime_auth:/run/nventra-db:ro
       - uploads_data:/data/uploads
+      # Local backups: mount the host drive/share (read-write) at the
+      # LOCAL_BACKUP_ROOT path above.
+      # - /media/usb-backup:/backups
       # Direct-USB thermal printing (see apps/backend/src/modules/orders/
       # escpos-usb.ts, ported from nodedr-pos's real hardware-verified
       # transport) needs the backend to see the host's USB device nodes.
@@ -122,6 +167,13 @@ services:
         BACKEND_URL: "http://backend:4000"
     image: ghcr.io/canteenx/nventra-pos-web:${APP_VERSION:-dev}
     container_name: nventra-pos-web
+    # Next binds to $HOSTNAME (the container's own address), not 127.0.0.1.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://'+(process.env.HOSTNAME||'127.0.0.1')+':3000/login',{redirect:'manual'}).then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     restart: unless-stopped
     ports:
       - "${HOST_PORT:-1995}:3000"
@@ -137,8 +189,8 @@ services:
   # NOTHING on its own — no polling, no auto-update. When an admin presses
   # Settings > Updates > "Update now", the backend tells it which published
   # version to move to; it pulls that exact version of the backend and web
-  # images and recreates those two containers with the same settings (data
-  # volumes untouched, rolled back if it fails). It needs the Docker socket,
+  # images, runs database setup and recreates those two containers with the
+  # same settings (data volumes are preserved). It needs the Docker socket,
   # which is why it is its own container on the internal network (no
   # published port) instead of privilege handed to the app backend.
   updater:
@@ -148,11 +200,14 @@ services:
     container_name: nventra-pos-updater
     restart: unless-stopped
     environment:
-      UPDATER_TOKEN: "${UPDATER_TOKEN:-nodedr-restaurant-updater}"
+      UPDATER_TOKEN: "${UPDATER_TOKEN:?set UPDATER_TOKEN in .env (./install.sh generates one)}"
       TARGET_CONTAINERS: "nventra-pos-backend,nventra-pos-web"
+      DB_SETUP_CONTAINER: nventra-pos-db-setup
+      GHCR_TOKEN: "${GHCR_TOKEN:-}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
 
 volumes:
   pg_data:
+  db_runtime_auth:
   uploads_data:

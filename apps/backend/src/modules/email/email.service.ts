@@ -1,11 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createTransport, type Transporter } from 'nodemailer';
+import { parseConnectionUrl } from 'nodemailer/lib/shared';
 
 export interface OutgoingEmail {
   to: string;
   subject: string;
+  /** Plain-text part; always sent, also as the fallback for `html`. */
   text: string;
+  html?: string;
+  replyTo?: string;
+  headers?: Record<string, string>;
   attachments?: { filename: string; content: Buffer; contentType?: string }[];
 }
 
@@ -34,7 +39,15 @@ export class EmailService {
   private getTransport(): Transporter {
     if (this.transporter === undefined) {
       const url = this.config.get<string>('SMTP_URL');
-      this.transporter = url && this.from ? createTransport(url) : null;
+      this.transporter =
+        url && this.from
+          ? createTransport({
+              ...parseConnectionUrl(url),
+              connectionTimeout: 60_000,
+              greetingTimeout: 60_000,
+              socketTimeout: 60_000,
+            })
+          : null;
     }
     if (!this.transporter)
       throw new Error('Email is not set up: set SMTP_URL and SMTP_FROM');
@@ -57,8 +70,10 @@ export class EmailService {
         sent++;
       } catch (err) {
         failed++;
+        // Only a position and the error kind: the address, the subject (it can
+        // hold {{customer.name}}) and the SMTP message can all carry personal data.
         this.logger.warn(
-          `Email to ${mail.to} failed: ${err instanceof Error ? err.message : String(err)}`,
+          `Email ${sent + failed} of ${mails.length} failed: ${err instanceof Error ? err.name : 'unknown error'}`,
         );
       }
     }

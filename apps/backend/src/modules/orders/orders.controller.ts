@@ -3,6 +3,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -18,6 +19,8 @@ import {
   billPreviewSchema,
   checkoutSchema,
   createOrderSchema,
+  labelPrintSchema,
+  type LabelPrintDto,
   cancelOrderSchema,
   deleteOrdersSchema,
   mergeOrdersSchema,
@@ -35,6 +38,7 @@ import {
 } from '@nventra/types';
 import { Auth } from '../../common/decorators/auth.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { RequiredBranchIdPipe } from '../../common/pipes/required-branch-id.pipe';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { BranchAccessService } from '../../common/services/branch-access.service';
 import {
@@ -44,10 +48,11 @@ import {
   buildTestSlip,
   resolveProfile,
   type EscposKotOrder,
-  type EscposReceiptOrder,
   type PrintResult,
 } from './escpos-receipt';
 import { probeNetworkPrinter } from './escpos-network';
+import { buildTspl } from './label-tspl';
+import { buildZpl } from './label-zpl';
 import {
   PrinterNotFoundError,
   findPrinterDescriptor,
@@ -60,11 +65,16 @@ import {
   type BranchPrinterTarget,
 } from './printer-transport';
 import { OrdersService } from './orders.service';
+import { ReceiptEmailService } from './receipt-email.service';
 import { buildKotHtml } from './kot.html';
 import { buildReceiptHtml } from './receipt.html';
+import {
+  toEscposOrder,
+  type BillOverrides,
+  type ReceiptData,
+} from './receipt-order';
 import { VerifactuService } from '../verifactu/verifactu.service';
 
-type ReceiptData = Awaited<ReturnType<OrdersService['getReceiptData']>>;
 
 function branchPrinterProfile(branch: {
   printerPaperWidthMm: number;
@@ -92,64 +102,6 @@ function toKotOrder(order: ReceiptData): EscposKotOrder {
       quantity: item.quantity,
       kitchenNote: item.kitchenNote,
       modifiers: item.modifiers.map((m) => ({ nameSnapshot: m.nameSnapshot })),
-    })),
-  };
-}
-
-// Figures that replace the stored ones on a printed bill (an open order's
-// bill is priced from what the cashier entered, not from what is saved yet).
-type BillOverrides = {
-  subtotal: number;
-  discountAmount: number;
-  discountPercent: number;
-  taxAmount: number;
-  tipAmount: number;
-  loyaltyPointsRedeemed: number;
-  loyaltyDiscountAmount: number;
-  totalAmount: number;
-  amountPaid: number;
-  balanceDue: number;
-  isProvisional: boolean;
-};
-
-function toEscposOrder(
-  order: ReceiptData,
-  overrides?: BillOverrides,
-): EscposReceiptOrder {
-  return {
-    orderNumber: order.orderNumber,
-    type: order.type,
-    createdAt: order.createdAt,
-    table: order.table
-      ? { label: order.table.name ?? `#${order.table.number}` }
-      : null,
-    customer: order.customer
-      ? { name: order.customer.name ?? 'Guest', phone: order.customer.phone }
-      : null,
-    subtotal: Number(order.subtotal),
-    discountAmount: Number(order.discountAmount),
-    taxAmount: Number(order.taxAmount),
-    tipAmount: Number(order.tipAmount),
-    loyaltyPointsRedeemed: order.loyaltyPointsRedeemed,
-    loyaltyDiscountAmount: Number(order.loyaltyDiscountAmount),
-    totalAmount: Number(order.totalAmount),
-    ...overrides,
-    items: order.items.map((item) => ({
-      nameSnapshot: item.nameSnapshot,
-      quantity: item.quantity,
-      unitPriceSnapshot: Number(item.unitPriceSnapshot),
-      lineTotal: Number(item.lineTotal),
-      taxRateSnapshot: Number(item.taxRateSnapshot),
-      modifiers: item.modifiers.map((m) => ({
-        nameSnapshot: m.nameSnapshot,
-        priceAdjSnapshot: Number(m.priceAdjSnapshot),
-      })),
-    })),
-    payments: order.payments.map((p) => ({
-      method: p.method,
-      amount: Number(p.amount),
-      tendered: p.tendered ? Number(p.tendered) : null,
-      changeGiven: p.changeGiven ? Number(p.changeGiven) : null,
     })),
   };
 }
@@ -200,13 +152,14 @@ export class OrdersController {
     private readonly branchAccess: BranchAccessService,
     private readonly kotPrint: KotPrintService,
     private readonly verifactu: VerifactuService,
+    private readonly receiptEmails: ReceiptEmailService,
   ) {}
 
   @Auth('orders.create')
   @Get()
   async listOpen(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Query('tableId') tableId?: string,
   ) {
     await this.branchAccess.assertAccess(user.restaurantId, branchId);
@@ -217,7 +170,7 @@ export class OrdersController {
   @Get('manage')
   async listForManagement(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Query('tab') tab?: 'pending' | 'active' | 'history',
     @Query('channel') channel?: 'STAFF' | 'ONLINE',
     @Query('type') type?: string,
@@ -234,7 +187,7 @@ export class OrdersController {
   @Get(':id')
   async getOrder(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
   ) {
     await this.branchAccess.assertAccess(user.restaurantId, branchId);
@@ -246,7 +199,7 @@ export class OrdersController {
   @UsePipes(new ZodValidationPipe(createOrderSchema))
   async createOrder(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Body() body: unknown,
   ) {
     await this.branchAccess.assertAccess(user.restaurantId, branchId);
@@ -258,7 +211,7 @@ export class OrdersController {
   @UsePipes(new ZodValidationPipe(addOrderItemsSchema))
   async addItems(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
@@ -271,7 +224,7 @@ export class OrdersController {
   @Post(':id/accept')
   async accept(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
   ) {
     await this.branchAccess.assertAccess(user.restaurantId, branchId);
@@ -283,7 +236,7 @@ export class OrdersController {
   @UsePipes(new ZodValidationPipe(rejectOrderSchema))
   async reject(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
@@ -296,7 +249,7 @@ export class OrdersController {
   @Post(':id/cancel')
   async cancel(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
     @Body() body?: unknown,
   ) {
@@ -319,7 +272,7 @@ export class OrdersController {
   @UsePipes(new ZodValidationPipe(updateOrderSchema))
   async update(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
@@ -337,7 +290,7 @@ export class OrdersController {
   @UsePipes(new ZodValidationPipe(updateOrderItemSchema))
   async updateItem(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
     @Param('itemId') itemId: string,
     @Body() body: unknown,
@@ -357,7 +310,7 @@ export class OrdersController {
   @UsePipes(new ZodValidationPipe(removeOrderItemSchema))
   async removeItem(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
     @Param('itemId') itemId: string,
     @Body() body: unknown,
@@ -378,7 +331,7 @@ export class OrdersController {
   @Post(':id/discount-preview')
   async discountPreview(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
     @Body() body: { couponCode?: string },
   ) {
@@ -395,7 +348,7 @@ export class OrdersController {
   @UsePipes(new ZodValidationPipe(billPreviewSchema))
   async billPreview(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
@@ -410,7 +363,7 @@ export class OrdersController {
   @UsePipes(new ZodValidationPipe(checkoutSchema))
   async checkout(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
@@ -452,7 +405,7 @@ export class OrdersController {
   @Get(':id/receipt')
   async receipt(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
     @Query() query: Record<string, string>,
     @Res() res: Response,
@@ -492,11 +445,37 @@ export class OrdersController {
     res.type('html').send(html);
   }
 
+  // Digital receipt state for the order screen (address masked).
+  @Auth('bills.print')
+  @Get(':id/receipt-email')
+  async receiptEmailStatus(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
+    @Param('id') id: string,
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.receiptEmails.status(user.restaurantId, id);
+  }
+
+  // Resend the digital receipt to the address the guest gave (own permission,
+  // rate-limited). Explains itself when the template or feature is off.
+  @Auth('bills.resendReceipt')
+  @Post(':id/receipt-email/resend')
+  @HttpCode(200)
+  async resendReceiptEmail(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
+    @Param('id') id: string,
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.receiptEmails.resend(user.restaurantId, id, user.id, branchId);
+  }
+
   @Auth('orders.create')
   @Get(':id/kot')
   async kot(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
     @Res() res: Response,
   ) {
@@ -602,6 +581,37 @@ export class OrdersController {
     return { ok: true, profile };
   }
 
+  // Shelf / packaging / expiry labels (ZPL or TSPL) through the branch's
+  // printer transport. Golden-output tested only; not verified on hardware.
+  @Auth('bills.print')
+  @Post('labels/print')
+  async printLabels(
+    @CurrentUser() user: SessionUser,
+    @Body(new ZodValidationPipe(labelPrintSchema)) dto: LabelPrintDto,
+    @Query('branchId') branchId?: string,
+    @Query('via') via?: string,
+  ) {
+    const buffer = dto.language === 'TSPL' ? buildTspl(dto) : buildZpl(dto);
+    if (via === 'preview') {
+      return {
+        ok: true,
+        language: dto.language,
+        commands: buffer.toString('utf8'),
+      };
+    }
+    let target: BranchPrinterTarget = {
+      printerConnection: 'USB',
+      printerHost: null,
+      printerPort: 9100,
+    };
+    if (branchId) {
+      await this.branchAccess.assertAccess(user.restaurantId, branchId);
+      target = await this.ordersService.printerTarget(branchId);
+    }
+    await this.deliver(target, buffer);
+    return { ok: true, language: dto.language, labels: dto.labels.length };
+  }
+
   // Opens the cash drawer wired to the thermal printer ("No sale" / test).
   @Auth('bills.print')
   @Post('print/drawer')
@@ -632,7 +642,7 @@ export class OrdersController {
   @Post(':id/print/usb')
   async printUsb(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
     @Query('width') width?: string,
     @Query('drawer') drawer?: string,
@@ -696,7 +706,7 @@ export class OrdersController {
   @Post(':id/print/kot')
   async printKot(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
     @Query('reprint') reprint?: string,
     @Query('via') via?: string,
@@ -715,7 +725,7 @@ export class OrdersController {
   @Post(':id/print/kot/usb')
   async printKotUsb(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
     @Query('reprint') reprint?: string,
   ) {
@@ -756,7 +766,7 @@ export class OrdersController {
   @UsePipes(new ZodValidationPipe(refundSchema))
   async refund(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
@@ -769,7 +779,7 @@ export class OrdersController {
   @UsePipes(new ZodValidationPipe(deleteOrdersSchema))
   async deleteBulk(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Body() body: unknown,
   ) {
     await this.branchAccess.assertAccess(user.restaurantId, branchId);
@@ -790,7 +800,7 @@ export class OrdersController {
   @UsePipes(new ZodValidationPipe(mergeOrdersSchema))
   async merge(
     @CurrentUser() user: SessionUser,
-    @Query('branchId') branchId: string,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
