@@ -1883,6 +1883,8 @@
   "session.idle.signOutNow": "अभी साइन आउट करें",
   "session.idle.stay": "साइन इन रहें",
   "session.revokeAll": "सभी डिवाइस से लॉग आउट करें",
+  "account.menu": "खाता मेनू",
+  "account.menuFor": "{name} का खाता मेनू",
   "theme.toggle": "थीम बदलें",
   "session.revokeAllConfirm": "इस डिवाइस सहित हर डिवाइस से साइन आउट करें? हर डिवाइस को फिर से साइन इन करना होगा।",
   "session.revokeAllFailed": "अन्य डिवाइस से साइन आउट नहीं हो सका",

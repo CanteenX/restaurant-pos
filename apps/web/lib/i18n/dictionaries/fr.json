@@ -1898,6 +1898,8 @@
   "session.idle.signOutNow": "Se déconnecter maintenant",
   "session.idle.stay": "Rester connecté",
   "session.revokeAll": "Se déconnecter de tous les appareils",
+  "account.menu": "Menu du compte",
+  "account.menuFor": "Menu du compte de {name}",
   "theme.toggle": "Changer de thème",
   "session.revokeAllConfirm": "Se déconnecter sur tous les appareils, y compris celui-ci ? Chaque appareil devra se reconnecter.",
   "session.revokeAllFailed": "Impossible de déconnecter les autres appareils",
