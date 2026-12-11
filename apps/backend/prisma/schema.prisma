@@ -663,11 +663,49 @@ model Table {
   updatedAt DateTime @updatedAt
 
   requests TableRequest[]
+  qrGuestVisits QrGuestVisit[]
 
   @@unique([floorId, number])
   @@index([floorId])
   @@map("tables")
 }
+
+enum QrGuestVisitMode {
+  PRINTED
+  DISPLAY
+}
+
+// The partial one-live-visit index and deadline checks are in the migration.
+model QrGuestVisit {
+  id                String            @id @default(cuid())
+  tableId           String
+  table             Table             @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  mode              QrGuestVisitMode
+  createdAt         DateTime          @default(now())
+  idleExpiresAt     DateTime
+  absoluteExpiresAt DateTime
+  submitBy          DateTime?
+  firstSubmittedAt  DateTime?
+  approvalBy        DateTime?
+  endedAt           DateTime?
+  participants      QrGuestParticipant[]
+
+  @@index([tableId])
+  @@map("qr_guest_visits")
+}
+
+model QrGuestParticipant {
+  id               String       @id @default(cuid())
+  visitId          String
+  visit            QrGuestVisit @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  credentialDigest String       @unique @db.Char(64)
+  createdAt        DateTime     @default(now())
+  revokedAt        DateTime?
+
+  @@index([visitId])
+  @@map("qr_guest_participants")
+}
+
 
 // ---------------------------------------------------------------------------
 // Menu management
