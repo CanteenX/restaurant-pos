@@ -1,8 +1,11 @@
 'use client';
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { call, pagePath, useRequestScope, type Page } from './api';
 import { ticketPatch } from '@nventra/types/dist/control-ticket';
+import { FormField } from '@/components/form-field';
+import { Button } from '@/components/ui/button';
+import { NativeSelect } from '@/components/ui/native-select';
 
 type Scope = { businessId: string; outletId: string };
 type Choice = { id: string; displayName?: string; email?: string };
@@ -10,7 +13,6 @@ type Choice = { id: string; displayName?: string; email?: string };
 function DirectoryChoice({ label, empty, path, value, select }: {
   label: string; empty: string; path: string; value: string; select: (id: string) => void;
 }) {
-  const labelId = useId();
   const [page, setPage] = useState<Page<Choice>>();
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -36,16 +38,17 @@ function DirectoryChoice({ label, empty, path, value, select }: {
     } finally { if (!signal.aborted) setLoading(false); }
   }
 
-  return <div>
-    <label><span id={labelId}>{label}</span><select aria-labelledby={labelId}
+  return <div className="grid min-w-0 gap-2">
+    <FormField label={label}><NativeSelect
       value={value} disabled={!page} onChange={(event) => select(event.currentTarget.value)}>
       <option value="">{empty}</option>
       {page && value && !page.items.some((choice) => choice.id === value) &&
         <option value={value}>Current selection</option>}
       {page?.items.map((choice) => <option key={choice.id} value={choice.id}>{choice.displayName ?? choice.email}</option>)}
-    </select></label>
-    {page?.nextCursor && <button type="button" onClick={() => void more()} disabled={loading}>More choices for {label.toLowerCase()}</button>}
-    {failed && <small role="status">Could not load {label.toLowerCase()} choices.</small>}
+    </NativeSelect></FormField>
+    {page?.nextCursor && <Button variant="outline" onClick={() => void more()} disabled={loading}>More choices for {label.toLowerCase()}</Button>}
+    {failed && <small role="status" className="text-destructive">Could not load {label.toLowerCase()} choices.</small>}
+    {!failed && !page && <small className="text-muted-foreground">Loading {label.toLowerCase()} choices…</small>}
   </div>;
 }
 
@@ -82,19 +85,20 @@ export function TicketAssignment({ ticket, busy, directory, save }: {
     });
     if (result.success && (!requireConfirmation || confirmed)) save(result.data);
   }}>
-    <fieldset disabled={busy}>
-      <legend>Assignment</legend>
+    <fieldset disabled={busy} className="grid min-w-0 gap-3">
+      <legend className="mb-2 font-semibold">Assignment</legend>
       {directory && <BusinessOutletChoice scope={scope} change={(next) => {
         if (next.businessId !== scope.businessId) setConfirmed(false);
         setScope(next);
       }} />}
       <DirectoryChoice label="Ticket owner" path="tickets/eligible-owners" empty="Unassigned" value={ownerId} select={setOwnerId} />
-      {requireConfirmation && <label className="reply-acknowledgment">
-        <input type="checkbox" checked={confirmed} required onChange={(event) => setConfirmed(event.currentTarget.checked)} />
+      {requireConfirmation && <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox"
+          className="mt-0.5 size-4 min-h-0 shrink-0 p-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" checked={confirmed} required onChange={(event) => setConfirmed(event.currentTarget.checked)} />
         I verified that this email belongs to the selected business.
       </label>}
-      <button className="primary" type="submit" disabled={!(businessChanged || outletChanged || ownerChanged) ||
-        (requireConfirmation && !confirmed)}>Save assignment</button>
+      <Button className="justify-self-start" type="submit" disabled={!(businessChanged || outletChanged || ownerChanged) ||
+        (requireConfirmation && !confirmed)}>Save assignment</Button>
     </fieldset>
   </form>;
 }

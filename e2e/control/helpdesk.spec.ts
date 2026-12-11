@@ -78,4 +78,16 @@ test('read-only staff see ticket details while management actions stay unavailab
   expect((await page.request.patch(endpoint, { headers: { origin }, data: { status: 'closed', priority: 'normal' } })).status()).toBe(403);
   expect((await page.request.post(endpoint + '/notes', { headers: { origin },
     data: { requestKey: crypto.randomUUID(), text: 'Read-only note attempt' } })).status()).toBe(403);
+  const queue = page.getByRole('region', { name: 'Ticket queue' });
+  let requests = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'GET' && new URL(request.url()).pathname === prefix + '/tickets') requests++;
+  });
+  const search = page.getByLabel('Search loaded tickets', { exact: true });
+  await search.fill('unmatched subject');
+  await expect(queue.getByText('No tickets found.')).toBeVisible();
+  await expect(queue.getByRole('button', { name: /Printer support/ })).toHaveCount(0);
+  await search.fill('PRINTER');
+  await expect(queue.getByRole('button', { name: /Printer support/ })).toBeVisible();
+  expect(requests).toBe(0);
 });
