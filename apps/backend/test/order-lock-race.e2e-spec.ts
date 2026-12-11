@@ -1,0 +1,535 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any -- private service entry points are driven directly */
+// Writer races against the shared order lock (#391), on a REAL, migrated +
+// seeded Postgres. Every case parks the competing writers behind a holder
+// transaction, waits until PostgreSQL reports them queued, then releases and
+// asserts one serial outcome. No sleeps. Opt-in:
+//   ORDER_FLOW_E2E=1 CHECKOUT_RACE_E2E=1 DATABASE_URL=... JWT_SECRET=<16+ chars> \
+//     npx jest --config ./test/jest-e2e.json --runInBand order-lock-race
+import { ConflictException, INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { randomUUID } from 'crypto';
+import { AppModule } from './../src/app.module';
+import { PaymentGatewayService } from './../src/integration-hub/payments/payment-gateway.service';
+import { IntegrationsService } from './../src/integrations/integrations.service';
+import { DeliveryService } from './../src/modules/delivery/delivery.service';
+import { OrdersService } from './../src/modules/orders/orders.service';
+import { WaitlistService } from './../src/modules/waitlist/waitlist.service';
+import { PrismaService } from './../src/prisma/prisma.service';
+import {
+  HeldLocks,
+  holdLocks,
+  isDeadlock,
+  lockRows,
+  waitQueued,
+} from './lock-barrier';
+
+const run =
+  process.env.ORDER_FLOW_E2E && process.env.CHECKOUT_RACE_E2E === '1'
+    ? describe
+    : describe.skip;
+const BRANCH = 'demo-branch';
+const tag = randomUUID().slice(0, 6);
+const TEST_MS = 25_000;
+
+run('Order lock writer races (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  let orders: OrdersService;
+  let ownerId: string;
+  let restaurantId: string;
+  let plainItemId: string; // 100.00, no tax, untracked
+  let trackedItemId: string; // 100.00, deducts 1 unit of `ingredientId`
+  let ingredientId: string;
+  let floorId: string;
+
+  const takeaway = (menuItemId = plainItemId, quantity = 2, extra = {}) =>
+    orders.createOrder(BRANCH, ownerId, {
+      type: 'TAKEAWAY',
+      items: [{ menuItemId, quantity, modifierIds: [] }],
+      ...extra,
+    } as any);
+  const customer = (loyaltyPoints = 0) =>
+    prisma.customer.create({
+      data: { branchId: BRANCH, name: `Race ${tag}`, loyaltyPoints },
+    });
+
+  /**
+   * Holds `take`, starts each writer only after the previous one is queued
+   * (so PostgreSQL's FIFO lock queue fixes their order), releases, and
+   * returns every outcome.
+   */
+  async function raceBehind(
+    take: Parameters<typeof holdLocks>[1],
+    writers: (() => Promise<unknown>)[],
+  ) {
+    const held = await holdLocks(prisma, take);
+    const started: Promise<unknown>[] = [];
+    let queued = 0;
+    try {
+      for (const writer of writers) {
+        started.push(writer());
+        queued = await waitQueued(prisma, held.pid, started.length);
+        expect(queued).toBeGreaterThanOrEqual(started.length);
+      }
+    } finally {
+      await held.release();
+    }
+    return Promise.allSettled(started);
+  }
+  const statuses = (settled: PromiseSettledResult<unknown>[]) =>
+    settled.map((s) => s.status);
+  const reasons = (settled: PromiseSettledResult<unknown>[]) =>
+    settled.flatMap((s) => (s.status === 'rejected' ? [s.reason] : []));
+
+  beforeAll(async () => {
+    const mod = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+    app = mod.createNestApplication();
+    await app.init();
+    prisma = app.get(PrismaService);
+    orders = app.get(OrdersService);
+    ownerId = (
+      await prisma.user.findFirstOrThrow({
+        where: { email: 'owner@demo.local' },
+      })
+    ).id;
+    const branch = await prisma.branch.findUniqueOrThrow({
+      where: { id: BRANCH },
+    });
+    restaurantId = branch.restaurantId;
+    const category = await prisma.menuCategory.findFirstOrThrow({
+      where: { branchId: BRANCH },
+    });
+    floorId = (await prisma.floor.findFirstOrThrow({ where: { branchId: BRANCH } }))
+      .id;
+    ingredientId = (
+      await prisma.ingredient.create({
+        data: { branchId: BRANCH, name: `Race paneer ${tag}`, unit: 'PIECE' },
+      })
+    ).id;
+    plainItemId = (
+      await prisma.menuItem.create({
+        data: {
+          branchId: BRANCH,
+          categoryId: category.id,
+          name: `Race plain ${tag}`,
+          price: 100,
+        },
+      })
+    ).id;
+    trackedItemId = (
+      await prisma.menuItem.create({
+        data: {
+          branchId: BRANCH,
+          categoryId: category.id,
+          name: `Race tracked ${tag}`,
+          price: 100,
+          inventoryTracking: 'DIRECT',
+          stockIngredientId: ingredientId,
+          stockQuantityPerSale: 1,
+        },
+      })
+    ).id;
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  it(
+    'store-credit refund with returned stock and a checkout for the same customer never deadlock',
+    async () => {
+      const guest = await customer();
+      const paid = await takeaway(trackedItemId, 2, { customerId: guest.id });
+      await orders.checkout(BRANCH, paid.id, ownerId, {
+        payments: [{ method: 'CASH', amount: 200 }],
+      } as any);
+      const open = await takeaway(trackedItemId, 2, { customerId: guest.id });
+      const line = await prisma.orderItem.findFirstOrThrow({
+        where: { orderId: paid.id },
+      });
+
+      // Checkout queues on the ingredient first; the refund (which books
+      // store credit on the shared customer) queues behind it. Before the
+      // global rank, checkout then waited for the customer the refund held
+      // while the refund waited for the ingredient: 40P01.
+      const settled = await raceBehind(lockRows('ingredients', [ingredientId]), [
+        () =>
+          orders.checkout(BRANCH, open.id, ownerId, {
+            payments: [{ method: 'CASH', amount: 200 }],
+          } as any),
+        () =>
+          orders.refund(BRANCH, paid.id, ownerId, {
+            amount: 100,
+            reason: 'Returned one',
+            method: 'STORE_CREDIT',
+            returnedItems: [{ orderItemId: line.id, quantity: 1 }],
+          } as any),
+      ]);
+      expect(reasons(settled).filter(isDeadlock)).toEqual([]);
+      expect(statuses(settled)).toEqual(['fulfilled', 'fulfilled']);
+      const after = await prisma.customer.findUniqueOrThrow({
+        where: { id: guest.id },
+      });
+      expect(Number(after.walletBalance)).toBe(100);
+      expect(after.loyaltyPoints).toBe(4); // 2 per paid 200
+    },
+    TEST_MS,
+  );
+
+  describe('scheduled kitchen release', () => {
+    const scheduled = async () => {
+      const order = await takeaway(plainItemId, 1, {
+        scheduledFor: new Date(Date.now() + 3 * 3600_000).toISOString(),
+      });
+      expect(await prisma.kot.count({ where: { orderId: order.id } })).toBe(0);
+      await prisma.order.update({
+        where: { id: order.id },
+        data: { scheduledFor: new Date(Date.now() + 60_000) },
+      });
+      return order;
+    };
+
+    it(
+      'a double cron tick sends one set of tickets',
+      async () => {
+        const order = await scheduled();
+        await raceBehind(lockRows('orders', [order.id]), [
+          () => orders.releaseDueScheduledOrders(),
+          () => orders.releaseDueScheduledOrders(),
+        ]);
+        expect(await prisma.kot.count({ where: { orderId: order.id } })).toBe(
+          1,
+        );
+      },
+      TEST_MS,
+    );
+
+    it(
+      'a release queued behind a cancellation sends nothing to the kitchen',
+      async () => {
+        const order = await scheduled();
+        const settled = await raceBehind(lockRows('orders', [order.id]), [
+          () => orders.cancelOrder(BRANCH, order.id, ownerId, 'Guest called'),
+          () => orders.releaseDueScheduledOrders(),
+        ]);
+        expect(statuses(settled)).toEqual(['fulfilled', 'fulfilled']);
+        const after = await prisma.order.findUniqueOrThrow({
+          where: { id: order.id },
+        });
+        expect(after.status).toBe('CANCELLED');
+        expect(await prisma.kot.count({ where: { orderId: order.id } })).toBe(
+          0,
+        );
+      },
+      TEST_MS,
+    );
+  });
+
+  it(
+    'an integration points-redemption request cannot land after the first payment',
+    async () => {
+      const guest = await customer(500);
+      const order = await takeaway(plainItemId, 2, { customerId: guest.id });
+      const integrations = app.get(IntegrationsService) as any;
+      // The holder stands in for a committing first payment.
+      const settled = await raceBehind(
+        async (tx) => {
+          await lockRows('orders', [order.id])(tx);
+          await tx.payment.create({
+            data: {
+              orderId: order.id,
+              method: 'CASH',
+              amount: 50,
+              createdById: ownerId,
+            },
+          });
+        },
+        [
+          () =>
+            integrations.applyRewards(
+              { id: 'race', restaurantId, branchId: BRANCH, scopes: [] },
+              BRANCH,
+              order.id,
+              guest.id,
+              { redeemPoints: 10, items: [] },
+            ),
+        ],
+      );
+      expect(statuses(settled)).toEqual(['fulfilled']);
+      const after = await prisma.order.findUniqueOrThrow({
+        where: { id: order.id },
+      });
+      expect(after.requestedRedeemPoints).toBe(0);
+      expect((settled[0] as PromiseFulfilledResult<any>).value.redeem).toBe(
+        undefined,
+      );
+    },
+    TEST_MS,
+  );
+
+  it(
+    'one waitlist entry is seated once when two hosts seat it together',
+    async () => {
+      const waitlist = app.get(WaitlistService);
+      const table = await prisma.table.create({
+        data: { floorId, number: `W-${tag}`, capacity: 4 },
+      });
+      const entry = await prisma.waitlistEntry.create({
+        data: { branchId: BRANCH, customerName: 'Party', partySize: 2 },
+      });
+      const settled = await raceBehind(lockRows('tables', [table.id]), [
+        () => waitlist.seat(BRANCH, entry.id, table.id),
+        () => waitlist.seat(BRANCH, entry.id, table.id),
+      ]);
+      expect(statuses(settled).sort()).toEqual(['fulfilled', 'rejected']);
+      const after = await prisma.waitlistEntry.findUniqueOrThrow({
+        where: { id: entry.id },
+      });
+      expect(after.status).toBe('SEATED');
+    },
+    TEST_MS,
+  );
+
+  it(
+    'two delivery transitions from the same state cannot both apply',
+    async () => {
+      const delivery = app.get(DeliveryService);
+      const order = await takeaway();
+      await prisma.order.update({
+        where: { id: order.id },
+        data: {
+          type: 'DELIVERY',
+          deliveryStatus: 'ASSIGNED',
+          driverId: ownerId,
+        },
+      });
+      const settled = await raceBehind(lockRows('orders', [order.id]), [
+        () => delivery.setStatus(BRANCH, order.id, 'PICKED_UP'),
+        () => delivery.setStatus(BRANCH, order.id, 'UNASSIGNED'),
+      ]);
+      expect(statuses(settled)).toEqual(['fulfilled', 'rejected']);
+      const after = await prisma.order.findUniqueOrThrow({
+        where: { id: order.id },
+      });
+      expect(after.deliveryStatus).toBe('PICKED_UP');
+    },
+    TEST_MS,
+  );
+
+  describe('gateway settlement bookkeeping', () => {
+    const succeededAttempt = async (orderId: string, amount: number) =>
+      prisma.gatewayPayment.create({
+        data: {
+          restaurantId,
+          branchId: BRANCH,
+          orderId,
+          provider: 'razorpay',
+          method: 'UPI',
+          amount,
+          status: 'SUCCEEDED',
+          idempotencyKey: `race-${randomUUID()}`,
+          externalId: `pay_${randomUUID()}`,
+          createdById: ownerId,
+        },
+      });
+
+    /**
+     * Lets the gateway's own checkout call run (or fail), then grabs the
+     * order lock before the gateway writes its bookkeeping, so that write
+     * must queue on the shared lock.
+     */
+    function interceptSettlement(fail: boolean) {
+      let held!: (h: HeldLocks) => void;
+      const holder = new Promise<HeldLocks>((resolve) => {
+        held = resolve;
+      });
+      const original = orders.checkout.bind(orders);
+      const spy = jest
+        .spyOn(orders, 'checkout')
+        .mockImplementation(async (...args) => {
+          spy.mockRestore();
+          const result = fail
+            ? null
+            : await original(...(args as Parameters<typeof original>));
+          held(await holdLocks(prisma, lockRows('orders', [args[1]])));
+          if (fail) throw new ConflictException('Order closed meanwhile');
+          return result as any;
+        });
+      return holder;
+    }
+
+    it(
+      'links a settled payment under the order lock before a staff checkout continues',
+      async () => {
+        const order = await takeaway();
+        const attempt = await succeededAttempt(order.id, 80);
+        const gateway = app.get(PaymentGatewayService) as any;
+        const holder = interceptSettlement(false);
+        const settling: Promise<any> = gateway.settle(attempt);
+        const held = await holder;
+        let staff: Promise<unknown> | undefined;
+        try {
+          expect(await waitQueued(prisma, held.pid, 1)).toBe(1);
+          staff = orders.checkout(BRANCH, order.id, ownerId, {
+            requestId: randomUUID(),
+            payments: [{ method: 'CASH', amount: 120 }],
+          } as any);
+          expect(await waitQueued(prisma, held.pid, 2)).toBe(2);
+        } finally {
+          await held.release();
+        }
+        const [linked, paid] = await Promise.allSettled([settling, staff]);
+        expect([linked.status, paid.status]).toEqual(['fulfilled', 'fulfilled']);
+        const after = await prisma.order.findUniqueOrThrow({
+          where: { id: order.id },
+          include: { payments: true },
+        });
+        expect(after.status).toBe('PAID');
+        expect(
+          after.payments.map((p) => Number(p.amount)).sort((a, b) => a - b),
+        ).toEqual([80, 120]);
+        const row = await prisma.gatewayPayment.findUniqueOrThrow({
+          where: { id: attempt.id },
+        });
+        expect(row.paymentId).not.toBeNull();
+        expect(row.settlementError).toBeNull();
+      },
+      TEST_MS,
+    );
+
+    it(
+      'flags an unsettled capture under the order lock, so a queued staff checkout sees it',
+      async () => {
+        const order = await takeaway();
+        const attempt = await succeededAttempt(order.id, 80);
+        const gateway = app.get(PaymentGatewayService) as any;
+        const holder = interceptSettlement(true);
+        const settling: Promise<any> = gateway.settle(attempt);
+        const held = await holder;
+        let staff: Promise<unknown> | undefined;
+        try {
+          expect(await waitQueued(prisma, held.pid, 1)).toBe(1);
+          staff = orders.checkout(BRANCH, order.id, ownerId, {
+            requestId: randomUUID(),
+            payments: [{ method: 'CASH', amount: 200 }],
+          } as any);
+          expect(await waitQueued(prisma, held.pid, 2)).toBe(2);
+        } finally {
+          await held.release();
+        }
+        const [flagged, paid] = await Promise.allSettled([settling, staff]);
+        expect([flagged.status, paid.status]).toEqual(['fulfilled', 'rejected']);
+        const row = await prisma.gatewayPayment.findUniqueOrThrow({
+          where: { id: attempt.id },
+        });
+        expect(row.settlementError).toBe('Order closed meanwhile');
+        expect(await prisma.payment.count({ where: { orderId: order.id } })).toBe(
+          0,
+        );
+      },
+      TEST_MS,
+    );
+  });
+
+  describe('bill edits against a partial payment', () => {
+    it(
+      'adding items queued behind the first payment is refused',
+      async () => {
+        const order = await takeaway();
+        const settled = await raceBehind(lockRows('orders', [order.id]), [
+          () =>
+            orders.checkout(BRANCH, order.id, ownerId, {
+              allowPartial: true,
+              requestId: randomUUID(),
+              payments: [{ method: 'CARD', amount: 50 }],
+            } as any),
+          () =>
+            orders.addItems(BRANCH, order.id, [
+              { menuItemId: plainItemId, quantity: 1, modifierIds: [] },
+            ] as any),
+        ]);
+        expect(statuses(settled)).toEqual(['fulfilled', 'rejected']);
+        const items = await prisma.orderItem.findMany({
+          where: { orderId: order.id },
+        });
+        expect(items.map((i) => i.quantity)).toEqual([2]);
+      },
+      TEST_MS,
+    );
+
+    it(
+      'changing an item queued behind the first payment is refused',
+      async () => {
+        const order = await takeaway();
+        const line = await prisma.orderItem.findFirstOrThrow({
+          where: { orderId: order.id },
+        });
+        const settled = await raceBehind(lockRows('orders', [order.id]), [
+          () =>
+            orders.checkout(BRANCH, order.id, ownerId, {
+              allowPartial: true,
+              requestId: randomUUID(),
+              payments: [{ method: 'CARD', amount: 50 }],
+            } as any),
+          () =>
+            orders.updateOrderItem(BRANCH, order.id, line.id, ownerId, {
+              quantity: 5,
+            } as any),
+        ]);
+        expect(statuses(settled)).toEqual(['fulfilled', 'rejected']);
+        const after = await prisma.orderItem.findUniqueOrThrow({
+          where: { id: line.id },
+        });
+        expect(after.quantity).toBe(2);
+      },
+      TEST_MS,
+    );
+
+    it(
+      'a partial payment queued behind an item change charges against the new bill',
+      async () => {
+        const order = await takeaway();
+        const line = await prisma.orderItem.findFirstOrThrow({
+          where: { orderId: order.id },
+        });
+        const settled = await raceBehind(lockRows('orders', [order.id]), [
+          () =>
+            orders.updateOrderItem(BRANCH, order.id, line.id, ownerId, {
+              quantity: 1,
+            } as any),
+          () =>
+            orders.checkout(BRANCH, order.id, ownerId, {
+              allowPartial: true,
+              requestId: randomUUID(),
+              payments: [{ method: 'CARD', amount: 150 }],
+            } as any),
+        ]);
+        // The bill dropped to 100 first, so a 150 card payment is refused.
+        expect(statuses(settled)).toEqual(['fulfilled', 'rejected']);
+        expect(await prisma.payment.count({ where: { orderId: order.id } })).toBe(
+          0,
+        );
+      },
+      TEST_MS,
+    );
+  });
+
+  it(
+    'opposite-direction merges serialise: one wins, neither deadlocks',
+    async () => {
+      const a = await takeaway();
+      const b = await takeaway();
+      const settled = await raceBehind(lockRows('orders', [a.id, b.id]), [
+        () => orders.mergeOrders(BRANCH, a.id, b.id),
+        () => orders.mergeOrders(BRANCH, b.id, a.id),
+      ]);
+      expect(reasons(settled).filter(isDeadlock)).toEqual([]);
+      expect(statuses(settled)).toEqual(['fulfilled', 'rejected']);
+      const items = await prisma.orderItem.count({ where: { orderId: a.id } });
+      expect(items).toBe(2);
+    },
+    TEST_MS,
+  );
+});
