@@ -2,6 +2,23 @@
 
 Release notes for changes that affect existing installs. Newest first.
 
+## Single-writer database lock (#391, v1.2.0)
+
+**What changed.** The backend now holds a PostgreSQL advisory lock (`nventra.writer`, key `5336643887624466808`) on its own database connection for as long as it runs. Only one backend can write to a database: a second backend against the same database waits up to 60 s for the lock, logs which PostgreSQL pid holds it, then refuses to start (`Refusing to start: could not take the single-writer database lock …`, exit code 1) without serving or writing anything. If a running backend loses its lock connection (database restart, network drop, `pg_terminate_backend`), `/api/health` turns 503 and it exits at once so Docker restarts it; the restarted process must take the lock again before it serves.
+
+**What you need to do.**
+- Stock Compose, CasaOS and Debian installs: nothing. The in-app updater and `docker compose up -d` stop the old backend before starting the new one.
+- Never run two backends against one database (for example a second Compose project, or a manually started `node dist/src/main.js`, pointed at the same `DATABASE_URL`). From this version the second one will not start.
+- An external database must be reached directly. A transaction pooler (PgBouncer in transaction mode, Neon `-pooler` URLs) cannot hold a session lock; the backend refuses a pooler URL (`pgbouncer=true`, a `-pooler` host) and detects a shared pooled session, and refuses to start. **Use a direct connection: connection poolers are unsupported**, including ones the backend cannot recognise from the URL. Behind such a pooler, another client running `RESET ALL` on the shared server session can clear the writer lock's session token, so a second backend could briefly hold the lock too, until the first one's next heartbeat (about 5-14 s) stops it.
+- Settings: `NVENTRA_WRITER_LOCK_TIMEOUT_MS` (default `60000`, maximum `600000`) is the wait for the previous backend to stop. `NVENTRA_WRITER_LOCK=off` disables the lock (a warning is logged); use it only for development or tests.
+- The Render demo must be deployed manually and drain-first; see [DEPLOY-DEMO.md](DEPLOY-DEMO.md).
+
+**If the backend keeps restarting with the lock message.** Another backend is using the database. Find it with `SELECT pid, client_addr, backend_start FROM pg_stat_activity WHERE application_name = 'nventra-writer-lock'`, stop that backend (or its container), and the restarting one takes over within about a minute. Do not terminate the session of a backend that is still running unless you have stopped it: it would exit and restart. After a hard network failure PostgreSQL ends the stale lock session within about 30 s (`idle_session_timeout`).
+
+**In-app update failure.** If the new backend cannot take the lock, the updater sees it exit and rolls back to the previous version. Rolling back to v1.1.x starts the old backend, which takes no lock. A `rollback_failed` status after a v1.2.0-or-later rollback means a second writer still holds the lock; stop it as above, then start the backend.
+
+**Rollback to v1.1.x (accepted risk).** The v1.2.0 migrations are additive: `20261210102100_checkout_attempt_results` adds the `checkout_attempt_results` table, `20261211120000_gateway_payment_release` adds three nullable columns (`releasedAt`, `releasedById`, `releaseReason`) to `gateway_payments`, and `20261211180000_gateway_payment_resolution` adds the enum type `GatewayResolution` and seven nullable columns (`resolution`, `resolvedAt`, `resolvedById`, `resolutionReason`, `refundReference`, `capturedAmount`, `overpaidAmount`) to `gateway_payments`. v1.1.x ignores all three, so rolling back needs no database change and they can stay. After a rollback the checkout/bill concurrency races fixed in #391 and the multi-writer exposure return until you upgrade again. The owner accepted this on 11 Dec 2026. Keep the pre-upgrade backup as described below.
+
 ## Starting with published POS images
 
 Back up and follow the installation-specific instructions below before an

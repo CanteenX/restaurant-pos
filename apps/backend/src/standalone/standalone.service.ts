@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import type { SessionUser } from '@nventra/types';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -7,6 +7,11 @@ import {
   round2,
   toEffectiveInclusiveUnitPrice,
 } from '../modules/orders/pricing';
+import {
+  assertNoGatewayHold,
+  hasGatewayHold,
+} from '../modules/orders/gateway-hold';
+import { lockOrders } from '../modules/orders/order-lock';
 import { OrdersService } from '../modules/orders/orders.service';
 import type {
   OfflineSaleDto,
@@ -246,17 +251,7 @@ export class StandaloneService {
     } catch (err) {
       const reason =
         err instanceof Error ? err.message : 'Payment could not be recorded';
-      await this.prisma.order.updateMany({
-        where: { id: order.id, status: 'OPEN' },
-        data: {
-          status: 'CANCELLED',
-          cancelledAt: new Date(),
-          cancelReason: `Offline sale could not be settled: ${reason}`.slice(
-            0,
-            250,
-          ),
-        },
-      });
+      await this.cancelUnsettledSale(branchId, order.id, reason);
       throw new Error(reason);
     }
     const done = await this.prisma.order.findUniqueOrThrow({
@@ -271,6 +266,35 @@ export class StandaloneService {
     };
   }
 
+  /** Withdraws an offline sale whose payment could not be recorded. */
+  private async cancelUnsettledSale(
+    branchId: string,
+    orderId: string,
+    reason: string,
+  ): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await lockOrders(tx, branchId, orderId);
+      // Never withdraw a bill a gateway attempt still holds (#391).
+      if (await hasGatewayHold(tx, [orderId])) return;
+      await tx.order.updateMany({
+        where: {
+          id: orderId,
+          branchId,
+          status: 'OPEN',
+          payments: { none: {} },
+        },
+        data: {
+          status: 'CANCELLED',
+          cancelledAt: new Date(),
+          cancelReason: `Offline sale could not be settled: ${reason}`.slice(
+            0,
+            250,
+          ),
+        },
+      });
+    });
+  }
+
   /**
    * The customer paid the price on the phone's screen, not today's menu price,
    * so the order's lines are set to the prices they were actually charged.
@@ -280,49 +304,64 @@ export class StandaloneService {
     orderId: string,
     lines: { menuItemId: string; quantity: number; unitPrice: number }[],
   ) {
-    const branch = await this.prisma.branch.findUniqueOrThrow({
-      where: { id: branchId },
-      select: { taxMode: true },
-    });
-    const items = await this.prisma.orderItem.findMany({ where: { orderId } });
-    const priced = items.map((item) => {
-      const sold = lines.find((l) => l.menuItemId === item.menuItemId);
-      const raw = sold ? sold.unitPrice : Number(item.unitPriceSnapshot);
-      const rate = Number(item.taxRateSnapshot);
-      const effective = toEffectiveInclusiveUnitPrice(
-        raw,
-        rate,
-        branch.taxMode,
+    await this.prisma.$transaction(async (tx) => {
+      await lockOrders(tx, branchId, orderId);
+      const open = await tx.order.findFirst({
+        where: {
+          id: orderId,
+          branchId,
+          status: 'OPEN',
+          payments: { none: {} },
+        },
+        select: { id: true },
+      });
+      if (!open)
+        throw new ConflictException('The offline order is no longer editable');
+      await assertNoGatewayHold(tx, [orderId]);
+      const branch = await tx.branch.findUniqueOrThrow({
+        where: { id: branchId },
+        select: { taxMode: true },
+      });
+      const items = await tx.orderItem.findMany({ where: { orderId } });
+      const priced = items.map((item) => {
+        const sold = lines.find((l) => l.menuItemId === item.menuItemId);
+        const raw = sold ? sold.unitPrice : Number(item.unitPriceSnapshot);
+        const rate = Number(item.taxRateSnapshot);
+        const effective = toEffectiveInclusiveUnitPrice(
+          raw,
+          rate,
+          branch.taxMode,
+        );
+        return {
+          item,
+          raw,
+          line: priceLine({
+            quantity: item.quantity,
+            unitPriceInclusive: effective,
+            taxRatePercent: rate,
+          }),
+        };
+      });
+      const totals = computeOrderTotals(priced.map((p) => p.line));
+      await Promise.all(
+        priced.map((p) =>
+          tx.orderItem.update({
+            where: { id: p.item.id },
+            data: {
+              unitPriceSnapshot: round2(p.raw),
+              lineTotal: p.line.lineTotal,
+            },
+          }),
+        ),
       );
-      return {
-        item,
-        raw,
-        line: priceLine({
-          quantity: item.quantity,
-          unitPriceInclusive: effective,
-          taxRatePercent: rate,
-        }),
-      };
-    });
-    const totals = computeOrderTotals(priced.map((p) => p.line));
-    await this.prisma.$transaction([
-      ...priced.map((p) =>
-        this.prisma.orderItem.update({
-          where: { id: p.item.id },
-          data: {
-            unitPriceSnapshot: round2(p.raw),
-            lineTotal: p.line.lineTotal,
-          },
-        }),
-      ),
-      this.prisma.order.update({
+      await tx.order.update({
         where: { id: orderId },
         data: {
           subtotal: totals.subtotal,
           taxAmount: totals.taxAmount,
           totalAmount: totals.subtotal,
         },
-      }),
-    ]);
+      });
+    });
   }
 }

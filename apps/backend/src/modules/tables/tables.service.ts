@@ -14,6 +14,7 @@ import type {
   TableStatusDto,
   TableUpdateDto,
 } from '@nventra/types';
+import { lockTables } from '../orders/order-lock';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 
@@ -130,28 +131,33 @@ export class TablesService {
     status: TableStatusDto,
     assignedWaiterId?: string,
   ) {
-    await this.assertTableInBranch(branchId, id);
-    // A table with an unpaid bill cannot be marked free/reserved/cleaning by
-    // hand - that is how a live order ended up hidden behind an "Available"
-    // tile. Pay or cancel the bill first (both release the table themselves).
-    if (status !== 'OCCUPIED') {
-      const open = await this.prisma.order.findFirst({
-        where: { tableId: id, status: 'OPEN' },
-        select: { orderNumber: true },
+    const table = await this.prisma.$transaction(async (tx) => {
+      await lockTables(tx, [id], [branchId]);
+      const current = await tx.table.findFirst({
+        where: { id, floor: { branchId } },
+        select: { id: true },
       });
-      if (open) {
-        throw new ConflictException(
-          `This table has an open bill (#${open.orderNumber}) - pay or cancel it first`,
-        );
+      if (!current) throw new NotFoundException('Table not found');
+
+      if (status !== 'OCCUPIED') {
+        const open = await tx.order.findFirst({
+          where: { branchId, tableId: id, status: { in: ['OPEN', 'BILLED'] } },
+          select: { orderNumber: true },
+        });
+        if (open) {
+          throw new ConflictException(
+            `This table has an open bill (#${open.orderNumber}) - pay or cancel it first`,
+          );
+        }
       }
-    }
-    const table = await this.prisma.table.update({
-      where: { id },
-      data: {
-        status,
-        statusSince: new Date(),
-        ...(assignedWaiterId ? { assignedWaiterId } : {}),
-      },
+      return tx.table.update({
+        where: { id },
+        data: {
+          status,
+          statusSince: new Date(),
+          ...(assignedWaiterId ? { assignedWaiterId } : {}),
+        },
+      });
     });
     this.realtime.emitToBranch(branchId, 'table.updated', table);
     return table;

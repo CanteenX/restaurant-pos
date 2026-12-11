@@ -7,6 +7,7 @@ import type { Prisma, StockMovementType } from '@prisma/client';
 import type { StockAdjustmentDto } from '@nventra/types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { round3 } from '../../common/money';
+import { lockIngredients } from './ingredient-lock';
 import { converterFor, withConversions } from './unit-conversion.service';
 
 type Tx = Prisma.TransactionClient;
@@ -66,23 +67,17 @@ export class StockService {
       orderId?: string;
     },
   ): Promise<StockConsumptionPortion[]> {
+    // Row lock FIRST (#391): FIFO consumption reads the batches and the
+    // ingredient's currentStock, then writes all of them back from what it
+    // read. Taking the lock before any read serializes concurrent writers on
+    // the SAME ingredient (two sales, a sale and a waste log, a goods
+    // receipt), so the balance written back is never computed from a value
+    // another transaction has since changed.
+    await lockIngredients(tx, [ingredientId]);
     const ingredient = await tx.ingredient.findFirst({
       where: { id: ingredientId, branchId },
     });
     if (!ingredient) throw new NotFoundException('Ingredient not found');
-
-    // Row lock: FIFO batch consumption reads multiple StockBatch rows plus
-    // the Ingredient's own currentStock, then writes all of them based on
-    // what it read — unlike a single balance column, this can't be made
-    // safe with a guarded atomic decrement alone. Locking the ingredient
-    // row for the rest of this transaction serializes concurrent
-    // consumeStock calls for the SAME ingredient (e.g. two checkouts
-    // selling the same low-stock item at once), so the second call's reads
-    // above would otherwise be safe only by luck — without this lock they
-    // can both see the same pre-consumption batch quantities and each
-    // independently subtract from them, silently over-consuming stock
-    // beyond what was actually on hand.
-    await tx.$queryRaw`SELECT id FROM ingredients WHERE id = ${ingredientId} FOR UPDATE`;
 
     const batches = await tx.stockBatch.findMany({
       where: { branchId, ingredientId, quantityRemaining: { gt: 0 } },
@@ -182,7 +177,7 @@ export class StockService {
     quantity: number,
     opts: { userId: string; orderId: string; note?: string },
   ): Promise<number> {
-    await tx.$queryRaw`SELECT id FROM ingredients WHERE id = ${ingredientId} FOR UPDATE`;
+    await lockIngredients(tx, [ingredientId]);
     const ingredient = await tx.ingredient.findFirst({
       where: { id: ingredientId, branchId },
     });
@@ -265,6 +260,7 @@ export class StockService {
     dto: StockAdjustmentDto,
   ) {
     return this.prisma.$transaction(async (tx) => {
+      await lockIngredients(tx, [ingredientId]);
       const ingredient = await tx.ingredient.findFirst({
         where: { id: ingredientId, branchId },
         include: withConversions,

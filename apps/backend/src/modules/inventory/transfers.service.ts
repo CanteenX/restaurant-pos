@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { round3, round6 } from '../../common/money';
 import { StockService } from './stock.service';
@@ -64,6 +65,18 @@ export class TransfersService {
       throw new BadRequestException('Ingredient not found in this branch');
 
     return this.prisma.$transaction(async (tx) => {
+      // Lock both stock rows in ascending id before touching either, so two
+      // transfers in opposite directions cannot deadlock (#391 lock rank).
+      const existingDest = await tx.ingredient.findFirst({
+        where: { branchId: to.id, name: source.name },
+        select: { id: true },
+      });
+      const stockIds = [source.id, existingDest?.id]
+        .filter((id): id is string => !!id)
+        .sort();
+      await tx.$queryRaw`
+        SELECT id FROM ingredients WHERE id IN (${Prisma.join(stockIds)})
+        ORDER BY id FOR UPDATE`;
       const portions = await this.stock.consumeStock(
         tx,
         fromBranchId,

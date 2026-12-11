@@ -2,7 +2,7 @@ import { ReservationsService } from './reservations.service';
 
 const setup = () => {
   const tx = {
-    reservation: { create: jest.fn(), update: jest.fn() },
+    reservation: { create: jest.fn(), update: jest.fn(), findFirst: jest.fn() },
     table: { update: jest.fn() },
   };
   const prisma = {
@@ -67,10 +67,12 @@ describe('ReservationsService audit trail', () => {
   });
 
   it('records reservation.status_changed with before/after status', async () => {
-    const { tx, prisma, audit, svc } = setup();
-    prisma.reservation.findFirst.mockResolvedValue({
+    const { tx, audit, svc } = setup();
+    // updateStatus re-reads the reservation inside the table-locked transaction (#391).
+    tx.reservation.findFirst.mockResolvedValue({
       id: 'r1',
       status: 'PENDING',
+      tableId: null,
     });
     tx.reservation.update.mockResolvedValue({
       id: 'r1',

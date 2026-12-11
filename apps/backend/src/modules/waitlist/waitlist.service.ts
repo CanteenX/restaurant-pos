@@ -6,6 +6,7 @@ import {
 import type { CreateWaitlistEntryDto } from '@nventra/types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
+import { lockTables } from '../orders/order-lock';
 
 @Injectable()
 export class WaitlistService {
@@ -32,34 +33,37 @@ export class WaitlistService {
   }
 
   async seat(branchId: string, id: string, tableId: string) {
-    const entry = await this.prisma.waitlistEntry.findFirst({
-      where: { id, branchId },
-    });
-    if (!entry) throw new NotFoundException('Waitlist entry not found');
-    if (entry.status !== 'WAITING') {
-      throw new BadRequestException('Entry is not waiting');
-    }
-    // A client-supplied tableId from another branch/restaurant must never
-    // be trusted directly — without this check, this write would flip a
-    // foreign tenant's real table to OCCUPIED on their own live floor view.
-    const table = await this.prisma.table.findFirst({
-      where: { id: tableId, floor: { branchId } },
-      select: { id: true },
-    });
-    if (!table) {
-      throw new BadRequestException('Table is invalid for this branch');
-    }
-
     const updated = await this.prisma.$transaction(async (tx) => {
-      const result = await tx.waitlistEntry.update({
-        where: { id },
+      // Table rows rank first (see order-lock.ts); decide under that lock.
+      await lockTables(tx, [tableId], [branchId]);
+      // A client-supplied tableId from another branch/restaurant must never
+      // be trusted directly — without this check, this write would flip a
+      // foreign tenant's real table to OCCUPIED on their own live floor view.
+      const table = await tx.table.findFirst({
+        where: { id: tableId, floor: { branchId } },
+        select: { id: true },
+      });
+      if (!table) {
+        throw new BadRequestException('Table is invalid for this branch');
+      }
+      const entry = await tx.waitlistEntry.findFirst({
+        where: { id, branchId },
+        select: { id: true },
+      });
+      if (!entry) throw new NotFoundException('Waitlist entry not found');
+      // Compare-and-set: two hosts seating the same party seat it once.
+      const seated = await tx.waitlistEntry.updateMany({
+        where: { id, branchId, status: 'WAITING' },
         data: { status: 'SEATED', tableId, seatedAt: new Date() },
       });
+      if (seated.count === 0) {
+        throw new BadRequestException('Entry is not waiting');
+      }
       await tx.table.update({
         where: { id: tableId },
         data: { status: 'OCCUPIED', statusSince: new Date() },
       });
-      return result;
+      return tx.waitlistEntry.findUniqueOrThrow({ where: { id } });
     });
 
     this.realtime.emitToBranch(branchId, 'waitlist.updated', {

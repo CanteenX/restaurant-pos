@@ -175,12 +175,13 @@ export class MarketingService {
     subtotal: number,
     couponCode: string | undefined,
     now = new Date(),
+    db: Prisma.TransactionClient = this.prisma,
   ): Promise<CheckoutDiscount> {
     let best: CheckoutDiscount = { amount: 0 };
 
-    const tz = await this.time.tzForBranch(branchId);
+    const tz = await this.time.tzForBranch(branchId, db);
     const { day, minute } = localMinuteAndDay(now, tz);
-    const promos = await this.prisma.promotion.findMany({
+    const promos = await db.promotion.findMany({
       where: { branchId, isActive: true },
     });
     for (const p of promos) {
@@ -191,7 +192,7 @@ export class MarketingService {
     }
 
     if (couponCode) {
-      const coupon = await this.prisma.coupon.findUnique({
+      const coupon = await db.coupon.findUnique({
         where: {
           branchId_code: { branchId, code: couponCode.trim().toUpperCase() },
         },

@@ -22,6 +22,7 @@ import { lookupGiftCard } from "@/hooks/use-gift-cards";
 import { CancelOrderDialog, useCanCancelOrders } from "@/components/orders/cancel-order-dialog";
 import { EditBillDialog } from "@/components/orders/edit-bill-dialog";
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
+import { GatewayReview } from "@/components/pos/gateway-review";
 import {
   useBillPreview,
   useCheckoutOrder,
@@ -880,6 +881,7 @@ export function CheckoutPanel({
 
       {/* Pinned to the bottom of the scrolling panel on phones, so billing is always one tap away. */}
       <div className="sticky bottom-0 z-10 -mx-1 bg-card px-1 pb-1 pt-2 max-lg:border-t max-lg:border-border max-lg:shadow-[0_-8px_12px_-10px_rgba(0,0,0,0.25)]">
+        <GatewayReview branchId={branchId} orderId={order.id} />
         {hold.live && (
           <div className="mb-2 flex flex-col items-center gap-1 text-center" data-testid="gateway-qr-hold">
             <p id="manual-upi-held" className="text-xs text-muted-foreground" role="status">

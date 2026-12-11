@@ -161,11 +161,19 @@ export class MockPaymentGateway implements PaymentGatewayProvider {
     });
   }
 
-  /** Test hook: what the guest's bank/app would do. */
-  simulate(externalId: string, status: GatewayStatus): void {
+  /**
+   * Test hook: what the guest's bank/app would do. `amountMinor` sets what
+   * the provider reports as captured (e.g. a different amount).
+   */
+  simulate(
+    externalId: string,
+    status: GatewayStatus,
+    amountMinor?: number,
+  ): void {
     const p = this.payments.get(externalId);
     if (!p) throw new GatewayError('NOT_FOUND', 'No such payment', false);
     p.status = status;
+    if (amountMinor !== undefined) p.amountMinor = amountMinor;
   }
 
   verifyWebhook(

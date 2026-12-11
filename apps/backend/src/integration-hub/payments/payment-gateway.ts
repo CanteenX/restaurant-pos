@@ -100,6 +100,11 @@ export interface PaymentGateway {
     ctx: ProviderContext,
     input: CreatePaymentInput,
   ): Promise<CreatedPayment>;
+  recoverPayment?(
+    ctx: ProviderContext,
+    externalId: string,
+    expected: Pick<CreatePaymentInput, 'attemptId' | 'idempotencyKey'>,
+  ): Promise<PaymentStatusResult & { configuredAmountMinor: number }>;
   fetchStatus(
     ctx: ProviderContext,
     externalId: string,
@@ -202,6 +207,37 @@ export function gatewayQrPastClose(createdAt: Date, now = new Date()): boolean {
 /** The earliest `createdAt` of a QR that may still be payable at `now`. */
 export function gatewayQrOpenSince(now = new Date()): Date {
   return new Date(now.getTime() - QR_BOUND_MS);
+}
+
+/**
+ * Attempts that hold the bill: no further tender until they settle or are
+ * resolved. A staff release lifts the hold on a stuck attempt, but never on
+ * one the provider has confirmed captured (#391): that money is at the
+ * provider, so a late capture after a release blocks again until a manager
+ * records it on the bill or marks it refunded.
+ */
+export function unsettledGatewayReservation(): Prisma.GatewayPaymentWhereInput {
+  return {
+    paymentId: null,
+    // A person resolved it: recorded on the bill, or refunded at the provider.
+    resolvedAt: null,
+    OR: [
+      // Captured money holds the bill until it is settled or resolved.
+      { status: 'SUCCEEDED' },
+      {
+        releasedAt: null,
+        OR: [
+          { status: 'CREATED', externalId: null },
+          { settlementError: { not: null } },
+          {
+            status: { in: ['CREATED', 'PENDING'] },
+            settlementError: null,
+            createdAt: { gt: gatewayQrOpenSince() },
+          },
+        ],
+      },
+    ],
+  };
 }
 
 /**

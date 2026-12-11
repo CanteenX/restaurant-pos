@@ -6,6 +6,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockCustomers } from '../orders/order-lock';
 
 // Unambiguous characters only (no 0/O, 1/I): codes get read out and typed.
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -121,53 +122,20 @@ export class ReferralsService {
     ) {
       return no('You cannot use your own referral code');
     }
-    const existing = await this.prisma.referral.findUnique({
-      where: { referredId },
-    });
-    if (existing) return no('This customer was already referred');
-
-    // "New customer": nothing ordered yet apart from what is being placed now.
-    const prior = await this.prisma.order.count({
-      where: {
-        customerId: referredId,
-        status: { in: ['PAID', 'BILLED'] },
-      },
-    });
-    if (prior > 0) return no('Referral rewards are for new customers');
-
-    // Also not new if this same person already ordered under another branch's record.
-    if (referred.phone) {
-      const tail = digits(referred.phone).slice(-10);
-      if (tail.length >= 6) {
-        const others = await this.prisma.customer.findMany({
-          where: {
-            branch: { restaurantId },
-            id: { not: referred.id },
-            phone: { endsWith: tail },
-          },
-          select: { id: true },
-        });
-        if (others.length) {
-          const paid = await this.prisma.order.count({
-            where: {
-              customerId: { in: others.map((o) => o.id) },
-              status: 'PAID',
-            },
-          });
-          if (paid > 0) return no('Referral rewards are for new customers');
-        }
-      }
-    }
-
+    // Serialised with checkout (#391): the referred customer's row is locked
+    // before the "new customer" checks, so a first purchase being paid right
+    // now either committed before them (and is seen) or waits for this.
+    let refused: string | null;
     try {
-      await this.prisma.referral.create({
-        data: {
-          branchId: referred.branchId,
-          code,
+      refused = await this.prisma.$transaction(async (tx) => {
+        await lockCustomers(tx, [referredId]);
+        return this.refuseOrRecord(tx, {
+          restaurantId,
           referrerId: referrer.id,
-          referredId,
-          sharedItemId: sharedItemId?.slice(0, 64),
-        },
+          referred,
+          code,
+          sharedItemId,
+        });
       });
     } catch (e) {
       if (
@@ -178,7 +146,79 @@ export class ReferralsService {
       }
       throw e;
     }
+    if (refused) return no(refused);
     return { applied: true, referrerName: referrer.name };
+  }
+
+  /**
+   * The new-customer checks and the insert, run under the referred customer's
+   * row lock. Returns the refusal reason, or null once the referral is saved.
+   */
+  private async refuseOrRecord(
+    tx: Prisma.TransactionClient,
+    a: {
+      restaurantId: string;
+      referrerId: string;
+      referred: { id: string; branchId: string; phone: string | null };
+      code: string;
+      sharedItemId?: string;
+    },
+  ): Promise<string | null> {
+    const { referred } = a;
+    const existing = await tx.referral.findUnique({
+      where: { referredId: referred.id },
+    });
+    if (existing) return 'This customer was already referred';
+
+    // "New customer": nothing ordered yet apart from what is being placed now.
+    const prior = await tx.order.count({
+      where: {
+        customerId: referred.id,
+        status: { in: ['PAID', 'BILLED'] },
+      },
+    });
+    if (prior > 0) return 'Referral rewards are for new customers';
+    if (await this.paidUnderAnotherRecord(tx, a.restaurantId, referred)) {
+      return 'Referral rewards are for new customers';
+    }
+
+    await tx.referral.create({
+      data: {
+        branchId: referred.branchId,
+        code: a.code,
+        referrerId: a.referrerId,
+        referredId: referred.id,
+        sharedItemId: a.sharedItemId?.slice(0, 64),
+      },
+    });
+    return null;
+  }
+
+  /** Not new if this same person already ordered under another branch's record. */
+  private async paidUnderAnotherRecord(
+    tx: Prisma.TransactionClient,
+    restaurantId: string,
+    referred: { id: string; phone: string | null },
+  ): Promise<boolean> {
+    if (!referred.phone) return false;
+    const tail = digits(referred.phone).slice(-10);
+    if (tail.length < 6) return false;
+    const others = await tx.customer.findMany({
+      where: {
+        branch: { restaurantId },
+        id: { not: referred.id },
+        phone: { endsWith: tail },
+      },
+      select: { id: true },
+    });
+    if (!others.length) return false;
+    const paid = await tx.order.count({
+      where: {
+        customerId: { in: others.map((o) => o.id) },
+        status: 'PAID',
+      },
+    });
+    return paid > 0;
   }
 
   /**

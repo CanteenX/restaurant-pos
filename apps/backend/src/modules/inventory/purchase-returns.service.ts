@@ -8,6 +8,7 @@ import type { PurchaseReturnDto } from '@nventra/types';
 import { AuditService } from '../../audit/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { round2, round3, round6 } from '../../common/money';
+import { lockIngredients } from './ingredient-lock';
 
 type Tx = Prisma.TransactionClient;
 
@@ -93,12 +94,10 @@ export class PurchaseReturnsService {
     const requested = this.requestedByItem(grn, dto);
 
     const result = await this.prisma.$transaction(async (tx) => {
-      const ingredientIds = [
-        ...new Set([...requested.keys()].map((i) => i.ingredientId)),
-      ].sort();
-      for (const id of ingredientIds) {
-        await tx.$queryRaw`SELECT id FROM ingredients WHERE id = ${id} FOR UPDATE`;
-      }
+      await lockIngredients(
+        tx,
+        [...requested.keys()].map((i) => i.ingredientId),
+      );
       const lines = await this.validateLines(tx, requested);
       const totalAmount = round2(lines.reduce((s, l) => s + l.lineTotal, 0));
       const count = await tx.purchaseReturn.count({ where: { branchId } });

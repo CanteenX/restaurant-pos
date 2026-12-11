@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -12,6 +13,7 @@ import { AuditService } from '../../audit/audit.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
+import { lockTables } from '../orders/order-lock';
 import { WebhooksService } from '../webhooks/webhooks.service';
 
 export interface CreateReservationOptions {
@@ -58,19 +60,6 @@ export class ReservationsService {
     dto: CreateReservationDto,
     options: CreateReservationOptions = {},
   ) {
-    // A client-supplied tableId from another branch/restaurant must never
-    // be trusted directly — without this check, this write would flip a
-    // foreign tenant's real table to RESERVED on their own live floor view.
-    if (dto.tableId) {
-      const table = await this.prisma.table.findFirst({
-        where: { id: dto.tableId, floor: { branchId } },
-        select: { id: true },
-      });
-      if (!table) {
-        throw new BadRequestException('Table is invalid for this branch');
-      }
-    }
-
     if (options.fromWebsite) {
       await this.assertWithinOnlineBookingCapacity(branchId, dto.guestCount);
     }
@@ -87,6 +76,16 @@ export class ReservationsService {
       : false;
 
     const created = await this.prisma.$transaction(async (tx) => {
+      if (dto.tableId) {
+        await lockTables(tx, [dto.tableId], [branchId]);
+        const table = await tx.table.findFirst({
+          where: { id: dto.tableId, floor: { branchId } },
+          select: { id: true },
+        });
+        if (!table) {
+          throw new BadRequestException('Table is invalid for this branch');
+        }
+      }
       const reservation = await tx.reservation.create({
         data: {
           ...dto,
@@ -97,7 +96,11 @@ export class ReservationsService {
       });
       // Holding a table for a reservation marks it RESERVED on the floor
       // view immediately, not just when the guest physically arrives.
-      if (reservation.tableId) {
+      const liveOrder = reservation.tableId && await tx.order.findFirst({
+        where: { branchId, tableId: reservation.tableId, status: { in: ['OPEN', 'BILLED'] } },
+        select: { id: true },
+      });
+      if (reservation.tableId && !liveOrder) {
         await tx.table.update({
           where: { id: reservation.tableId },
           data: { status: 'RESERVED', statusSince: new Date() },
@@ -202,12 +205,18 @@ export class ReservationsService {
     status: ReservationStatusDto,
     userId?: string,
   ) {
-    const reservation = await this.prisma.reservation.findFirst({
-      where: { id, branchId },
-    });
-    if (!reservation) throw new NotFoundException('Reservation not found');
-
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const { updated, previousStatus } = await this.prisma.$transaction(async (tx) => {
+      const initial = await tx.reservation.findFirst({
+        where: { id, branchId },
+        select: { tableId: true },
+      });
+      if (!initial) throw new NotFoundException('Reservation not found');
+      if (initial.tableId) await lockTables(tx, [initial.tableId], [branchId]);
+      const reservation = await tx.reservation.findFirst({ where: { id, branchId } });
+      if (!reservation) throw new NotFoundException('Reservation not found');
+      if (reservation.tableId !== initial.tableId) {
+        throw new ConflictException('Reservation table changed. Refresh before retrying.');
+      }
       const result = await tx.reservation.update({
         where: { id },
         data: { status },
@@ -229,14 +238,20 @@ export class ReservationsService {
           status === 'CANCELLED' ||
           status === 'NO_SHOW'
         ) {
-          await tx.table.update({
-            where: { id: result.tableId },
-            data: { status: 'AVAILABLE', statusSince: new Date() },
+          const liveOrder = await tx.order.findFirst({
+            where: { branchId, tableId: result.tableId, status: { in: ['OPEN', 'BILLED'] } },
+            select: { id: true },
           });
+          if (!liveOrder) {
+            await tx.table.update({
+              where: { id: result.tableId },
+              data: { status: 'AVAILABLE', statusSince: new Date() },
+            });
+          }
         }
       }
 
-      return result;
+      return { updated: result, previousStatus: reservation.status };
     });
 
     await this.audit.record({
@@ -244,7 +259,7 @@ export class ReservationsService {
       action: 'reservation.status_changed',
       entity: 'Reservation',
       entityId: id,
-      metadata: { branchId, from: reservation.status, to: status },
+      metadata: { branchId, from: previousStatus, to: status },
     });
 
     this.realtime.emitToBranch(branchId, 'reservation.updated', {
