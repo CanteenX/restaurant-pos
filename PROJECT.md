@@ -118,3 +118,14 @@ looks stale, trust `git log` and `ROADMAP.md`'s checkboxes over prose here.
 2. Check `ROADMAP.md` checkboxes for what's actually done vs. planned.
 3. Check `git log` — this doc is updated per-session but git is the ground
    truth for what code exists.
+
+## Control Center deploy path (claude/control-deploy-path)
+
+Control is vendor-side and never ships with the POS. `deploy/control/` has its
+own compose project (postgres16, one-shot role bootstrap + migrate, API, web,
+optional Caddy `tls`, `ops` provisioning and held `mail` profiles), env
+template, `audit-checkpoint.sh`; Dockerfiles at `apps/control-api/Dockerfile`
+and `apps/control/Dockerfile`; runbook `docs/CONTROL-DEPLOY.md`. Proven locally
+(build, up, health, throwaway owner provisioning, backup/restore, TLS) and torn
+down; nothing deployed. Owner decisions pending: host, domain/HTTPS path,
+off-host backup target, mail go-live.
