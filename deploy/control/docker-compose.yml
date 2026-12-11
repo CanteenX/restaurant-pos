@@ -28,6 +28,7 @@ services:
       POSTGRES_DB: control
     # Never published: only the compose network reaches it.
     expose: ["5432"]
+    security_opt: ["no-new-privileges:true"]
     volumes:
       - control_pg_data:/var/lib/postgresql/data
     healthcheck:
@@ -79,11 +80,12 @@ services:
       CONTROL_STAFF_INVITE_MAIL_ENABLED: ${CONTROL_STAFF_INVITE_MAIL_ENABLED:-false}
       CONTROL_GMAIL_USER: ${CONTROL_GMAIL_USER:-}
       CONTROL_GMAIL_APP_PASSWORD: ${CONTROL_GMAIL_APP_PASSWORD:-}
-    # The web container joins this network namespace (see control-web), so the
-    # one published port is the web UI; the API is reached through its /api
-    # rewrite and is never published on the host.
-    ports:
-      - "${CONTROL_BIND:-127.0.0.1}:${CONTROL_WEB_PORT:-3802}:3002"
+      # Peers allowed to set X-Forwarded-For: the private compose network, where
+      # only control-web (and caddy) can reach this unpublished API. Per-client
+      # rate limits then key on the real client, not the proxy.
+      CONTROL_TRUSTED_PROXIES: ${CONTROL_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+    # Never published: control-web reaches it as http://control-api:4002 over
+    # the private compose network and proxies /api/control/v1 to it.
     volumes:
       - control_downloads:/downloads:ro
     <<: *hardening
@@ -98,12 +100,14 @@ services:
       context: ../..
       dockerfile: apps/control/Dockerfile
       args:
-        CONTROL_API_ORIGIN: http://127.0.0.1:4002
+        CONTROL_API_ORIGIN: http://control-api:4002
     image: nventra-control-web:${CONTROL_VERSION:-dev}
     restart: unless-stopped
-    # next.config.mjs only allows http to a loopback API, so share the API's
-    # network namespace instead of weakening that check.
-    network_mode: "service:control-api"
+    # The one published port is the web UI. It reaches the API by service name
+    # over the compose network, so an API restart (new IP) never strands it:
+    # Docker DNS resolves control-api again on the next request.
+    ports:
+      - "${CONTROL_BIND:-127.0.0.1}:${CONTROL_WEB_PORT:-3802}:3002"
     environment:
       CONTROL_WEB_PORT: "3002"
     <<: *hardening
@@ -122,7 +126,17 @@ services:
     restart: unless-stopped
     environment:
       CONTROL_HOSTNAME: ${CONTROL_HOSTNAME:-localhost}
-      CONTROL_CADDY_TLS: ${CONTROL_CADDY_TLS:-tls internal}
+      # No colon: an EMPTY CONTROL_CADDY_TLS (public hostname, Let's Encrypt)
+      # must stay empty; only an UNSET variable falls back to the local CA.
+      CONTROL_CADDY_TLS: ${CONTROL_CADDY_TLS-tls internal}
+      # Empty by default: no HSTS on a local-CA localhost (it would pin every
+      # localhost port in the browser). Set it for a public hostname.
+      CONTROL_CADDY_HSTS: ${CONTROL_CADDY_HSTS-}
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    read_only: true
+    tmpfs: [/tmp]
     ports:
       - "${CONTROL_TLS_BIND:-127.0.0.1}:${CONTROL_TLS_PORT:-4843}:443"
     volumes:
@@ -130,8 +144,25 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      control-api:
+      control-web:
         condition: service_healthy
+
+  # Owner-run audit checkpoint export/verify (audit-checkpoint.sh). Runs as the
+  # read-only control_api login and RECOMPUTES the hash chain; no owner password.
+  control-audit:
+    profiles: ["ops"]
+    image: nventra-control-api:${CONTROL_VERSION:-dev}
+    restart: "no"
+    entrypoint: ["node", "dist/audit/verify-checkpoint.js"]
+    command: []
+    stdin_open: true
+    environment:
+      CONTROL_DATABASE_URL: postgresql://control_api:${CONTROL_RUNTIME_PASSWORD}@postgres:5432/control?schema=control
+    <<: *hardening
+    read_only: true
+    depends_on:
+      control-migrate:
+        condition: service_completed_successfully
 
   # Owner-run staff provisioning (operator/README.md). Stdin only, no TTY:
   #   printf '%s' "$JSON" | docker compose --profile ops run --rm -T control-provision

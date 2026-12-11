@@ -22,16 +22,31 @@ set -eu
 : "${PGHOST:?}" "${PGDATABASE:?}" "${CONTROL_ADMIN_USER:?}" "${CONTROL_ADMIN_PASSWORD:?}"
 : "${CONTROL_OWNER_PASSWORD:?}" "${CONTROL_RUNTIME_PASSWORD:?}" "${CONTROL_PORTAL_PASSWORD:?}"
 : "${CONTROL_OPERATOR_PASSWORD:?}" "${CONTROL_MAIL_PASSWORD:?}"
+
+# These five are embedded in connection URLs unescaped (docker-compose.yml),
+# so they must be hex. Fail before touching the database; never print them.
+for name in CONTROL_OWNER_PASSWORD CONTROL_RUNTIME_PASSWORD CONTROL_PORTAL_PASSWORD \
+            CONTROL_OPERATOR_PASSWORD CONTROL_MAIL_PASSWORD; do
+  eval "value=\${$name}"
+  case "$value" in
+    ''|*[!0-9a-f]*) echo "bootstrap: $name must be lowercase hex (openssl rand -hex 24)" >&2; exit 1 ;;
+  esac
+done
 PGPORT="${PGPORT:-5432}"
 OPERATOR_DIR="${CONTROL_OPERATOR_DIR:-/repo/apps/control-api/operator}"
 
 echo "bootstrap: creating roles"
 # Passwords are passed as psql variables and quoted with format(%L); they never
 # appear in the process list or in a shell-built SQL string.
+# \getenv reads them from psql's own environment, never from argv, so they are
+# not visible in /proc/<pid>/cmdline or `ps`.
 PGUSER="$CONTROL_ADMIN_USER" PGPASSWORD="$CONTROL_ADMIN_PASSWORD" psql -X -q -v ON_ERROR_STOP=1 \
-  -v owner_pw="$CONTROL_OWNER_PASSWORD" -v api_pw="$CONTROL_RUNTIME_PASSWORD" \
-  -v portal_pw="$CONTROL_PORTAL_PASSWORD" -v operator_pw="$CONTROL_OPERATOR_PASSWORD" \
-  -v mail_pw="$CONTROL_MAIL_PASSWORD" -v dbname="$PGDATABASE" <<'SQL'
+  -v dbname="$PGDATABASE" <<'SQL'
+\getenv owner_pw CONTROL_OWNER_PASSWORD
+\getenv api_pw CONTROL_RUNTIME_PASSWORD
+\getenv portal_pw CONTROL_PORTAL_PASSWORD
+\getenv operator_pw CONTROL_OPERATOR_PASSWORD
+\getenv mail_pw CONTROL_MAIL_PASSWORD
 SELECT format('CREATE ROLE %I NOLOGIN', g) FROM unnest(ARRAY['control_runtime','control_portal_runtime',
   'control_staff_operator','control_mail_worker']) g
   WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = g) \gexec
@@ -39,6 +54,11 @@ SELECT format('CREATE ROLE %I NOLOGIN', g) FROM unnest(ARRAY['control_runtime','
 SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS', r)
   FROM unnest(ARRAY['control_owner','control_api','control_portal','control_operator','control_mail']) r
   WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) \gexec
+
+-- Re-assert the attributes every run so drift (a reused cluster, a manual
+-- ALTER) cannot leave a login with extra power.
+SELECT format('ALTER ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS', r)
+  FROM unnest(ARRAY['control_owner','control_api','control_portal','control_operator','control_mail']) r \gexec
 
 SELECT format('ALTER ROLE %I PASSWORD %L', r, p)
   FROM (VALUES ('control_owner', :'owner_pw'), ('control_api', :'api_pw'), ('control_portal', :'portal_pw'),

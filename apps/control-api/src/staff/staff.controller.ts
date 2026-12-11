@@ -4,6 +4,7 @@ import { ArgumentsHost, BadRequestException, Body, Catch, Controller, Delete, Ge
 import type { ExceptionFilter } from '@nestjs/common';
 import { controlChallengeSchema, controlFactorSchema, controlStaffPage, controlStaffGrants, controlStaffId, controlEmptyBody,
   controlRoleCreate, controlRoleUpdate, controlStaffInvite, controlStaffInviteAcceptance, controlStaffRoleAssignment } from '@nventra/types';
+import { clientAddress } from '../client-address.js';
 import { StaffAuth } from './staff-auth.js';
 
 const cookieName = '__Host-control_staff';
@@ -32,14 +33,14 @@ export class StaffController {
   challenge(@Body() body: unknown, @Req() req: IncomingMessage) {
     const parsed = controlChallengeSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException();
-    return this.auth.challenge(parsed.data.email, parsed.data.password, req.socket.remoteAddress ?? 'unknown', parsed.data.enrollmentProof);
+    return this.auth.challenge(parsed.data.email, parsed.data.password, clientAddress(req), parsed.data.enrollmentProof);
   }
 
   private async complete(body: unknown, req: IncomingMessage, res: ServerResponse, enrollment: boolean) {
     const parsed = controlFactorSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException();
     const { session, recoveryCodes } = await this.auth.factor(parsed.data.challenge, parsed.data.code,
-      req.socket.remoteAddress ?? 'unknown', enrollment);
+      clientAddress(req), enrollment);
     res.setHeader('Set-Cookie', `${cookieName}=${session}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800`);
     return recoveryCodes ? { recoveryCodes } : { verified: true };
   }
@@ -89,7 +90,7 @@ export class StaffController {
   acceptInvite(@Req() req: IncomingMessage, @Body() body: unknown) {
     const dto = controlStaffInviteAcceptance.safeParse(body);
     if (!dto.success) throw new BadRequestException();
-    return this.auth.acceptInvite(dto.data.token, dto.data.password, req.socket.remoteAddress ?? 'unknown', dto.data.name);
+    return this.auth.acceptInvite(dto.data.token, dto.data.password, clientAddress(req), dto.data.name);
   }
 
   private setEnabled(req: IncomingMessage, id: string, body: unknown, enabled: boolean) {
