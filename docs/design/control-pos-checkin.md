@@ -1,6 +1,6 @@
 # Design: opt-in POS check-in to Nventra Control
 
-Status: **DRAFT, revised after the independent security review (11 Dec 2026). Awaiting owner approval.** No feature code is written until the owner approves.
+Status: **DRAFT, revised after the independent security review and updated with the owner's answers to Q1-Q11 (11 Dec 2026). Awaiting owner approval.** No feature code is written until the owner approves.
 Author: Claude, 11 Dec 2026. Base: `origin/staging` 3e0efd7. §14 maps each review finding to the change made for it.
 
 ## 1. Decision and scope
@@ -27,7 +27,7 @@ The 18 Nov check-in (#270) was retired because it belonged to signed licences an
 
 - Remote actions of any kind, including triggering updates.
 - Pushing messages to the POS.
-- Customer-portal fleet view (open question Q6).
+- Customer-portal fleet view (owner answered Q6: staff only).
 - Automatic "latest release" discovery by Control (Phase 2 candidate).
 - Any data from inside the restaurant's business.
 - Everything in §15 *Deferred after pilot*.
@@ -103,7 +103,7 @@ The body is one JSON object, validated by a shared **strict** Zod schema in `pac
 
 The only link to a business is the enrolment, held on the Control side.
 
-Control necessarily sees the source IP at the TCP level. The ingest application never stores it and never logs it (§5.5). The tunnel or reverse proxy in front of ingest (Q5) also sees it, and that is named in the privacy notice (§12).
+Control necessarily sees the source IP at the TCP level. The ingest application never stores it and never logs it (§5.5). Render, which hosts the ingest process and terminates TLS (Q5, answered), also sees it and the request bodies, and that is named in the privacy notice (§12).
 
 ## 4. Enrolment and pairing (no licence)
 
@@ -116,7 +116,7 @@ Control necessarily sees the source IP at the TCP level. The ingest application 
 2. **The owner pairs the POS.** A user allowed to pair (§7 *Permission*) opens *Settings → Nventra Control*. The page shows:
    - the fixed Control URL (read-only),
    - the exact preview of the payload (§7),
-   - a consent checkbox stating what is sent, and that the hosting tunnel or proxy can see the connection (§12).
+   - a consent checkbox stating what is sent, and that the hosting provider (Render) terminates TLS and can see the source IP and request contents (§12).
 
    The owner enters the code and clicks *Pair*.
 3. **The POS sends the request.** The POS generates an **Ed25519 key pair** (`crypto.generateKeyPairSync('ed25519')`) and POSTs `/fleet/v1/enrol` with `{code, publicKey, payload}`. `payload` has the same shape as a check-in, minus `installId` and `seq`.
@@ -186,7 +186,7 @@ The signed message is:
 
 `installId` and `seq` are repeated inside the body, and Control requires the two copies to match. The path is signed, so a check-in cannot be replayed as an unenrol.
 
-- **HTTPS only.** The URL comes from env or the build (default: Nventra's ingest host) and is **not settable from the UI**, which prevents SSRF towards the LAN and silent redirection by a settings-level user. The POS refuses any non-`https:` URL. The exception is `NVENTRA_CONTROL_ALLOW_INSECURE_LOCALHOST=1` for `localhost`, which is only allowed when `NODE_ENV=test`.
+- **HTTPS only.** The URL comes from env or the build (default: Nventra's ingest URL, built in per Q9; `CONTROL_CHECKIN_URL` overrides it, and setting it blank turns check-in off) and is **not settable from the UI**, which prevents SSRF towards the LAN and silent redirection by a settings-level user. The POS refuses any non-`https:` URL. The exception is `NVENTRA_CONTROL_ALLOW_INSECURE_LOCALHOST=1` for `localhost`, which is only allowed when `NODE_ENV=test`.
 - **TLS.** Node's default CA verification, no custom CA option and `redirect: 'error'`.
 - **Limits.** 10 s timeout. The POS reads at most 4 KiB of response.
 - **No clock.** Nothing in the request carries the POS clock, and acceptance never depends on time.
@@ -214,8 +214,8 @@ The POS **never shows or acts on server-provided text** and ignores unknown fiel
 ### 5.3 Public exposure of Control
 
 - **Today.** Control's staff API is meant for private access.
-- **Separate process.** Ingest therefore runs as a **separate process**, `apps/control-api/src/ingest-main.ts`. It has its own port (`CONTROL_INGEST_PORT`), its own DB login (role `control_fleet_ingest`), only the fleet ingest controller, no cookies and no staff or portal routes.
-- **Public path.** Only `/fleet/v1/*` on that process is published through the reviewed TLS endpoint. The staff API stays private.
+- **Separate process, hosted on Render (Q5, answered 11 Dec).** Ingest runs as a **third process inside the combined Render Control service**, next to the staff API and the Control web app, started by the `deploy/control` supervisor (`supervisor.mjs`, PR #440). It is still a **separate process**, `apps/control-api/src/ingest-main.ts`, and keeps its own port (`CONTROL_INGEST_PORT`), its own DB login (role `control_fleet_ingest`), only the fleet ingest controller, no cookies and no staff or portal routes.
+- **Public path.** Only `/fleet/v1/*` on that process is published through Render's public TLS endpoint, and Render terminates TLS (so Render sees source IPs and request bodies; see §12). The staff API stays private.
 - **Failure isolation.** If ingest is attacked or down, staff Control keeps working, and so does every POS.
 - **Parsing.** Content-Type must be JSON. The body is capped at 4 KiB before parsing, and parse errors return a bare 400 with no echoed text. Validation is strict Zod. Signatures are verified before any DB read or write.
 - **Logging.** The ingest Nest logger and HTTP layer never log `req.ip`, forwarded headers or bodies. A test asserts this.
@@ -250,7 +250,7 @@ Memory is bounded: per-install buckets exist only for verified ids, the global b
 - **Latest snapshot.** Control keeps the latest snapshot per install, as typed columns (not jsonb), for as long as the install row exists. `last_seen_at` is **truncated to the hour**.
 - **Request record (minimal history).** `fleet_request_seen(install_id, seq, body_sha256, received_on date)` exists only for replay detection (§5.1). It stores **no telemetry** and only the **day** a request arrived. Proposed retention is **90 days**, purged by a daily job (Q4). There is no telemetry history table in the pilot (§15).
 - **Revoked installs.** The snapshot and request records are deleted **180 days** after revocation. The install row and its audit events remain, because the audit is append-only. Both durations are owner question Q4.
-- **IP addresses** are kept only as HMAC-hashed keys in the in-memory per-peer bucket, and only when a trusted proxy is configured. They are never written to the DB or to application logs. The tunnel or proxy in front of ingest sees them and the request bodies (§12).
+- **IP addresses** are kept only as HMAC-hashed keys in the in-memory per-peer bucket, and only when a trusted proxy is configured. They are never written to the DB or to application logs. Render, which hosts ingest and terminates TLS, sees them and the request bodies (§12).
 
 ## 6. Control side
 
@@ -307,7 +307,7 @@ fleet_release_policy(id 'singleton', latest_version, updated_by, updated_at)
 | Key | Grants | Default roles |
 |---|---|---|
 | `cc.fleet.read` | Fleet list, install detail | Admin, Manager, Support |
-| `cc.fleet.enrol` | Create and revoke pairing codes (needs verification within 10 min) | Admin, Manager (Marketing? Q7) |
+| `cc.fleet.enrol` | Create and revoke pairing codes (needs verification within 10 min) | Admin, Manager (Manager only; Marketing gets none, Q7) |
 | `cc.fleet.manage` | Revoke an install, label it, clear a sequence flag, set the release policy (needs verification within 10 min) | Admin, Manager |
 
 **Rollout hazard:** `readControlGrants` denies everything on an unknown key. Deploy and drain every Control API and ingest instance on the new code **before** the migration that adds `cc.fleet.*` to role grants. The migration therefore runs in two steps: schema first, grants as a separate later migration. This matches the existing release note about draining old instances.
@@ -319,7 +319,7 @@ fleet_release_policy(id 'singleton', latest_version, updated_by, updated_at)
   - **Outdated:** older than `latest_version`.
   - **Update failed:** `error`, `rolled_back` or `rollback_failed`.
   - **Unhealthy:** health is not ok, disk is under 5 %, there is a failed migration, or the backup is more than 7 days old.
-  - **Silent:** no check-in for more than 72 h.
+  - **Silent:** no check-in for more than 3 days (Q1, answered: one check-in a day).
   - **Sequence flagged:** `seq_flag_count > 0`, showing the count and the day of the last flag. The detail page explains "restored from a backup, or the database was copied to a second machine".
   - **Revoked.**
 - **Version mix.** A small version-distribution count.
@@ -331,7 +331,7 @@ fleet_release_policy(id 'singleton', latest_version, updated_by, updated_at)
 
 - **Data.** A new singleton table `control_link` holds:
   - `enabled` (default false), `controlInstallId`, `publicKey`, `sealedPrivateKey`, `seq` (bigint);
-  - `slotOffsetSec` (random in `[0, 43200)`, chosen at pairing), `pairedAt`, `pairedById`, `pairedRestaurantId`;
+  - `slotOffsetSec` (random in `[5400, 66600)` seconds after 00:00 UTC, which is 07:00 to 24:00 IST, chosen at pairing), `pairedAt`, `pairedById`, `pairedRestaurantId`;
   - `lastAttemptAt`, `lastSuccessAt`, `lastResult` (enum), `nextAttemptAt`, `consecutiveFailures`;
   - `lastSentBody` (jsonb: the exact last body sent), `disabledReason` (enum).
 
@@ -353,10 +353,10 @@ fleet_release_policy(id 'singleton', latest_version, updated_by, updated_at)
 
   Each mutation writes an `AuditLog` row.
 - **Schedule (not tied to boot).**
-  - Sends happen at two fixed daily slots per install, at `slotOffsetSec` and `slotOffsetSec + 12 h` (UTC). The offset is random per install and chosen at pairing, so send times say nothing about when the box booted.
+  - Sends happen at **one fixed daily slot** per install (Q1, answered: once a day), at `slotOffsetSec` (UTC). The slot always falls inside the Render keep-alive window, 07:00 to 24:00 IST, so Control is awake when it arrives (Q5). The offset is random per install and chosen at pairing, so send times say nothing about when the box booted.
   - A slot missed because the box was off is **skipped**. There is no catch-up send on boot.
-  - `nextAfterSec` from Control can stretch the interval (the clamp is 1–48 h). The POS then sends at the first slot after that delay.
-  - On a network error or 5xx, exponential backoff with full jitter (15 min doubling, capped at 12 h), measured from the failed slot. On a 429, `Retry-After` is honoured, capped at 24 h.
+  - `nextAfterSec` from Control can stretch the interval (the clamp is 24–48 h). The POS then sends at the first slot after that delay.
+  - On a network error or 5xx, exponential backoff with full jitter (15 min doubling, capped at 12 h), measured from the failed slot. A retry that would land outside 07:00 to 24:00 IST waits for the window to open. On a 429, `Retry-After` is honoured, capped at 24 h.
   - Nothing is queued. Only the current snapshot is ever sent, so a POS that was offline for a month sends one request.
   - The extra send after an update is cut (§15). The next slot reports the outcome.
   - *Send now* is the only owner-triggered send.
@@ -410,8 +410,8 @@ fleet_release_policy(id 'singleton', latest_version, updated_by, updated_at)
 | Compromised ingest process | Ingest can call only `fleet_enrol` and `append_fleet_audit_event`, which fix `actor_type = 'install'` and the action list; column grants; a trigger keyed on role membership | A compromised ingest can corrupt telemetry and flag or owner-disable installs. It cannot write staff or system audit events, attach installs without a valid code, or read business or staff data. |
 | Control (or a MITM) attacks the POS | No command channel; the POS parses only an enum and integers from a ≤ 4 KiB response; no redirects; HTTPS with CA verification; URL not UI-settable | A compromised Control can only influence the check-in timing, within the 1–48 h clamp, and move the POS's `seq` forward. |
 | Malicious or curious POS staff | Owner-only permission, instance-scope rule for multi-restaurant instances, audit rows; the preview shows exactly what is sent | — |
-| Opening hours inferred from timing | Random per-install send slots, no send on boot, `last_seen_at` stored to the hour and request records to the day | Whether a box answers its two daily slots shows, very coarsely, whether it is on at those two times. `uptime: lt1h` at a slot shows that a boot happened in the hour before it. |
-| Tunnel or proxy operator | TLS to the tunnel; no customer data in bodies | The tunnel or proxy (Q5) sees source IPs and bodies in clear and may log them. Named in the privacy notice. |
+| Opening hours inferred from timing | Random per-install send slots, no send on boot, `last_seen_at` stored to the hour and request records to the day | Whether a box answers its one daily slot shows, very coarsely, whether it is on at that time. `uptime: lt1h` at a slot shows that a boot happened in the hour before it. |
+| Hosting provider (Render) | TLS to Render; no customer data in bodies | Render (Q5, answered) terminates TLS, so it sees source IPs and bodies in clear and may log them. Named in the privacy notice. |
 | Check-in used as a kill switch or gate | By design nothing reads its result except the settings page; a test asserts that checkout, refunds and closing work with ingest unreachable and with a `revoked` response | — |
 | Privacy creep in future versions | Strict shared schema; a test fails if the payload gains a key not in the reviewed allow-list; any new field needs a design change and owner approval | — |
 | Staff abuse inside Control | Column grants, recent 2FA for enrol and manage, hash-chained audit | — |
@@ -482,7 +482,7 @@ fleet_release_policy(id 'singleton', latest_version, updated_by, updated_at)
    - Older POS versions have no feature and never appear. Control treats "not enrolled" as unknown and never as outdated.
    - Older updater images return no version, so the field is `null`.
    - Payload `v` is additive-only: new optional fields can arrive in later POS versions, and Control rejects `v` greater than it supports with `unsupported_schema`. The POS then backs off for 48 h and shows "Control needs an update".
-4. **Pilot:** the owner's own demo install, then one or two friendly restaurants, before announcing.
+4. **Pilot:** only after the lawyer has reviewed the privacy and consent text (§12, Q10: a hard gate). Then the owner's own demo install, then one or two friendly restaurants, before announcing.
 
 ## 11. Phased tasks (sizes: S ≤ ½ day, M ≈ 1–2 days, L ≈ 3+ days)
 
@@ -508,7 +508,7 @@ F2 with F7 and F5 with F8 can proceed in parallel once F0 lands. Every task goes
 - **Nventra's role.** Nventra would be the Data Fiduciary for this telemetry. The purpose is support and update outreach. Consent comes from the opt-in checkbox and is withdrawn by *Turn off*, which also tells Control. Any restaurant owner on the instance can turn it off (§7).
 - **Retention.** §5.5 should be stated in the notice.
 - **Source IP.** Under GDPR a source IP is personal data. The `verifactu` module suggests EU (Spanish) installs may exist, so confirm whether the GDPR notice applies. The ingest application does not store or log IPs, but it processes them transiently.
-- **Tunnel or proxy.** The notice must say that the connection passes through a hosting tunnel or reverse proxy (the provider chosen under Q5), which terminates TLS, **sees the source IP and the request contents, and may log them** under its own terms. The request contents are the allow-listed fields of §3 only.
+- **Hosting provider (Render).** The notice must say that the connection is served by Render (the host chosen under Q5), which terminates TLS, **sees the source IP and the request contents, and may log them** under its own terms. The request contents are the allow-listed fields of §3 only.
 - **Text to update (draft only, for the lawyer):**
   - the website Privacy page (`nventra-pos-website`): a new "Optional install check-in" section;
   - the consent copy in the POS settings page;
@@ -518,19 +518,29 @@ F2 with F7 and F5 with F8 can proceed in parallel once F0 lands. Every task goes
 
 ## 13. Open questions for the owner
 
-Numbers are kept stable so earlier references still work. Q3 is reworded and Q8 is resolved (see below).
+Numbers are kept stable so earlier references still work. All questions were answered by the owner on 11 Dec 2026 (recorded in `PROJECT.md` §5); each answer is marked below and carried into the body sections it affects.
 
 1. **Q1 Cadence:** is twice a day, with "silent" after 72 h, right? Or once a day, with silent after 7 days?
+   - **Answered 11 Dec:** once a day, with "silent" after 3 days. Applied in §6.3, §7 and §8.
 2. **Q2 Backup recency:** include the backup-age buckets in the payload (recommended: biggest data-loss signal), or leave them out of v1?
+   - **Answered 11 Dec:** yes, include the backup-age buckets. §3 keeps them (the group stays optional on the POS).
 3. **Q3 Clone handling after the pilot:** in the pilot a stale sequence only flags the install for staff, so a restore needs no re-pair and a clone keeps sending until staff revoke it. After the pilot, should an install that is flagged repeatedly (for example 3 times in 7 days) be blocked automatically until re-paired, or stay flag-only?
+   - **Answered 11 Dec:** stay flag-only. §5.1 and §15 keep the pilot behaviour.
 4. **Q4 Retention:** 90 days of request records (sequence, body hash and day only; no telemetry history), and deletion of snapshots 180 days after an install is revoked?
+   - **Answered 11 Dec:** yes: 90 days of request records, snapshots deleted 180 days after revoke (§5.4).
 5. **Q5 Public endpoint:** ingest must be reachable from the internet. Which free option on owner hardware (for example a free tunnel service, after its terms are checked, or a port-forward with a free TLS certificate)? The chosen provider will see source IPs and request bodies, and this goes in the privacy notice. Until decided, ingest stays unpublished.
+   - **Answered 11 Dec:** ingest runs as a third process inside the combined Render Control service (PR #440, `deploy/control` supervisor) under `/fleet/v1`, with its own port and its own SQL role. Render terminates TLS and sees source IPs and bodies, stated in the privacy notice (§12). Send slots fall inside the Render keep-alive window, 07:00 to 24:00 IST (§7). Ingest stays unpublished until the owner approves the rollout (§10).
 6. **Q6 Customer portal:** should customers see their own installs' versions and health in the portal (read-only), or staff only for now?
+   - **Answered 11 Dec:** staff only. Customer-portal view stays deferred (§15).
 7. **Q7 Roles:** default grants as proposed (Support read only; Manager read, enrol and manage)? Should Marketing get `cc.fleet.enrol` for onboarding?
+   - **Answered 11 Dec:** as proposed; Marketing gets no `cc.fleet.enrol` (§6.2).
 8. ~~**Q8 Confirmation names**~~ — **resolved:** the enrol response returns no business or outlet name to the code holder. Staff confirm the install in Control.
 9. **Q9 Default URL:** should the POS ship with Nventra's ingest URL built in (pairing still requires a code), or require `CONTROL_CHECKIN_URL` to be set at install?
+   - **Answered 11 Dec:** Nventra's ingest URL is built in; `CONTROL_CHECKIN_URL` overrides it, and blank turns check-in off. The feature stays off by default and pairing still needs a code (§5.1).
 10. **Q10 Lawyer:** please have the privacy text and consent copy (§12) reviewed before the pilot.
+   - **Answered 11 Dec:** the lawyer review of the privacy and consent text (§12) is a **hard gate before the pilot** (owner to-do). No pilot enrolment before it is done.
 11. **Q11 Multi-restaurant instances:** pairing needs the owner permission in every restaurant on the instance, and turning off needs it in any one restaurant (§7). Is that the right rule?
+   - **Answered 11 Dec:** yes, the rule stands (§7).
 
 ## 14. Changes after security review (11 Dec 2026)
 
