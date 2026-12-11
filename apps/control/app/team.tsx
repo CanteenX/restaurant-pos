@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { canManageControlStaff } from '@nventra/types/dist/permissions';
 import { call, ApiError, pagePath, useRequestScope, type Page, type Session } from './api';
 import { PlusIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from 'lucide-react';
@@ -32,6 +32,17 @@ export function Team({ session, rolesOnly = false, onExpired }: { session: Sessi
   if (confirm && confirm !== shown) setShown(confirm);
   const [busy, setBusy] = useState(true), [error, setError] = useState(''), [result, setResult] = useState('');
   const requests = useRequestScope();
+  const container = useRef<HTMLElement>(null);
+  // A confirmation starts clean: drop an error left by an earlier attempt.
+  const ask = (next: Confirmation) => { setError(''); setConfirm(next); };
+  // Deactivate, Reactivate and Delete replace or remove the button that opened the dialog,
+  // so focus cannot return there. Put it on the table once the dialog has closed.
+  const [refocus, setRefocus] = useState(0);
+  useEffect(() => {
+    if (!refocus || confirm) return;
+    const frame = window.setTimeout(() => container.current?.querySelector<HTMLElement>('[role="region"][tabindex="0"]')?.focus(), 150);
+    return () => window.clearTimeout(frame);
+  }, [refocus, confirm]);
   const manage = session.grants.includes(rolesOnly ? 'cc.role.manage' : 'cc.staff.manage');
   function fail(failure: unknown) {
     if (failure instanceof ApiError && failure.status === 401) return onExpired();
@@ -61,7 +72,9 @@ export function Team({ session, rolesOnly = false, onExpired }: { session: Sessi
     try {
       const answer = await call<{ inviteLink?: string; delivery?: string }>(path, body, signal, method);
       if (signal.aborted) return;
+      const removesOpener = confirm?.method === 'DELETE' || /\/(de|re)activate$/.test(confirm?.path ?? '');
       setDraft(undefined); setConfirm(undefined);
+      if (removesOpener) setRefocus((count) => count + 1);
       setResult(answer.inviteLink ?? (answer.delivery === 'unconfirmed' ? 'Mail delivery is unconfirmed. Check with the recipient.' : 'Saved.'));
       await refresh(signal);
     } catch (failure) { if (!signal.aborted) fail(failure); }
@@ -83,7 +96,7 @@ export function Team({ session, rolesOnly = false, onExpired }: { session: Sessi
   const refreshNow = () => { const signal = requests.current; if (signal) { setBusy(true); void refresh(signal).catch(fail).finally(() => setBusy(false)); } };
   const rows = rolesOnly ? roles : staff;
   const noun = rolesOnly ? 'Roles' : 'Team';
-  return <section aria-label={noun}>
+  return <section ref={container} aria-label={noun}>
     <PageHeader title={noun} description={rolesOnly ? 'Define access once. Changes apply live to every member.' : 'Invite colleagues and manage individual access.'}
       actions={<>
         <Button variant="outline" disabled={busy} onClick={refreshNow}><RefreshCwIcon aria-hidden="true" data-icon="inline-start" />Refresh</Button>
@@ -96,15 +109,15 @@ export function Team({ session, rolesOnly = false, onExpired }: { session: Sessi
         <p className="m-0 min-w-0 break-all">{result}</p>
         <Button size="xs" variant="outline" onClick={() => setResult('')}><XIcon aria-hidden="true" data-icon="inline-start" />Dismiss result</Button></div>}
       {busy && <p role="status" className="m-0 text-sm text-muted-foreground">Loading…</p>}
-      {draft && <TeamEditor draft={draft} roles={roles} rolesOnly={rolesOnly} busy={busy} ceiling={session.grants} roleAllowed={roleAllowed}
+      {draft && <TeamEditor key={draft.id ?? 'new'} draft={draft} roles={roles} rolesOnly={rolesOnly} busy={busy} ceiling={session.grants} roleAllowed={roleAllowed}
         onChange={setDraft} onSubmit={save} onCancel={() => setDraft(undefined)} />}
       {rows.length ? (rolesOnly
         ? <RolesTable roles={roles} manage={manage} busy={busy} roleAllowed={roleAllowed}
           onEdit={(role) => setDraft({ ...blank, ...role })}
-          onDelete={(role) => setConfirm({ label: 'Delete ' + role.name, path: 'staff/roles/' + role.id, method: 'DELETE' })} />
+          onDelete={(role) => ask({ label: 'Delete ' + role.name, path: 'staff/roles/' + role.id, method: 'DELETE' })} />
         : <StaffTable staff={staff} roles={roles} manage={manage} busy={busy} personAllowed={personAllowed}
           onEdit={(person) => setDraft({ ...blank, ...person, roleId: person.roleId ?? '', name: person.name ?? '' })}
-          onAction={(person, label, action) => setConfirm({ label: label + ' for ' + person.email, path: 'staff/users/' + person.id + '/' + action })} />)
+          onAction={(person, label, action) => ask({ label: label + ' for ' + person.email, path: 'staff/users/' + person.id + '/' + action })} />)
         : busy ? <TableSkeleton columns={rolesOnly ? 4 : 7} />
           : <EmptyState title="No records yet." description={manage ? (rolesOnly ? 'Create a role to start granting access.' : 'Invite a colleague to give them access.') : undefined} />}
     </div>

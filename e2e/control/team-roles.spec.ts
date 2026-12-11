@@ -36,6 +36,7 @@ test('Admin creates a role, invites and enrolls a member, then edits their live 
   await expect(page.getByRole('cell', { name: 'Admin · Locked', exact: true })).toBeVisible();
   await captureStaffScreen(page, '04-roles');
   await page.getByRole('button', { name: 'Create role', exact: true }).click();
+  await expect(page.getByLabel('Role key')).toBeFocused();
   await page.getByLabel('Role key').fill('browser-custom');
   expect(await page.getByLabel('Role key').evaluate((input: HTMLInputElement) => input.validity.patternMismatch)).toBe(false);
   await page.getByLabel('Role name').fill('Browser colleague');
@@ -84,6 +85,7 @@ test('Admin creates a role, invites and enrolls a member, then edits their live 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: 'Roles', exact: true }).click();
     await page.getByRole('button', { name: 'Edit Browser colleague', exact: true }).click();
+    await expect(page.getByLabel('Role name')).toBeFocused();
     await page.getByLabel('Read tickets', { exact: true }).uncheck();
     await page.getByLabel('View businesses', { exact: true }).check();
     await page.getByRole('button', { name: 'Save role', exact: true }).click();
@@ -95,12 +97,19 @@ test('Admin creates a role, invites and enrolls a member, then edits their live 
     expect((await (await colleague.request.get(prefix + 'session')).json()).grants).toEqual(['cc.business.read']);
     await expect(colleague.getByRole('button', { name: 'Fixture Bistro', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Team', exact: true }).click();
+    const failing = '**/api/control/v1/staff/users/*/deactivate';
+    await page.route(failing, (route) => route.fulfill({ status: 500, body: '' }));
     await row.getByRole('button', { name: 'Deactivate', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirm Deactivate for browser-colleague@example.test', exact: true }).click();
+    await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
+    await page.unroute(failing);
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(row).toContainText('Active');
     await row.getByRole('button', { name: 'Deactivate', exact: true }).click();
+    await expect(page.getByRole('dialog').getByRole('alert')).toHaveCount(0);
     await page.getByRole('button', { name: 'Confirm Deactivate for browser-colleague@example.test', exact: true }).click();
     await expect(row).toContainText('Deactivated');
+    await expect(page.getByRole('region', { name: 'Team table' })).toBeFocused();
     expect((await colleague.request.get(prefix + 'session')).status()).toBe(401);
     await colleague.getByRole('button', { name: 'Fixture Bistro', exact: true }).click();
     await expect(colleague.getByRole('heading', { name: 'Staff sign-in' })).toBeVisible();

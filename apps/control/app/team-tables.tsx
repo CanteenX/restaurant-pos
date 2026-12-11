@@ -10,7 +10,7 @@ const staffColumns = ['Name', 'Email', 'Role', '2FA', 'Last sign-in', 'Status', 
 const muted = 'text-muted-foreground';
 
 function Head({ columns }: { columns: string[] }) {
-  return <TableHeader><TableRow>{columns.map((label) => <TableHead key={label} className="whitespace-nowrap">{label}</TableHead>)}</TableRow></TableHeader>;
+  return <TableHeader><TableRow>{columns.map((label) => <TableHead key={label} scope="col" className="whitespace-nowrap">{label}</TableHead>)}</TableRow></TableHeader>;
 }
 
 export function RolesTable({ roles, manage, busy, roleAllowed, onEdit, onDelete }: {

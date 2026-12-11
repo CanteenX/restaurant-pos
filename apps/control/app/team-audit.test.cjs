@@ -77,3 +77,11 @@ test('AuditTable keeps the table name, column headers and exact cell text', () =
   assert.match(html, />succeeded</);
   assert.match(html, />denied</);
 });
+
+test('Team and Roles column headers declare scope="col"', () => {
+  const { RolesTable, StaffTable } = require('./team-tables.tsx');
+  const roleHtml = render(h(RolesTable, { roles, manage: true, busy: false, roleAllowed: () => true, onEdit: noop, onDelete: noop }));
+  const staffHtml = render(h(StaffTable, { staff, roles, manage: true, busy: false, personAllowed: () => true, onEdit: noop, onAction: noop }));
+  assert.equal((roleHtml.match(/<th[^>]*scope="col"/g) ?? []).length, 4);
+  assert.equal((staffHtml.match(/<th[^>]*scope="col"/g) ?? []).length, 7);
+});
