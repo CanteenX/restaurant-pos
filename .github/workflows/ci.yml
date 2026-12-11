@@ -143,7 +143,10 @@ jobs:
       - name: Backend e2e (only when backend changed)
         if: steps.changes.outputs.backend == 'true'
         working-directory: apps/backend
-        run: pnpm exec prisma migrate deploy && pnpm test:e2e
+        run: |
+          pnpm exec prisma migrate deploy
+          psql -X -v ON_ERROR_STOP=1 "$DATABASE_URL" -f test/qr-guest-visit-invariants.sql
+          pnpm test:e2e
 
       # Checkout/bill concurrency fences (#391): opt-in suites that need the
       # seeded demo branch and must run alone (in band, no other app's cron
