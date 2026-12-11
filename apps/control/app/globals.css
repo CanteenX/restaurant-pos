@@ -67,6 +67,8 @@
   }
 }
 
+@custom-variant dark (&:is(.dark *));
+
 @theme inline {
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-heading: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
@@ -86,6 +88,8 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-on-solid: var(--destructive-on-solid);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
   --color-warning: var(--warning);
@@ -100,6 +104,14 @@
   --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -109,39 +121,89 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* Nventra Control light theme. */
 :root {
+  --background: #FBF9F8;
+  --foreground: #111827;
+  --card: #FFFFFF;
+  --card-foreground: #111827;
+  --popover: #FFFFFF;
+  --popover-foreground: #111827;
+  --primary: #9F1239;
+  --primary-foreground: #FFFFFF;
+  --secondary: #F5F1F0;
+  --secondary-foreground: #111827;
+  --muted: #F5F1F0;
+  --muted-foreground: #6B7280;
+  --accent: #FDF2F4;
+  --accent-foreground: #9F1239;
+  --destructive: #EF4444;
+  --success: #22C55E;
+  --warning: #F59E0B;
+  --border: #ECE6E4;
+  --input: #E4DCDA;
+  --ring: #9F1239;
+  --chart-1: #9F1239;
+  --chart-2: #22C55E;
+  --chart-3: #F59E0B;
+  --chart-4: #6366F1;
+  --chart-5: #6B7280;
+  --radius: 1rem;
+  --sidebar: #FFFDFC;
+  --sidebar-foreground: #111827;
+  --sidebar-primary: #9F1239;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #FDF2F4;
+  --sidebar-accent-foreground: #9F1239;
+  --sidebar-border: #ECE6E4;
+  --sidebar-ring: #9F1239;
   color-scheme: light;
-  --background: #f7f8f7;
-  --foreground: #17211e;
-  --card: #ffffff;
-  --card-foreground: #17211e;
-  --popover: #ffffff;
-  --popover-foreground: #17211e;
-  --primary: #205b44;
-  --primary-foreground: #ffffff;
-  --secondary: #eef3f0;
-  --secondary-foreground: #17211e;
-  --muted: #f1f4f2;
-  --muted-foreground: #556660;
-  --accent: #e7f1eb;
-  --accent-foreground: #174634;
-  --destructive: #c62828;
-  --success: #1f7a4d;
-  --success-foreground: #17603c;
-  --warning: #b45309;
-  --warning-foreground: #8a3f06;
-  --info: #1d5fbf;
-  --info-foreground: #174d9c;
-  --border: #e2e8e4;
-  --input: #cfd9d3;
-  --ring: #2b7a5a;
-  --radius: 0.625rem;
-  --sidebar: #ffffff;
-  --sidebar-foreground: #17211e;
-  --sidebar-accent: #e7f1eb;
-  --sidebar-accent-foreground: #174634;
-  --sidebar-border: #e2e8e4;
+  --destructive-foreground: #B91C1C;
+  --destructive-on-solid: #111827;
+  --success-foreground: color-mix(in srgb, var(--success) 45%, var(--foreground));
+  --warning-foreground: #8A3F06;
+  --info: #1D5FBF;
+  --info-foreground: #174D9C;
+}
+
+.dark {
+  --background: #0B0B0D;
+  --foreground: #F4F4F5;
+  --card: #151517;
+  --card-foreground: #F4F4F5;
+  --popover: #151517;
+  --popover-foreground: #F4F4F5;
+  --primary: #FB7185;
+  --primary-foreground: #1F0A0F;
+  --secondary: #1D1D20;
+  --secondary-foreground: #F4F4F5;
+  --muted: #1D1D20;
+  --muted-foreground: #9CA3AF;
+  --accent: #2A151A;
+  --accent-foreground: #FB7185;
+  --destructive: #F87171;
+  --success: #34D399;
+  --warning: #FBBF24;
+  --border: #26262A;
+  --input: #26262A;
+  --ring: #FB7185;
+  --chart-1: #FB7185;
+  --chart-2: #34D399;
+  --chart-3: #FBBF24;
+  --chart-4: #818CF8;
+  --chart-5: #9CA3AF;
+  --sidebar: #111113;
+  --sidebar-foreground: #F4F4F5;
+  --sidebar-primary: #FB7185;
+  --sidebar-primary-foreground: #1F0A0F;
+  --sidebar-accent: #2A151A;
+  --sidebar-accent-foreground: #FB7185;
+  --sidebar-border: #26262A;
+  --sidebar-ring: #FB7185;
+  color-scheme: dark;
+  --destructive-foreground: var(--destructive);
+  --warning-foreground: var(--warning);
+  --info: #93C5FD;
+  --info-foreground: var(--info);
 }
 
 @layer base {

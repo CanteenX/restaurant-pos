@@ -37,7 +37,7 @@ export function AuthLayout({ product, ...card }: React.ComponentProps<typeof Aut
 export function AuthMessage({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
     <p role="alert"
-      className={cn("m-0 mb-5 rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2.5 text-sm font-medium text-destructive", className)}>
+      className={cn("m-0 mb-5 rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2.5 text-sm font-medium text-destructive-foreground", className)}>
       {children}
     </p>
   )

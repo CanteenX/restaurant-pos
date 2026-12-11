@@ -18,7 +18,7 @@ export function ListSkeleton({ rows = 2 }: { rows?: number }) {
 
 // Plain text on purpose: the screen's own notice already carries the one role="alert".
 export function LoadError({ what }: { what: string }) {
-  return <p data-slot="load-error" className="m-0 rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+  return <p data-slot="load-error" className="m-0 rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2 text-sm text-destructive-foreground">
     Could not load {what}. Reload the page to try again.
   </p>;
 }

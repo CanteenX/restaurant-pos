@@ -141,7 +141,7 @@ export default function ControlCenter() {
       </span>
       <Button variant="outline" onClick={signOut}><LogOutIcon aria-hidden="true" />Sign out</Button>
     </>}>
-    {error && <p role="alert" className="m-0 mb-6 rounded-lg border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm font-medium text-destructive">{error}</p>}
+    {error && <p role="alert" className="m-0 mb-6 rounded-lg border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm font-medium text-destructive-foreground">{error}</p>}
     {active === 'Audit log' ? <AuditLog onExpired={expire} /> : active === 'Helpdesk'
       ? <Helpdesk session={session} onExpired={expire} /> : active === 'Team' || active === 'Roles'
         ? <Team key={active} session={session} rolesOnly={active === 'Roles'} onExpired={expire} /> : active === 'Client operations'

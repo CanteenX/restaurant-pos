@@ -139,7 +139,7 @@ function RecordAmount({ path, kind, attempts, onSaved, onCancel, onError }: {
         <Input name="amount" inputMode="decimal" placeholder="0.00" required />
       </FormField>
     </div>
-    {validation && <p role="alert" className="m-0 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive">{validation}</p>}
+    {validation && <p role="alert" className="m-0 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive-foreground">{validation}</p>}
     <FormActions>
       <Button type="submit">Save {kind}</Button>
       <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
@@ -239,7 +239,7 @@ export function OverdueInvoices(props: QueueProps) {
       <Button variant="link" className="h-auto min-w-0 max-w-full justify-start p-0 text-left font-semibold whitespace-normal wrap-anywhere" onClick={() => props.openBusiness(invoice.businessId)}>{invoice.reference}</Button>
       <span className="flex items-center gap-3 text-sm text-muted-foreground">
         <span className="tabular-nums">{invoice.dueOn}</span>
-        <span className="font-medium text-destructive tabular-nums">{formatInr(invoice.balancePaise)}</span>
+        <span className="font-medium text-destructive-foreground tabular-nums">{formatInr(invoice.balancePaise)}</span>
       </span>
     </li>)}</ul>}
     {page?.nextCursor && <Button variant="outline" size="sm" className="mt-3" disabled={loading} onClick={more}>More overdue invoices</Button>}

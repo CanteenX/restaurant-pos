@@ -61,7 +61,7 @@ function Events({ cursor, next, back, onExpired }: {
     });
     return () => controller.abort();
   }, [cursor,onExpired]);
-  if (error) return <p role="alert" className="m-0 flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
+  if (error) return <p role="alert" className="m-0 flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2.5 text-sm text-destructive-foreground">
     <TriangleAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{error}</p>;
   if (!page) return <>
     <p role="status" className="m-0 mb-2 text-sm text-muted-foreground">Loading audit events…</p>
