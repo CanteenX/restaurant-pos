@@ -12,7 +12,7 @@ for arch in $archs; do
   stage=$(mktemp -d); top=$(mktemp -d)
   sed "s/@VERSION@/$ver/g" "$here/docker-compose.yml" > "$stage/docker-compose.yml"
   sed "s/@VERSION@/$ver/g" "$here/$PKG.env" > "$stage/$PKG.env.example"
-  cp "$here/$PKG.service" "$here/preflight.sh" "$here/postinst" "$here/prerm" "$here/postrm" "$root/LICENSE" "$stage/"
+  cp "$here/$PKG.service" "$here/preflight.sh" "$here/stack-owner.sh" "$here/postinst" "$here/prerm" "$here/postrm" "$root/LICENSE" "$stage/"
   printf '%s\n' "$LONGDESC" | sed 's/^ \.$//; s/^ //' > "$stage/desc.txt"
   sed -e "s|@PKG@|$PKG|g; s|@VERSION@|$ver|g; s|@RPMARCH@|$arch|g; s|@STAGE@|$stage|g; s|@SHORTDESC@|$SHORTDESC|g; s|@HOMEPAGE@|$HOMEPAGE|g" \
       -e "/@RPMDESC@/{r $stage/desc.txt" -e "d}" "$here/nventra-pos.spec.in" > "$stage/$PKG.spec"

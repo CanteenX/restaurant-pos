@@ -11,13 +11,14 @@ if [ "${STATIC:-}" = 1 ]; then
   fail() { echo "FAIL: $*" >&2; exit 1; }
   step "product names"
   [ "$PKG" = nventra-pos ] || fail "PKG is '$PKG', expected nventra-pos"
-  [ "$PROJECT" = nventra-pos ] || fail "PROJECT is '$PROJECT', expected nventra-pos"
+  [ "$PROJECT" = nventra-pos-package ] || fail "Wrong package Compose project: $PROJECT"
   ! grep -rIli 'nodedr\|orderrestro' "$here" --exclude=test.sh | grep -q . || fail "old names remain: $(grep -rIli 'nodedr\|orderrestro' "$here" --exclude=test.sh | tr '\n' ' ')"
   for f in "$PKG.service" "$PKG.env" build-rpm.sh nventra-pos.spec.in; do [ -f "$here/$f" ] || fail "missing $f"; done
   step "scripts parse"
-  for f in build.sh build-rpm.sh install-linux.sh postinst prerm postrm preflight.sh; do [ -f "$here/$f" ] || fail "missing $f"; bash -n "$here/$f" || fail "syntax $f"; done
+  for f in build.sh build-rpm.sh install-linux.sh postinst prerm postrm preflight.sh stack-owner.sh; do [ -f "$here/$f" ] || fail "missing $f"; bash -n "$here/$f" || fail "syntax $f"; done
   step "service unit"
-  grep -q "docker compose --project-name $PROJECT" "$here/$PKG.service" || fail "unit does not use project $PROJECT"
+  grep -q 'stack-owner.sh up' "$here/$PKG.service" || fail "unit bypasses package provenance check"
+  grep -q "^project=$PROJECT$" "$here/stack-owner.sh" || fail "unit does not use package project $PROJECT"
   step "packaged stack uses scoped database setup and a generated session secret"
   grep -q 'condition: service_completed_successfully' "$here/docker-compose.yml" || fail "backend is not gated on database setup"
   ! grep -q '^      DATABASE_URL:' "$here/docker-compose.yml" || fail "backend directly connects as database owner"
@@ -75,6 +76,9 @@ if [ -n "${DEB:-}" ]; then apt-get install -y --reinstall "$package";
 elif command -v dnf >/dev/null; then dnf reinstall -y "$package";
 else yum reinstall -y "$package"; fi
 [ "$sum" = "$(sha256sum "/etc/$PKG/$PKG.env")" ] || { echo "settings changed on reinstall" >&2; exit 1; }
+foreign=nventra-pos_pg_data
+docker volume create --label com.docker.compose.project=nventra-pos \
+  --label com.docker.compose.volume=pg_data "$foreign" >/dev/null
 step "remove"; bash "$here/install-linux.sh" --uninstall
 ! systemctl is-active --quiet "$PKG.service" || { echo "service still active after remove" >&2; exit 1; }
 [ -z "$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT")" ] || { echo "containers still running after remove" >&2; exit 1; }
@@ -95,8 +99,21 @@ done
 [ "$ok" = 1 ] || { docker compose --project-name "$PROJECT" --env-file "/etc/$PKG/$PKG.env" -f "/usr/lib/$PKG/docker-compose.yml" logs --tail 60 || true; echo "app did not answer after reinstall (last code $code)" >&2; exit 1; }
 login
 echo "authenticated after removal and reinstall"
-step "explicit purge removes owned configuration and volumes"
+step "foreign labels in the package project prevent destructive purge"
+ambiguous="${PROJECT}_ambiguous_drill"
+docker volume create --label "com.docker.compose.project=$PROJECT" "$ambiguous" >/dev/null
+if bash "$here/install-linux.sh" --uninstall --purge-data; then
+  echo "purge accepted an ambiguous volume" >&2
+  exit 1
+fi
+systemctl is-active --quiet "$PKG.service"
+login
+docker volume inspect "$ambiguous" >/dev/null
+docker volume rm "$ambiguous" >/dev/null
+step "explicit purge removes only the package configuration and volumes"
 bash "$here/install-linux.sh" --uninstall --purge-data
 [ ! -e "/etc/$PKG" ]
 [ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT")" ]
+docker volume inspect "$foreign" >/dev/null
+docker volume rm "$foreign" >/dev/null
 echo OK

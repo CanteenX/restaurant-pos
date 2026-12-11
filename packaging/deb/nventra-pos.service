@@ -9,8 +9,8 @@ Wants=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 TimeoutStartSec=900
-ExecStart=/usr/bin/docker compose --project-name nventra-pos --env-file /etc/nventra-pos/nventra-pos.env -f /usr/lib/nventra-pos/docker-compose.yml up -d --remove-orphans --wait --wait-timeout 600
-ExecStop=/usr/bin/docker compose --project-name nventra-pos --env-file /etc/nventra-pos/nventra-pos.env -f /usr/lib/nventra-pos/docker-compose.yml down
+ExecStart=/usr/lib/nventra-pos/stack-owner.sh up
+ExecStop=/usr/lib/nventra-pos/stack-owner.sh down
 
 [Install]
 WantedBy=multi-user.target

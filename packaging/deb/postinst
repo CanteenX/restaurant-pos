@@ -7,6 +7,10 @@ if [ "$1" = configure ]; then
     install -d -m 0755 /etc/nventra-pos
     install -m 0600 /usr/share/nventra-pos/nventra-pos.env.example "$ENVF"
   fi
+  if ! grep -Fxq 'NVENTRA_PACKAGE_STACK=1' "$ENVF"; then
+    echo "nventra-pos: legacy settings are still in place. Follow INSTALL-LINUX.md to migrate before starting." >&2
+    exit 1
+  fi
   # Existing package installs did not ship a JWT key. Add it once without
   # rotating the database password or an existing manually supplied JWT key.
   if ! grep -q '^JWT_SECRET=' "$ENVF"; then

@@ -31,12 +31,13 @@ esac
 if [ "${1:-}" = "--uninstall" ]; then
   if [ "${2:-}" = "--purge-data" ]; then
     configure="/etc/$PKG/$PKG.env"
-    compose="/usr/lib/$PKG/docker-compose.yml"
-    [ -f "$configure" ] && [ -f "$compose" ] ||
+    helper="/usr/lib/$PKG/stack-owner.sh"
+    [ -f "$configure" ] && [ -x "$helper" ] ||
       die "Reinstall $PKG before purging so its package-owned stack can be identified safely."
     say "Stopping the package service and deleting its Docker volumes"
+    "$helper" check
     systemctl stop "$PKG.service"
-    docker compose --project-name "$PKG" --env-file "$configure" -f "$compose" down --volumes
+    "$helper" purge
   fi
   if [ "$FAMILY" = deb ]; then apt-get remove -y "$PKG"; else (dnf remove -y "$PKG" 2>/dev/null || yum remove -y "$PKG"); fi
   if [ "${2:-}" = "--purge-data" ]; then
@@ -45,6 +46,11 @@ if [ "${1:-}" = "--uninstall" ]; then
     say "Kept: /etc/$PKG/$PKG.env and the Docker volumes."
   fi
   exit 0
+fi
+
+existing_settings="/etc/$PKG/$PKG.env"
+if [ -f "$existing_settings" ] && ! grep -Fxq 'NVENTRA_PACKAGE_STACK=1' "$existing_settings"; then
+  die "Legacy settings are in place. Back up and follow INSTALL-LINUX.md before migrating."
 fi
 
 if [ "$FAMILY" = deb ]; then
@@ -117,5 +123,12 @@ chmod 0644 "$WORK/$FILE"
 
 say "Installing (the first start pulls the container images and can take a few minutes)"
 if [ "$FAMILY" = deb ]; then apt-get install -y "$WORK/$FILE"; else "$PM" install -y "$WORK/$FILE"; fi
-systemctl is-active --quiet "$PKG.service" || die "Package installed but $PKG.service is not active. Check its systemd journal."
+if ! systemctl is-active --quiet "$PKG.service"; then
+  # A cold registry or DNS timeout can fail the first start during installation.
+  sleep 3
+  systemctl start "$PKG.service" ||
+    die "Package installed but $PKG.service could not start. Check its systemd journal."
+fi
+systemctl is-active --quiet "$PKG.service" ||
+  die "Package installed but $PKG.service is not active. Check its systemd journal."
 say "Done. Open http://localhost:1995  ·  status: systemctl status $PKG  ·  settings: /etc/$PKG/$PKG.env"

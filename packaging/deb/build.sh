@@ -16,7 +16,7 @@ for arch in $archs; do
   # (which match the data volumes) survive remove, purge and upgrades.
   sed "s/@VERSION@/$ver/g" "$here/$PKG.env" > "$pkg/usr/share/$PKG/$PKG.env.example"
   install -m 0644 "$here/$PKG.service" "$pkg/lib/systemd/system/$PKG.service"
-  install -m 0755 "$here/preflight.sh" "$pkg/usr/lib/$PKG/preflight.sh"
+  install -m 0755 "$here/preflight.sh" "$here/stack-owner.sh" "$pkg/usr/lib/$PKG/"
   if [ -d "$here/bin" ]; then mkdir -p "$pkg/usr/bin"; install -m 0755 "$here"/bin/* "$pkg/usr/bin/"; fi
   install -m 0644 "$root/LICENSE" "$pkg/usr/share/doc/$PKG/copyright"
   printf '%s (%s) stable; urgency=medium\n\n  * %s %s. See %s\n\n -- %s  %s\n' "$PKG" "$ver" "$TITLE" "$ver" "$DOCS" "$MAINTAINER" "$(date -R)" | gzip -9n > "$pkg/usr/share/doc/$PKG/changelog.Debian.gz"

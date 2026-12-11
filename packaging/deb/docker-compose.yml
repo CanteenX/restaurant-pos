@@ -1,5 +1,9 @@
+x-package-labels: &package-labels
+  io.nventra.installation: linux-package
+
 services:
   postgres:
+    labels: *package-labels
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
@@ -16,6 +20,7 @@ services:
       timeout: 5s
       retries: 10
   db-setup:
+    labels: *package-labels
     image: ghcr.io/canteenx/nventra-pos-backend:@VERSION@
     command: ["setup"]
     environment:
@@ -28,6 +33,7 @@ services:
       postgres:
         condition: service_healthy
   backend:
+    labels: *package-labels
     image: ghcr.io/canteenx/nventra-pos-backend:@VERSION@
     restart: unless-stopped
     environment:
@@ -66,6 +72,7 @@ services:
       - 'c 189:* rmw'
       - 'c 180:* rmw'
   web:
+    labels: *package-labels
     image: ghcr.io/canteenx/nventra-pos-web:@VERSION@
     restart: unless-stopped
     ports:
@@ -81,6 +88,13 @@ services:
         condition: service_healthy
 volumes:
   pg_data:
+    labels: *package-labels
   db_runtime_auth:
+    labels: *package-labels
   uploads_data:
+    labels: *package-labels
   state:
+    labels: *package-labels
+networks:
+  default:
+    labels: *package-labels

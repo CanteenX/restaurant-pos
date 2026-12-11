@@ -17,6 +17,18 @@ Open http://localhost:1995 (first start pulls images and can take a few minutes)
 - Uninstall, keeping data and settings: `sudo bash install-linux.sh --uninstall`
 - While the package is installed, uninstall and delete its data and settings: `sudo bash install-linux.sh --uninstall --purge-data`
 
+## Existing source and legacy package installations
+
+Current packages use Compose project `nventra-pos-package`. The historical
+`nventra-pos` project can also belong to a source checkout, so the service
+leaves its containers and volumes alone. A previous package settings file
+without the package marker requires migration. Export a verified backup
+from the old installation, stop the old stack using its original procedure,
+and move its settings file aside for safekeeping. Install into the new
+package project and restore from the tested backup. Keep the old Docker
+volumes and settings until the new installation is verified. Do not add
+the marker to a legacy settings file to bypass migration.
+
 ## Build locally
 ```bash
 packaging/deb/build.sh 1.2.3            # deb for amd64+arm64; also native rpm when rpmbuild is installed (RPM=0 skips)
