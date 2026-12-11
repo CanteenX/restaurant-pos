@@ -10,7 +10,7 @@ const staffColumns = ['Name', 'Email', 'Role', '2FA', 'Last sign-in', 'Status', 
 const muted = 'text-muted-foreground';
 
 function Head({ columns }: { columns: string[] }) {
-  return <TableHeader><TableRow>{columns.map((label) => <TableHead key={label} className="whitespace-nowrap">{label}</TableHead>)}</TableRow></TableHeader>;
+  return <TableHeader><TableRow>{columns.map((label) => <TableHead key={label} scope="col" className="whitespace-nowrap">{label}</TableHead>)}</TableRow></TableHeader>;
 }
 
 export function RolesTable({ roles, manage, busy, roleAllowed, onEdit, onDelete }: {
@@ -32,13 +32,14 @@ export function RolesTable({ roles, manage, busy, roleAllowed, onEdit, onDelete 
   </TableBody></Table></TableRegion>;
 }
 
-export type StaffAction = readonly [label: string, action: string];
-export const staffActions = (person: Staff): StaffAction[] => [['Reset 2FA', 'reset-factor'], ['Sign out everywhere', 'revoke-sessions'],
-  [person.enabled ? 'Deactivate' : 'Reactivate', person.enabled ? 'deactivate' : 'reactivate']];
+// removesOpener: the action replaces or removes the button that opened its dialog.
+export type StaffAction = readonly [label: string, action: string, removesOpener: boolean];
+export const staffActions = (person: Staff): StaffAction[] => [['Reset 2FA', 'reset-factor', false], ['Sign out everywhere', 'revoke-sessions', false],
+  [person.enabled ? 'Deactivate' : 'Reactivate', person.enabled ? 'deactivate' : 'reactivate', true]];
 
 export function StaffTable({ staff, roles, manage, busy, personAllowed, onEdit, onAction }: {
   staff: Staff[]; roles: Role[]; manage: boolean; busy: boolean; personAllowed: (person: Staff) => boolean;
-  onEdit: (person: Staff) => void; onAction: (person: Staff, label: string, action: string) => void;
+  onEdit: (person: Staff) => void; onAction: (person: Staff, label: string, action: string, removesOpener: boolean) => void;
 }) {
   return <TableRegion label="Team table"><Table><Head columns={staffColumns} /><TableBody>
     {staff.map((person) => <TableRow key={person.id} className="align-top">
@@ -50,7 +51,7 @@ export function StaffTable({ staff, roles, manage, busy, personAllowed, onEdit, 
       <TableCell><StatusBadge tone={person.enabled ? 'success' : 'neutral'}>{person.enabled ? 'Active' : 'Deactivated'}</StatusBadge></TableCell>
       <TableCell>{manage && <fieldset disabled={busy || !personAllowed(person)} className="flex min-w-0 flex-wrap gap-1.5">
         <Button size="sm" variant="outline" onClick={() => onEdit(person)}>Edit access</Button>
-        {staffActions(person).map(([label, action]) => <Button key={action} size="sm" variant="outline" onClick={() => onAction(person, label, action)}>{label}</Button>)}
+        {staffActions(person).map(([label, action, removesOpener]) => <Button key={action} size="sm" variant="outline" onClick={() => onAction(person, label, action, removesOpener)}>{label}</Button>)}
       </fieldset>}</TableCell>
     </TableRow>)}
   </TableBody></Table></TableRegion>;

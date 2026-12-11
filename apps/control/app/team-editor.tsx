@@ -1,4 +1,4 @@
-import type { FormEvent } from 'react';
+import { useEffect, useRef, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native-select';
@@ -14,8 +14,12 @@ export function TeamEditor({ draft, roles, rolesOnly, busy, ceiling, roleAllowed
   roleAllowed: (role: Role) => boolean; onChange: (draft: Draft) => void;
   onSubmit: (event: FormEvent) => void; onCancel: () => void;
 }) {
+  const formRef = useRef<HTMLFormElement>(null);
+  // The editor opens above the table: move keyboard and screen reader focus into it.
+  // team.tsx remounts it (key) when a different record is opened.
+  useEffect(() => { formRef.current?.querySelector<HTMLElement>('input:not([type=checkbox]), select')?.focus(); }, []);
   const lockedGrants = !rolesOnly && roles.some((r) => r.id === draft.roleId && r.isSystem);
-  return <form onSubmit={onSubmit} aria-label={rolesOnly ? 'Role editor' : 'Staff access editor'}>
+  return <form ref={formRef} onSubmit={onSubmit} aria-label={rolesOnly ? 'Role editor' : 'Staff access editor'}>
     <SectionCard title={rolesOnly ? 'Role details' : 'Staff access'} className="border-primary/30 shadow-sm">
       <fieldset disabled={busy} className="grid min-w-0 gap-5">
         <div className="grid gap-4 sm:grid-cols-2">

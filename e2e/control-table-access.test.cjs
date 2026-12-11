@@ -8,6 +8,7 @@ const dataTable = read('components/data-table.tsx');
 const css = readFileSync('apps/control/app/styles.css', 'utf8');
 
 test('team and role tables expose a focusable labelled scroll region and a visible cue', () => {
+  assert.match(team, /import \{[^}]*\bTableRegion\b[^}]*\} from '@\/components\/data-table'/);
   assert.match(team, /<TableRegion label="Roles table"/);
   assert.match(team, /<TableRegion label="Team table"/);
   assert.match(dataTable, /className=\{cn\("table-scroll[^"]*"[^)]*\)\}\s+role="region" tabIndex=\{0\}\s+aria-label=\{label\}/);
@@ -25,6 +26,7 @@ test('role key HTML pattern supports hyphens under the Unicode sets flag', () =>
 test('other scrollable tables expose keyboard-focusable labelled regions', () => {
   for (const file of ['audit-log.tsx', 'business-billing.tsx', 'outlet-plans.tsx', 'portal/sections.tsx']) {
     const source = read(`app/${file}`);
+    if (source.includes('<TableRegion')) assert.match(source, /import \{[^}]*\bTableRegion\b[^}]*\} from '@\/components\/data-table'/, file + ' imports TableRegion');
     assert.match(source, /<TableRegion label="[^"]+"|className="table-scroll"[^>]*role="region"[^>]*tabIndex=\{0\}[^>]*aria-label="[^"]+"/, file);
   }
 });
