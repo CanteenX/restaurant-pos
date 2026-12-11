@@ -98,7 +98,7 @@ function PortalShell() {
 
   // One frame for every state, so PortalNotice's live regions stay mounted
   // from the first render (see portal-feedback.tsx).
-  return <SimpleShell product={businessName ?? PRODUCT} centered={!account} notice={<PortalNotice />}
+  return <SimpleShell product={account ? businessName ?? PRODUCT : PRODUCT} centered={!account} notice={<PortalNotice />}
     account={account && <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="outline" className="shrink-0" />} disabled={busy}>
         Customer account <ChevronDownIcon aria-hidden="true" />
@@ -211,7 +211,7 @@ function CustomerWorkspace({ onExpired, onBusinessName }: {
       <h1 ref={heading} tabIndex={-1} className="m-0 text-2xl font-semibold tracking-tight wrap-anywhere">
         {summary.business.displayName}
       </h1>
-      {summary.hostedStatus === 'suspended' && <SectionCard title="Hosted access suspended" contentClassName="space-y-2 text-sm">
+      {summary.hostedStatus === 'suspended' && <SectionCard title="Hosted access suspended" role="complementary" contentClassName="space-y-2 text-sm">
         <p className="m-0">{summary.paymentInstructions}</p>
         <p className="m-0">Contact support at <a className="font-medium text-primary underline underline-offset-4 wrap-anywhere"
           href={'mailto:' + summary.supportEmail}>{summary.supportEmail}</a>.</p>
