@@ -465,15 +465,22 @@ chat, tickets or the repo.
    The build refuses an upstream that is not HTTPS (plain http is accepted only
    for a loopback host, as in the compose stack).
 7. **Provision the first owner** from your machine, through the Neon direct host
-   as the dedicated operator login (only after step 5 is healthy):
+   as the dedicated operator login (only after step 5 is healthy). Put the
+   operator URL in its own file with mode 600 (never on the command line), e.g.
+   `~/secrets/control-operator.env`:
+   ```sh
+   CONTROL_OPERATOR_DATABASE_URL=postgresql://control_operator:<OPERATOR_PW>@<direct-host>/control?schema=control&sslmode=require
+   ```
+   Then (this runs only the provisioning command, never migrate):
    ```sh
    docker build -f apps/control-api/Dockerfile --target runtime -t nventra-control-api .
    PROOF="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
    printf '{"operation":"create","email":"owner@example.com","role":"admin","password":"<12+ chars>","proof":"%s"}' "$PROOF" \
-     | docker run --rm -i --entrypoint node \
-         -e CONTROL_OPERATOR_DATABASE_URL='postgresql://control_operator:<OPERATOR_PW>@<direct-host>/control?schema=control&sslmode=require' \
+     | docker run --rm -i --entrypoint node --env-file ~/secrets/control-operator.env \
          nventra-control-api dist/operator/provision.js
    ```
+   `printf` is a shell builtin, so the JSON is not in any process's argv; keep it
+   out of shell history as in "First owner provisioning".
    Exit code 0 and no output means success. The proof lasts 10 minutes; the owner
    then signs in at the Vercel origin and enrols an authenticator (same rules as
    "First owner provisioning" above, including `rotate`).
@@ -482,22 +489,49 @@ chat, tickets or the repo.
    `https://<service>.onrender.com/api/control/v1/health`. Until it is set the
    workflow skips.
 
-### Client address and direct-access protection (API-side dependency)
+### Client address and the proxy secret
 
-Behind the Vercel proxy the API sees Vercel's address for every request, so its
-per-address rate limits would collapse into one shared quota, and the
-`onrender.com` URL is public, so anyone could call it directly and skip the web
-origin. The web side is done: `proxy.ts` pins the real client address
-(`x-real-ip`, else the first `x-forwarded-for` entry, both overwritten by
-Vercel) and adds `x-control-proxy-secret: $CONTROL_PROXY_SECRET`, stripping any
-client-supplied copy. **The API side is separate work on the PR #428 branch**
-(trusted-proxy client address, and rejecting requests without the secret).
-Until it lands, `CONTROL_PROXY_SECRET` is sent but not enforced, and the quota
-is shared. When it lands, add its setting (the trusted-proxy variable it
-defines, set to trust only the Render/Vercel hop) to the Render service, and
-confirm on first deploy that Render's proxy preserves the forwarded header.
+Sign-in rate limits key on the client address. On this stack the API's socket
+peer is **Render's edge**, the same for every caller, so trusting a peer address
+(`CONTROL_TRUSTED_PROXIES`) cannot work here: **leave it unset on Render.**
+Instead the web proxy vouches for the client with a shared secret:
+
+- `apps/control/proxy.ts` (on Vercel) reads `CONTROL_PROXY_SECRET`
+  at request time. For `/api/control/v1/*` it drops any client-sent
+  `x-control-proxy-secret` and `x-control-client-ip`, **sets** (never appends)
+  `x-control-client-ip` to the address Vercel reports (`x-real-ip`, else the
+  first `x-forwarded-for` entry; Vercel overwrites both), adds
+  `x-control-proxy-secret`, and rewrites to `CONTROL_API_UPSTREAM`. The secret
+  is a request header to the API only: it is never in the build output, the
+  page or a response.
+- **Vercel only.** The proxy trusts `x-real-ip`/`x-forwarded-for` because
+  Vercel overwrites them. A self-hosted `next start` (the compose stack) passes
+  a client's own `x-real-ip` through, so **never set `CONTROL_PROXY_SECRET` on
+  the compose stack**; there, Caddy and `CONTROL_TRUSTED_PROXIES` do this job.
+- The API (`apps/control-api/src/client-address.ts`) uses `x-control-client-ip`
+  **only** when `x-control-proxy-secret` equals its own `CONTROL_PROXY_SECRET`
+  (constant-time compare over SHA-256 digests) and the value is one bare IP
+  address. A missing or wrong secret, an unset `CONTROL_PROXY_SECRET`, or a
+  malformed address falls back to the peer rules unchanged. It does not read
+  `x-forwarded-for` for this, because Render's edge may append to it.
+- Both sides refuse to start (or build) with a `CONTROL_PROXY_SECRET` shorter
+  than 32 printable characters; use `openssl rand -hex 32`. Errors never print
+  the value. Set the **same** value on Render and Vercel. To rotate: set the new
+  value on Render, redeploy, then on Vercel, redeploy; until both match,
+  sign-ins share the peer quota (they still work).
+
+Direct calls to the public `onrender.com` URL (which skip the web) carry no
+secret, so they are all keyed on Render's edge address and share one quota
+**among themselves**; staff and portal users coming through Vercel each get
+their own. The API does not reject secret-less requests (the health route must
+stay open for Render's health check and the keep-alive); refusing them outright
+is a possible follow-up for the owner to decide.
+
 Not verified on a live deployment: that Vercel forwards the overridden request
-headers on a rewrite to an external host.
+headers on a rewrite to an external host, and which address Render presents as
+the peer. Check both on the first deploy: trip the per-address sign-in limit
+from one network with a test account, then confirm a different account can
+still sign in from another network.
 
 ### Free-tier limits
 
@@ -537,11 +571,14 @@ different database and API host. See also `COMPLIANCE-INDIA.md`.
 
 Neon's own point-in-time restore window on the free plan is short; do not rely
 on it alone. Schedule (cron or launchd) a dump from your machine as
-`control_owner` over the direct host, to storage off Neon, Render and Vercel:
+`control_owner` over the direct host, to storage off Neon, Render and Vercel.
+Keep the password in `~/.pgpass` (mode 600), not on the command line, where
+other local users and process listings could see it:
 
 ```sh
 umask 077
-pg_dump -Fc "postgresql://control_owner:<OWNER_PW>@<direct-host>/control?sslmode=require" \
+printf '%s:5432:control:control_owner:%s\n' '<direct-host>' '<OWNER_PW>' >> ~/.pgpass   # once; printf is a builtin
+pg_dump -Fc "host=<direct-host> dbname=control user=control_owner sslmode=require" \
   > control-$(date -u +%Y%m%dT%H%M%SZ).dump
 ```
 
@@ -551,7 +588,7 @@ the dump (`audit-checkpoint.sh` drives the compose stack, so use the same query
 directly):
 
 ```sh
-psql "postgresql://control_owner:<OWNER_PW>@<direct-host>/control?sslmode=require" -X -A -t -c \
+psql "host=<direct-host> dbname=control user=control_owner sslmode=require" -X -A -t -c \
   "SELECT format('{\"sequence\":\"%s\",\"hash\":\"%s\"}', sequence, event_hash) FROM control.audit_event ORDER BY sequence DESC LIMIT 1" \
   > audit-checkpoint-$(date -u +%Y%m%dT%H%M%SZ).json
 ```
