@@ -13,6 +13,7 @@ const PAGES: PageDef[] = [
   { name: "dashboard", path: "/dashboard", auth: true, devanagari: true },
   { name: "pos", path: "/pos", auth: true, devanagari: true },
   { name: "orders", path: "/orders", auth: true, devanagari: true, main: true, heading: "ऑर्डर" },
+  { name: "reports", path: "/reports", auth: true, devanagari: true, main: true, heading: "रिपोर्ट" },
   { name: "settings", path: "/settings", auth: true, devanagari: true, heading: "सेटिंग्स" },
   { name: "inventory", path: "/inventory", auth: true, devanagari: true, heading: "इन्वेंटरी" },
   // #252: pages whose main content used to be hard-coded English.
@@ -26,10 +27,10 @@ const PAGES: PageDef[] = [
 ];
 const DEVANAGARI = /[\u0900-\u097F]/;
 // Dictionary keys look like "pos.page.weigh"; match the known namespaces only.
-const RAW_KEY = /\b(?:nav|common|order|kiosk|pos|kds|inv|acct|settings|team|tables|reservations|giftCards|inventory|menu|session|theme|dashboard|reports|operations|auth|orders|customers|marketing|delivery|labels|attendance|myDeliveries)\.[a-zA-Z][\w]*(?:\.[a-zA-Z][\w]*)*\b/;
+const RAW_KEY = /\b(?:nav|common|order|kiosk|pos|kds|inv|acct|settings|team|tables|reservations|giftCards|inventory|menu|session|theme|dashboard|reports|dayBook|operations|auth|orders|customers|marketing|delivery|labels|attendance|myDeliveries)\.[a-zA-Z][\w]*(?:\.[a-zA-Z][\w]*)*\b/;
 
 test("detects unresolved secondary-page and login keys", () => {
-  for (const key of ["customers.title", "marketing.title", "delivery.title", "labels.title", "attendance.title", "myDeliveries.title", "orders.title", "auth.login.identifier"]) {
+  for (const key of ["customers.title", "marketing.title", "delivery.title", "labels.title", "attendance.title", "myDeliveries.title", "orders.title", "auth.login.identifier", "dayBook.title", "reports.bills.title"]) {
     expect(`Unresolved: ${key}`.match(RAW_KEY)?.[0]).toBe(key);
   }
   expect("support@example.test ₹1,200.00 12.50".match(RAW_KEY)).toBeNull();
@@ -61,6 +62,12 @@ for (const p of PAGES) {
         await expectHindi(page, p.name, size.width, p.devanagari, p.main);
         if (p.heading) {
           await expect(page.getByRole("main").getByRole("heading", { name: p.heading, level: 1, exact: true })).toBeVisible();
+        }
+        if (p.name === "dashboard") {
+          await expect(page.getByRole("main").getByRole("button", { name: "कस्टमाइज़ करें", exact: true })).toBeVisible();
+        }
+        if (p.name === "pos") {
+          await expect(page.getByRole("main").getByRole("button", { name: "आइटम तौलें", exact: true })).toBeVisible();
         }
         if (p.name === "customers") {
           await expect(page.getByRole("button", { name: "नया ग्राहक" })).toBeVisible();
