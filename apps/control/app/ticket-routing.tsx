@@ -47,7 +47,7 @@ function DirectoryChoice({ label, empty, path, value, select }: {
       {page?.items.map((choice) => <option key={choice.id} value={choice.id}>{choice.displayName ?? choice.email}</option>)}
     </NativeSelect></FormField>
     {page?.nextCursor && <Button variant="outline" onClick={() => void more()} disabled={loading}>More choices for {label.toLowerCase()}</Button>}
-    {failed && <small role="status" className="text-destructive">Could not load {label.toLowerCase()} choices.</small>}
+    {failed && <small role="status" className="text-destructive-foreground">Could not load {label.toLowerCase()} choices.</small>}
     {!failed && !page && <small className="text-muted-foreground">Loading {label.toLowerCase()} choices…</small>}
   </div>;
 }

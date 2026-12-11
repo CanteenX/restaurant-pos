@@ -7,7 +7,7 @@ export type StatusTone = "success" | "warning" | "danger" | "info" | "neutral"
 const tones: Record<StatusTone, string> = {
   success: "border-success/25 bg-success/10 text-success-foreground",
   warning: "border-warning/30 bg-warning/10 text-warning-foreground",
-  danger: "border-destructive/25 bg-destructive/10 text-destructive",
+  danger: "border-destructive/25 bg-destructive/10 text-destructive-foreground",
   info: "border-info/25 bg-info/10 text-info-foreground",
   neutral: "border-border bg-muted text-muted-foreground",
 }

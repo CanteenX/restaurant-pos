@@ -35,7 +35,7 @@ export function Helpdesk({ session, onExpired }: { session: Session; onExpired: 
   const path = query.size ? 'tickets?' + query : 'tickets';
   if (queueDenied) return <>
     <PageHeader title="Helpdesk" />
-    <p role="alert" className="mb-3 text-sm text-destructive">{deniedMessage}</p>
+    <p role="alert" className="mb-3 text-sm text-destructive-foreground">{deniedMessage}</p>
     <Button variant="outline" onClick={() => setQueueDenied(false)}>Retry ticket queue</Button>
   </>;
   return <>
@@ -118,7 +118,7 @@ function TicketQueue({ path, filter, scope, directory, manage, reply, onExpired,
   const tickets = page?.items.filter((ticket) => ticket.subject.toLowerCase().includes(term));
 
   return <>
-    {error && <p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}
+    {error && <p role="alert" className="mb-3 text-sm text-destructive-foreground">{error}</p>}
     <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
       <SectionCard title="Ticket queue" aria-label="Ticket queue">
         <TableToolbar>

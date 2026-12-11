@@ -5,7 +5,7 @@ this folder: consume these, don't fork them. Need something new? Add a request i
 
 Stack: Tailwind v4 + shadcn/ui (style `base-nova`, on Base UI) + lucide icons, copied from
 `apps/web/components/ui` at the same package versions. Tokens live in `app/globals.css`
-(Nventra green `--primary: #205b44`, neutral greys, `--radius: 0.625rem`, light theme).
+(POS crimson `--primary: #9F1239`, warm neutrals, and `--radius: 1rem`).
 
 ## Rules that keep the e2e suites green
 

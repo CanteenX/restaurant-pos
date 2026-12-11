@@ -102,7 +102,7 @@ export function Team({ session, rolesOnly = false, onExpired }: { session: Sessi
         {manage && <Button disabled={busy} onClick={() => { setDraft(blank); setResult(''); }}><PlusIcon aria-hidden="true" data-icon="inline-start" />{rolesOnly ? 'Create role' : 'Invite staff'}</Button>}
       </>} />
     <div className="grid gap-4">
-      {error && !confirm && <p role="alert" className="m-0 flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
+      {error && !confirm && <p role="alert" className="m-0 flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2.5 text-sm text-destructive-foreground">
         <TriangleAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{error}</p>}
       {result && <div role="status" className="flex items-start justify-between gap-3 rounded-lg border border-success/25 bg-success/10 px-3 py-2.5 text-sm text-success-foreground">
         <p className="m-0 min-w-0 break-all">{result}</p>
@@ -123,7 +123,7 @@ export function Team({ session, rolesOnly = false, onExpired }: { session: Sessi
     <ConfirmDialog open={!!confirm} onOpenChange={(open) => { if (!open) setConfirm(undefined); }} title={(shown?.label ?? '') + '?'}
       description="This changes the selected account or role immediately." confirmLabel={'Confirm ' + (shown?.label ?? '')} destructive busy={busy} finalFocus={dialogFinalFocus}
       onConfirm={() => confirm && void write(confirm.path, {}, confirm.method)}>
-      {error && <p role="alert" className="m-0 text-sm text-destructive">{error}</p>}
+      {error && <p role="alert" className="m-0 text-sm text-destructive-foreground">{error}</p>}
     </ConfirmDialog>
   </section>;
 }

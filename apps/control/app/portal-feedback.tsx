@@ -33,7 +33,7 @@ export function NoticeRegions({ notice }: { notice: Notice }) {
     <div role="status" aria-live="polite"
       className="rounded-lg text-sm text-success-foreground not-empty:border not-empty:border-success/25 not-empty:bg-success/10 not-empty:px-4 not-empty:py-3">{text('status')}</div>
     <div role="alert" aria-live="assertive"
-      className="rounded-lg bg-transparent p-0 text-sm text-destructive not-empty:border not-empty:border-destructive/25 not-empty:bg-card not-empty:px-4 not-empty:py-3">{text('alert')}</div>
+      className="rounded-lg bg-transparent p-0 text-sm text-destructive-foreground not-empty:border not-empty:border-destructive/25 not-empty:bg-card not-empty:px-4 not-empty:py-3">{text('alert')}</div>
   </>;
 }
 

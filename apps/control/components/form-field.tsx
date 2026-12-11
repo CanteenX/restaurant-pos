@@ -36,7 +36,7 @@ export function FormField({ label, hint, error, className, children }: {
       <Label htmlFor={id}>{label}</Label>
       {control}
       {hint && <p id={hintId} className="m-0 text-xs text-muted-foreground">{hint}</p>}
-      {error && <p id={errorId} className="m-0 text-xs font-medium text-destructive">{error}</p>}
+      {error && <p id={errorId} className="m-0 text-xs font-medium text-destructive-foreground">{error}</p>}
     </div>
   )
 }

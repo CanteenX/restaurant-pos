@@ -156,7 +156,7 @@ export function Dashboard({ session, onExpired, billingAttempts }: { session: Se
           onClick={() => setQueue(queue === 'renewals' ? undefined : 'renewals')}><CalendarClockIcon aria-hidden="true" />Upcoming renewals</Button>}
       </>} />
     {notice && <div role="alert"
-      className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm font-medium text-destructive">
+      className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm font-medium text-destructive-foreground">
       {notice} <Button variant="ghost" size="sm" onClick={() => setNotice('')}>Dismiss</Button>
     </div>}
     {queue === 'overdue' && canReadBilling && <div className="mb-6">
