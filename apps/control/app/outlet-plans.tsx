@@ -2,6 +2,18 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { call, pagePath, useRequestScope, type Page } from './api';
+import { SectionCard } from '@/components/section-card';
+import { FormField } from '@/components/form-field';
+import { EmptyState } from '@/components/empty-state';
+import { StatusBadge } from '@/components/status-badge';
+import { TableRegion } from '@/components/data-table';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { NativeSelect } from '@/components/ui/native-select';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { termTone } from './business-tones';
+import { FormActions, Notice, plainList, rowCard, sectionSpacing } from './business-ui';
 
 type Plan = { code: string; version: number; label: string };
 type Term = { id: string; operation: 'assign' | 'renew' | 'cancel'; startsAt: string | null; endsAt: string | null; planCode: string | null; planVersion: number | null };
@@ -72,32 +84,54 @@ export function OutletPlans({ outletId, verifiedAt, allowManage, onError, onSave
     } catch (failure) { if (!scope.aborted) onError(failure); } finally { if (!scope.aborted) setBusy(false); }
   }
 
-  if (!catalog || !history) return <p role="status">Loading service plans…</p>;
+  if (!catalog || !history) return <div className={sectionSpacing} aria-busy="true">
+    <p role="status" className="sr-only">Loading service plans…</p>
+    <div aria-hidden="true" data-slot="plans-skeleton" className="grid gap-3">
+      <Skeleton className="h-40 w-full rounded-xl" />
+      <Skeleton className="h-32 w-full rounded-xl" />
+    </div>
+  </div>;
+  const changeLabel = operation === 'assign' ? 'Assign service plan' : 'Renew service plan';
   return <>
-    {ending && Date.parse(ending) > clock && <aside><h3>Upcoming renewal</h3><p>Term ends <time dateTime={ending}>{dateLabel(ending)} UTC</time>.</p></aside>}
+    {ending && Date.parse(ending) > clock && <Notice className={sectionSpacing}>
+      <h3 className="m-0 mb-1 text-sm font-semibold">Upcoming renewal</h3>
+      <p className="m-0 text-sm">Term ends <time dateTime={ending} className="font-medium">{dateLabel(ending)} UTC</time>.</p>
+    </Notice>}
     {allowManage && (clock - Date.parse(verifiedAt) <= 600_000 ?
-      <form key={latest?.id ?? 'initial'} onSubmit={save}><fieldset disabled={busy}>
-        <legend>{operation === 'assign' ? 'Assign service plan' : 'Renew service plan'}</legend>
-        <label>Plan<select name="plan" required defaultValue={latest?.planCode ? latest.planCode + ':' + latest.planVersion : ''}>
-          <option value="" disabled>Choose a plan</option>
-          {catalog.map((plan) => <option key={plan.code + ':' + plan.version} value={plan.code + ':' + plan.version}>{plan.label} · v{plan.version}</option>)}
-        </select></label>
-        <div className="dates">
-          <label>Starts on<input type="date" name="starts" defaultValue={recommendedStart} required /></label>
-          <label>Ends on<input type="date" name="ends" required /></label>
-        </div>
-        <small>Dates start at midnight UTC.</small>
-        <button className="primary" type="submit">{operation === 'assign' ? 'Assign plan' : 'Renew plan'}</button>
-      </fieldset></form> : <p>Sign in again to change service plans.</p>)}
-    <details><summary>Plan catalog</summary><ul>{catalog.map((plan) =>
-      <li key={plan.code + ':' + plan.version}>{plan.label} · v{plan.version}</li>)}</ul></details>
-    <h3>Plan history</h3>
-    {history.items.length ? <div className="table-scroll" role="region" tabIndex={0} aria-label="Plan history table"><table>
-      <thead><tr><th scope="col">Change</th><th scope="col">Plan</th><th scope="col">Starts (UTC)</th><th scope="col">Ends (UTC)</th></tr></thead>
-      <tbody>{history.items.map((term) => <tr key={term.id}><td>{operationLabels[term.operation]}</td>
-        <td>{catalog.find((plan) => plan.code === term.planCode && plan.version === term.planVersion)?.label ?? term.planCode ?? '—'}</td>
-        <td>{dateLabel(term.startsAt)}</td><td>{dateLabel(term.endsAt)}</td></tr>)}</tbody>
-    </table></div> : <p>No service plan history yet.</p>}
-    {history.nextCursor !== null && <button disabled={busy} onClick={more}>More plan history</button>}
+      <SectionCard className={sectionSpacing} title={changeLabel} headingLevel={3} aria-label={changeLabel}
+        description={operation === 'assign' ? 'Choose a plan and the dates its service term runs.' : 'Extend this outlet with a new service term.'}>
+        <form key={latest?.id ?? 'initial'} onSubmit={save}><fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0">
+          <legend className="sr-only">{changeLabel}</legend>
+          <FormField label="Plan"><NativeSelect name="plan" required defaultValue={latest?.planCode ? latest.planCode + ':' + latest.planVersion : ''}>
+            <option value="" disabled>Choose a plan</option>
+            {catalog.map((plan) => <option key={plan.code + ':' + plan.version} value={plan.code + ':' + plan.version}>{plan.label} · v{plan.version}</option>)}
+          </NativeSelect></FormField>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FormField label="Starts on"><Input type="date" name="starts" defaultValue={recommendedStart} required /></FormField>
+            <FormField label="Ends on" hint="Dates start at midnight UTC."><Input type="date" name="ends" required /></FormField>
+          </div>
+          <FormActions><Button type="submit">{operation === 'assign' ? 'Assign plan' : 'Renew plan'}</Button></FormActions>
+        </fieldset></form>
+      </SectionCard> : <Notice tone="warning" className={sectionSpacing}>Sign in again to change service plans.</Notice>)}
+    <details className={sectionSpacing + ' group rounded-xl border border-border bg-card shadow-xs'}>
+      <summary className="cursor-pointer rounded-xl px-5 py-3 text-sm font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/50">Plan catalog</summary>
+      <ul className={plainList + ' border-t border-border px-5 py-4'}>{catalog.map((plan) =>
+        <li key={plan.code + ':' + plan.version} className={rowCard}>
+          <span className="text-sm font-medium">{plan.label}</span><StatusBadge>{'v' + plan.version}</StatusBadge>
+        </li>)}</ul>
+    </details>
+    <SectionCard className={sectionSpacing} title="Plan history" headingLevel={3}>
+      {history.items.length ? <TableRegion label="Plan history table"><Table>
+        <TableHeader><TableRow><TableHead scope="col">Change</TableHead><TableHead scope="col">Plan</TableHead>
+          <TableHead scope="col">Starts (UTC)</TableHead><TableHead scope="col">Ends (UTC)</TableHead></TableRow></TableHeader>
+        <TableBody>{history.items.map((term) => <TableRow key={term.id}>
+          <TableCell><StatusBadge tone={termTone(term.operation)}>{operationLabels[term.operation]}</StatusBadge></TableCell>
+          <TableCell className="font-medium">{catalog.find((plan) => plan.code === term.planCode && plan.version === term.planVersion)?.label ?? term.planCode ?? '—'}</TableCell>
+          <TableCell className="tabular-nums">{dateLabel(term.startsAt)}</TableCell><TableCell className="tabular-nums">{dateLabel(term.endsAt)}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table></TableRegion> : <EmptyState title="No service plan history yet."
+        description={allowManage ? 'Assign a plan above to start this outlet\'s service term.' : 'Assigned and renewed plans appear here.'} />}
+      {history.nextCursor !== null && <Button variant="outline" size="sm" className="mt-3" disabled={busy} onClick={more}>More plan history</Button>}
+    </SectionCard>
   </>;
 }
