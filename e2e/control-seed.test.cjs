@@ -34,3 +34,17 @@ test('rejects non-fixture input before initializing the database client', () => 
     assert.equal(result.stderr, 'Control browser fixture seed failed.\n');
   }
 });
+test('each browser spec signs in with its own staff fixture so TOTP codes are never replayed across specs', () => {
+  const { readdirSync, readFileSync } = require('node:fs');
+  const dir = __dirname + '/control/';
+  const owners = new Map();
+  for (const file of readdirSync(dir).filter((name) => name.endsWith('.spec.ts'))) {
+    const source = readFileSync(dir + file, 'utf8');
+    if (!source.includes('Verification code')) continue;
+    for (const email of new Set(source.match(/[\w.-]+-staff@example\.test/g) ?? [])) {
+      owners.set(email, [...(owners.get(email) ?? []), file]);
+    }
+  }
+  const shared = [...owners].filter(([, files]) => files.some((file) => file.startsWith('portal-support-ui')) && files.length > 1);
+  assert.deepEqual(shared, []);
+});
