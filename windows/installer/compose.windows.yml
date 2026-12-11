@@ -1,0 +1,36 @@
+# Setup owns version changes on Windows. Do not give an updater access to the Docker socket.
+x-package-resource-labels: &package-resource-labels
+  io.nventra.windows.installation: ${NVENTRA_WINDOWS_INSTALLATION_ID:?missing installer ownership ID}
+
+services:
+  postgres:
+    container_name: nventra-pos-windows-postgres
+  db-setup:
+    container_name: nventra-pos-windows-db-setup
+  backend:
+    container_name: nventra-pos-windows-backend
+    volumes: !override
+      - db_runtime_auth:/run/nventra-db:ro
+      - uploads_data:/data/uploads
+      - state:/data/state
+    device_cgroup_rules: !reset []
+    environment:
+      UPDATER_URL: ""
+      UPDATER_TOKEN: ""
+  web:
+    container_name: nventra-pos-windows-web
+  updater: !reset null
+
+volumes:
+  pg_data:
+    labels: *package-resource-labels
+  db_runtime_auth:
+    labels: *package-resource-labels
+  uploads_data:
+    labels: *package-resource-labels
+  state:
+    labels: *package-resource-labels
+
+networks:
+  default:
+    labels: *package-resource-labels
