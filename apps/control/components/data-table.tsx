@@ -12,8 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 // Build rows with components/ui/table (Table, TableHeader, TableRow, TableHead, TableCell).
 
 // Keyboard-focusable, labelled horizontal scroll region around a table, with a
-// visible cue on narrow screens. Keeps the `table-scroll` class: styles.css and
-// e2e/control-table-access.test.cjs both rely on it.
+// visible cue on narrow screens.
 export function TableRegion({ label, className, children }: {
   label: string
   className?: string
@@ -21,8 +20,8 @@ export function TableRegion({ label, className, children }: {
 }) {
   return (
     <div data-slot="table-region-wrapper" className="min-w-0">
-      <p className="table-scroll-hint m-0 mb-1 text-xs text-muted-foreground">Scroll horizontally to see all columns</p>
-      <div className={cn("table-scroll overflow-x-auto rounded-lg border border-border bg-card", className)}
+      <p className="m-0 mb-1 hidden text-xs text-muted-foreground max-[600px]:block">Scroll horizontally to see all columns</p>
+      <div className={cn("table-scroll mb-2 overflow-x-auto rounded-lg border border-border bg-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", className)}
         role="region" tabIndex={0} aria-label={label}>
         {children}
       </div>
