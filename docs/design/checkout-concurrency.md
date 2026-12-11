@@ -48,7 +48,7 @@ The row locks above only serialize writers that run the new code. An old backend
 
 ### Rollback across the v1.2.0 migration (accepted 11 Dec 2026)
 
-The #391 migrations are additive, with no drops or renames: `20261210102100_checkout_attempt_results` adds one table with a foreign key to `orders`, and `20261211120000_gateway_payment_release` adds three nullable columns to `gateway_payments` (`releasedAt`, `releasedById`, `releaseReason`). Rolling back to v1.1.x leaves them in place and unused, and the old backend takes no writer lock, so **after a rollback the pre-#391 checkout races and the multi-writer exposure return until the install is upgraded again.** The owner accepted this. Future #391 migrations must stay additive so this rollback remains possible.
+The #391 migrations are additive, with no drops or renames: `20261210102100_checkout_attempt_results` adds one table with a foreign key to `orders`, `20261211120000_gateway_payment_release` adds three nullable columns to `gateway_payments` (`releasedAt`, `releasedById`, `releaseReason`), and `20261211180000_gateway_payment_resolution` adds the enum type `GatewayResolution` and seven nullable columns to `gateway_payments` (`resolution`, `resolvedAt`, `resolvedById`, `resolutionReason`, `refundReference`, `capturedAmount`, `overpaidAmount`). Rolling back to v1.1.x leaves them in place and unused, and the old backend takes no writer lock, so **after a rollback the pre-#391 checkout races and the multi-writer exposure return until the install is upgraded again.** The owner accepted this. Future #391 migrations must stay additive so this rollback remains possible.
 
 ## Test plan and PR boundaries
 

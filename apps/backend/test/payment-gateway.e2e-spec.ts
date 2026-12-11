@@ -18,9 +18,11 @@ import {
   signMockWebhook,
 } from './../src/integration-hub/payments/mock-gateway';
 import { unsettledGatewayReservation } from './../src/integration-hub/payments/payment-gateway';
+import { PaymentGatewayService } from './../src/integration-hub/payments/payment-gateway.service';
 import { getProvider } from './../src/integration-hub/providers/registry';
 import { PermissionsSyncService } from './../src/permissions/permissions-sync.service';
 import { PrismaService } from './../src/prisma/prisma.service';
+import { holdLocks, lockRows, waitQueued } from './lock-barrier';
 import { listenOnLoopback } from './loopback-server';
 
 const tag = randomUUID().slice(0, 6);
@@ -786,6 +788,308 @@ describe('Payment gateway (e2e)', () => {
       expect(res.body.message).toMatch(/online payment/i);
       expect(await prisma.gatewayPayment.count({ where: { orderId } })).toBe(1);
       expect(await prisma.order.count({ where: { id: orderId } })).toBe(1);
+    });
+  });
+  describe('resolving a captured but unsettled attempt', () => {
+    const O = '/api/v1/orders';
+    const reason = 'Checked the provider dashboard: captured, bill reconciled';
+    const record = (id: string, body: object = { reason }, query = q) =>
+      owner.post(`${P}/attempts/${id}/record${query}`).send(body);
+    const refunded = (
+      id: string,
+      body: object = { reason, providerRefundChecked: true },
+      query = q,
+    ) => owner.post(`${P}/attempts/${id}/refunded${query}`).send(body);
+    const cash = (orderId: string, amount: number) =>
+      owner
+        .post(`${O}/${orderId}/checkout${q}`)
+        .send({ payments: [{ method: 'CASH', amount }] });
+    const mock = () => getProvider('mock-gateway') as MockPaymentGateway;
+    const orderOf = (id: string) =>
+      prisma.order.findUniqueOrThrow({ where: { id } });
+    const audits = (action: string, orderId: string) =>
+      prisma.auditLog.findMany({ where: { action, entityId: orderId } });
+
+    // A QR for `price` the provider confirms captured for `capturedMinor`,
+    // that settlement flagged instead of putting on the bill.
+    const unsettled = async (price: number, capturedMinor: number) => {
+      const orderId = await newOrder(price);
+      const a = (await attempt(orderId).expect(201)).body;
+      mock().simulate(a.externalId, 'SUCCEEDED', capturedMinor);
+      await prisma.gatewayPayment.update({
+        where: { id: a.id },
+        data: {
+          status: 'SUCCEEDED',
+          settlementError: 'The gateway confirmed a different amount',
+        },
+      });
+      return { orderId, a };
+    };
+
+    it('needs the explicit grant', async () => {
+      const { a } = await unsettled(310, 31000);
+      const ownerUser = await prisma.user.findFirstOrThrow({
+        where: { email: `pg-a-${tag}@example.com` },
+      });
+      const permission = await prisma.permission.findUniqueOrThrow({
+        where: { key: 'payments.gateway.release' },
+      });
+      const key = {
+        userId_permissionId: {
+          userId: ownerUser.id,
+          permissionId: permission.id,
+        },
+      };
+      const grant = await prisma.userPermissionOverride.findUniqueOrThrow({
+        where: key,
+      });
+      await prisma.userPermissionOverride.delete({ where: key });
+      try {
+        await record(a.id).expect(403);
+        await refunded(a.id).expect(403);
+      } finally {
+        await prisma.userPermissionOverride.create({ data: grant });
+      }
+    });
+
+    it('validates the reason and the refund confirmation', async () => {
+      const { a } = await unsettled(311, 31100);
+      await record(a.id, {}).expect(400);
+      await record(a.id, { reason: 'abc' }).expect(400);
+      await record(a.id, { reason: 'x'.repeat(301) }).expect(400);
+      await record(a.id, { reason, amount: 1 }).expect(400);
+      await refunded(a.id, { reason }).expect(400);
+      await refunded(a.id, { reason, providerRefundChecked: false }).expect(
+        400,
+      );
+      await refunded(a.id, {
+        reason,
+        providerRefundChecked: true,
+        refundReference: 'r'.repeat(101),
+      }).expect(400);
+    });
+
+    it('refuses a user not assigned to the branch', async () => {
+      const { a } = await unsettled(312, 31200);
+      const ownerUser = await prisma.user.findFirstOrThrow({
+        where: { email: `pg-a-${tag}@example.com` },
+      });
+      const branchId = q.slice('?branchId='.length);
+      const key = { userId_branchId: { userId: ownerUser.id, branchId } };
+      const assignment = await prisma.userBranch.findUniqueOrThrow({
+        where: key,
+      });
+      await prisma.userBranch.delete({ where: key });
+      try {
+        await record(a.id).expect(404);
+        await refunded(a.id).expect(404);
+      } finally {
+        await prisma.userBranch.create({ data: assignment });
+      }
+      const row = await prisma.gatewayPayment.findUniqueOrThrow({
+        where: { id: a.id },
+      });
+      expect(row.resolution).toBeNull();
+    });
+
+    it('records an under-payment and leaves the rest collectable', async () => {
+      const { orderId, a } = await unsettled(300, 10000);
+      await cash(orderId, 300).expect(409);
+      const res = await record(a.id).expect(201);
+      expect(res.body).toMatchObject({
+        settled: true,
+        resolution: 'RECORDED',
+        capturedAmount: '100.00',
+        overpaidAmount: null,
+      });
+      const paid = await payments(orderId);
+      expect(paid.map((p) => [p.method, Number(p.amount)])).toEqual([
+        ['UPI', 100],
+      ]);
+      expect(paid[0].clientRequestId).toBe(`gw_${a.id}`);
+      expect((await orderOf(orderId)).status).toBe('OPEN');
+      await cash(orderId, 200).expect(201);
+      expect((await orderOf(orderId)).status).toBe('PAID');
+    });
+
+    it('records an exact capture and closes the bill', async () => {
+      const { orderId, a } = await unsettled(301, 30100);
+      await record(a.id).expect(201);
+      expect((await payments(orderId)).map((p) => Number(p.amount))).toEqual([
+        301,
+      ]);
+      expect((await orderOf(orderId)).status).toBe('PAID');
+    });
+
+    it('records an over-payment up to the balance and keeps the excess owed', async () => {
+      const { orderId, a } = await unsettled(302, 35000);
+      const res = await record(a.id).expect(201);
+      expect(res.body).toMatchObject({
+        resolution: 'RECORDED',
+        capturedAmount: '350.00',
+        overpaidAmount: '48.00',
+      });
+      expect((await payments(orderId)).map((p) => Number(p.amount))).toEqual([
+        302,
+      ]);
+      expect((await orderOf(orderId)).status).toBe('PAID');
+      const [row] = await audits('payment.gateway_recorded', orderId);
+      expect(row.metadata).toMatchObject({
+        attemptId: a.id,
+        capturedAmount: '350.00',
+        appliedAmount: '302.00',
+        overpaidAmount: '48.00',
+        reason,
+      });
+    });
+
+    it('records through the real flow: a different-amount webhook capture', async () => {
+      const orderId = await newOrder(305);
+      const a = (await attempt(orderId).expect(201)).body;
+      await webhook({
+        externalId: a.externalId,
+        status: 'SUCCEEDED',
+        amountMinor: 20000,
+      }).expect(200);
+      mock().simulate(a.externalId, 'SUCCEEDED', 20000);
+      await record(a.id).expect(201);
+      expect((await payments(orderId)).map((p) => Number(p.amount))).toEqual([
+        200,
+      ]);
+    });
+
+    it('a repeat record is a no-op', async () => {
+      const { orderId, a } = await unsettled(303, 30300);
+      await record(a.id).expect(201);
+      const again = await record(a.id).expect(201);
+      expect(again.body.resolution).toBe('RECORDED');
+      expect(await payments(orderId)).toHaveLength(1);
+      expect(await audits('payment.gateway_recorded', orderId)).toHaveLength(1);
+      await refunded(a.id).expect(409);
+    });
+
+    it('refuses to record when the provider does not confirm the capture', async () => {
+      const { orderId, a } = await unsettled(304, 30400);
+      mock().simulate(a.externalId, 'FAILED');
+      const res = await record(a.id).expect(409);
+      expect(res.body.message).toMatch(/provider/i);
+      expect(await payments(orderId)).toHaveLength(0);
+    });
+
+    it('marks refunded, frees the bill and records nothing', async () => {
+      const { orderId, a } = await unsettled(306, 30600);
+      const res = await refunded(a.id, {
+        reason,
+        providerRefundChecked: true,
+        refundReference: 'rfnd_123',
+      }).expect(201);
+      expect(res.body).toMatchObject({
+        resolution: 'REFUNDED',
+        settled: false,
+        refundReference: 'rfnd_123',
+      });
+      expect(await payments(orderId)).toHaveLength(0);
+      expect(
+        await prisma.gatewayPayment.count({
+          where: { id: a.id, ...unsettledGatewayReservation() },
+        }),
+      ).toBe(0);
+      await refunded(a.id).expect(201); // repeat is a no-op
+      await record(a.id).expect(409);
+      const [row] = await audits('payment.gateway_refunded', orderId);
+      expect(row.metadata).toMatchObject({
+        attemptId: a.id,
+        refundReference: 'rfnd_123',
+        providerRefundChecked: true,
+        providerVerified: false,
+        reason,
+      });
+      expect(await audits('payment.gateway_refunded', orderId)).toHaveLength(1);
+      await cash(orderId, 306).expect(201);
+    });
+
+    it('is not allowed on an attempt that is not captured and unsettled', async () => {
+      const orderId = await newOrder(307);
+      const a = (await attempt(orderId).expect(201)).body;
+      await record(a.id).expect(409);
+      await refunded(a.id).expect(409);
+      const settledOrder = await newOrder(308);
+      const s = (await attempt(settledOrder).expect(201)).body;
+      await webhook({ externalId: s.externalId, status: 'SUCCEEDED' }).expect(
+        200,
+      );
+      await refunded(s.id).expect(409);
+      expect(await payments(settledOrder)).toHaveLength(1);
+    });
+
+    it('the checkout refusal names the record and refund actions', async () => {
+      const { orderId } = await unsettled(309, 30900);
+      const res = await cash(orderId, 309).expect(409);
+      expect(res.body.message).toMatch(/record/i);
+      expect(res.body.message).toMatch(/refund/i);
+    });
+
+    // Behind a held order lock, PostgreSQL queues the writers in order.
+    const race = async (
+      orderId: string,
+      writers: (() => Promise<unknown>)[],
+    ) => {
+      const held = await holdLocks(prisma, lockRows('orders', [orderId]));
+      const started: Promise<unknown>[] = [];
+      try {
+        for (const writer of writers) {
+          started.push(writer());
+          expect(
+            await waitQueued(prisma, held.pid, started.length),
+          ).toBeGreaterThanOrEqual(started.length);
+        }
+      } finally {
+        await held.release();
+      }
+      return Promise.allSettled(started);
+    };
+
+    it('a late settle and a record race to exactly one payment', async () => {
+      const { orderId, a } = await unsettled(320, 32000);
+      const row = await prisma.gatewayPayment.findUniqueOrThrow({
+        where: { id: a.id },
+      });
+      const service: unknown = app.get(PaymentGatewayService);
+      const gateway = service as {
+        settle(attempt: unknown): Promise<unknown>;
+      };
+      const settled = await race(orderId, [
+        () => gateway.settle(row),
+        () => record(a.id).then((r) => r.status),
+      ]);
+      expect(settled.map((s) => s.status)).toEqual(['fulfilled', 'fulfilled']);
+      expect((settled[1] as PromiseFulfilledResult<number>).value).toBe(201);
+      const paid = await payments(orderId);
+      expect(paid).toHaveLength(1);
+      expect(paid[0].clientRequestId).toBe(`gw_${a.id}`);
+      const after = await prisma.gatewayPayment.findUniqueOrThrow({
+        where: { id: a.id },
+      });
+      expect(after.paymentId).toBe(paid[0].id);
+      expect((await orderOf(orderId)).status).toBe('PAID');
+    });
+
+    it('record and refunded racing end in exactly one outcome', async () => {
+      const { orderId, a } = await unsettled(321, 32100);
+      const settled = await race(orderId, [
+        () => refunded(a.id).then((r) => r.status),
+        () => record(a.id).then((r) => r.status),
+      ]);
+      const codes = settled.map(
+        (s) => (s as PromiseFulfilledResult<number>).value,
+      );
+      const after = await prisma.gatewayPayment.findUniqueOrThrow({
+        where: { id: a.id },
+      });
+      const paid = await payments(orderId);
+      expect(codes).toEqual([201, 409]);
+      expect(after.resolution).toBe('REFUNDED');
+      expect(paid).toHaveLength(0);
     });
   });
 });

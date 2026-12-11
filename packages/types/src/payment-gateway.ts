@@ -33,6 +33,39 @@ export const releaseGatewayPaymentSchema = z
   .strict();
 export type ReleaseGatewayPaymentDto = z.infer<typeof releaseGatewayPaymentSchema>;
 
+// Resolving a captured gateway payment that could not be put on the bill
+// automatically (#391, owner decision "record or refund"). Both actions need
+// the explicit-grant permission payments.gateway.release and a reason.
+const resolutionReason = z.string().trim().min(5).max(300);
+
+// Record: put the provider-confirmed captured amount on the bill. The server
+// reads the amount from the provider; nothing about money comes from here.
+export const recordGatewayPaymentSchema = z
+  .object({ reason: resolutionReason })
+  .strict();
+export type RecordGatewayPaymentDto = z.infer<typeof recordGatewayPaymentSchema>;
+
+// Refunded: staff already refunded the payment in the provider dashboard.
+// Closes the attempt and frees the bill; records nothing on the bill.
+export const refundedGatewayPaymentSchema = z
+  .object({
+    reason: resolutionReason,
+    providerRefundChecked: z.literal(true, {
+      error:
+        "Refund the payment in the provider dashboard and confirm it before marking it refunded",
+    }),
+    refundReference: z
+      .string()
+      .trim()
+      .max(100)
+      .optional()
+      .transform((v) => v || undefined),
+  })
+  .strict();
+export type RefundedGatewayPaymentDto = z.infer<
+  typeof refundedGatewayPaymentSchema
+>;
+
 export const gatewayPaymentStatusSchema = z.enum([
   "CREATED",
   "PENDING",

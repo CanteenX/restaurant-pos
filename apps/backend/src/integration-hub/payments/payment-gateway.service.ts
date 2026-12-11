@@ -18,6 +18,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { ProviderContext } from '../providers/provider';
 import { getProvider } from '../providers/registry';
 import { decryptSecret } from '../secret-box';
+import { assertAssignedToBranch } from './branch-assignment';
 import { recordLateCapture, releaseNote } from './late-capture';
 import {
   assertReleasable,
@@ -121,6 +122,12 @@ export class PaymentGatewayService {
       released: a.releasedAt !== null,
       releasedAt: a.releasedAt,
       releaseReason: a.releaseReason,
+      resolution: a.resolution,
+      resolvedAt: a.resolvedAt,
+      resolutionReason: a.resolutionReason,
+      refundReference: a.refundReference,
+      capturedAmount: a.capturedAmount?.toFixed(2) ?? null,
+      overpaidAmount: a.overpaidAmount?.toFixed(2) ?? null,
       createdAt: a.createdAt,
       updatedAt: a.updatedAt,
     };
@@ -435,6 +442,7 @@ export class PaymentGatewayService {
     id: string,
     dto: ReleaseGatewayPaymentDto,
   ) {
+    await assertAssignedToBranch(this.prisma, user.id, branchId);
     const attempt = await this.prisma.gatewayPayment.findFirst({
       where: { id, branchId, restaurantId: user.restaurantId },
     });
@@ -487,28 +495,61 @@ export class PaymentGatewayService {
     return this.view(released);
   }
 
+  /**
+   * Asks the provider for the attempt's current status. Fails closed (409)
+   * when the gateway is not connected or cannot be asked; `action` names
+   * what is being refused ("released", "recorded").
+   */
+  private async askProvider(
+    restaurantId: string,
+    attempt: GatewayPayment,
+    action: string,
+  ): Promise<PaymentStatusResult> {
+    const ctx = await this.context(restaurantId, attempt.provider);
+    if (!ctx || !attempt.externalId) {
+      throw new ConflictException(
+        `The payment gateway is not connected, so this payment cannot be checked. Reconnect it before it can be ${action}.`,
+      );
+    }
+    try {
+      return await this.gateway(attempt.provider).fetchStatus(
+        ctx,
+        attempt.externalId,
+      );
+    } catch (e) {
+      throw new ConflictException(
+        `Could not check the payment at the provider, so it cannot be ${action}: ${mapGatewayError(e).message}`,
+      );
+    }
+  }
+
+  /**
+   * The amount the provider confirms captured, for recording it on the bill.
+   * Fails closed unless the provider reports SUCCEEDED with a sane amount.
+   */
+  async providerCapturedAmount(
+    restaurantId: string,
+    attempt: GatewayPayment,
+  ): Promise<Prisma.Decimal> {
+    const report = await this.askProvider(restaurantId, attempt, 'recorded');
+    if (
+      report.status !== 'SUCCEEDED' ||
+      !Number.isSafeInteger(report.amountMinor) ||
+      report.amountMinor <= 0
+    ) {
+      throw new ConflictException(
+        'The provider does not confirm this payment as captured, so it cannot be recorded. Check the provider dashboard.',
+      );
+    }
+    return new Prisma.Decimal(report.amountMinor).div(100).toDecimalPlaces(2);
+  }
+
   /** The provider's current status; refuses when it is captured or unknown. */
   private async providerStatusForRelease(
     restaurantId: string,
     attempt: GatewayPayment,
   ): Promise<PaymentStatusResult> {
-    const ctx = await this.context(restaurantId, attempt.provider);
-    if (!ctx) {
-      throw new ConflictException(
-        'The payment gateway is not connected, so this payment cannot be checked. Reconnect it before releasing.',
-      );
-    }
-    let report: PaymentStatusResult;
-    try {
-      report = await this.gateway(attempt.provider).fetchStatus(
-        ctx,
-        attempt.externalId!,
-      );
-    } catch (e) {
-      throw new ConflictException(
-        `Could not check the payment at the provider, so it cannot be released: ${mapGatewayError(e).message}`,
-      );
-    }
+    const report = await this.askProvider(restaurantId, attempt, 'released');
     if (report.status === 'SUCCEEDED') {
       throw new ConflictException(
         'The provider reports this payment as captured. It cannot be released: settle or refund it at the provider.',
@@ -531,14 +572,8 @@ export class PaymentGatewayService {
     id: string,
     externalId: string,
   ) {
-    const assignment = { userId: user.id, branchId };
-    const assertAssigned = async (db: Prisma.TransactionClient) => {
-      const allowed = await db.userBranch.findUnique({
-        where: { userId_branchId: assignment },
-        select: { userId: true },
-      });
-      if (!allowed) throw new NotFoundException('Payment attempt not found');
-    };
+    const assertAssigned = (db: Prisma.TransactionClient) =>
+      assertAssignedToBranch(db, user.id, branchId);
     await assertAssigned(this.prisma);
     const attempt = await this.prisma.gatewayPayment.findFirst({
       where: { id, branchId, restaurantId: user.restaurantId },

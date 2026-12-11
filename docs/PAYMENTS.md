@@ -86,15 +86,56 @@ for free:
   still links the winner's row instead of reporting an error.
 
 If the money arrived but the order can no longer take it (closed with cash
-meanwhile, or the gateway confirmed a different amount), the attempt keeps
+meanwhile, or the gateway confirmed a different amount), the attempt is
 `SUCCEEDED`, gets a `settlementError`, and an audit entry
-`payment.gateway_unsettled` is written. **That money must be refunded or
-reconciled by a person**; refunds through the adapter are a follow-up issue.
+`payment.gateway_unsettled` is written. While it is unresolved it **holds the
+bill**: checkout, new QRs, edits, cancel and merge are refused until a manager
+resolves it (see "Resolving a captured payment" below).
 
-A confirmation for a different amount than the attempt is never settled: the
-attempt keeps its open status and gets the `settlementError`, and a flagged
-attempt is never settled by any later report, even one with the right amount.
-A repeat of the same bad report is not flagged or audited again.
+A confirmation for a different amount than the attempt is never settled
+automatically: the attempt is recorded as `SUCCEEDED` (the money was
+captured) with the `settlementError`, and a flagged attempt is never settled
+by any later report, even one with the right amount. A repeat of the same bad
+report is not flagged or audited again.
+
+### Resolving a captured payment (owner decision "record or refund", #391)
+
+Two manager actions resolve a `SUCCEEDED` attempt with a `settlementError`.
+Both need the explicit-grant permission `payments.gateway.release` (no role
+has it by default) and an assignment to the attempt's branch, take a reason
+(5-300 characters), run under the order lock, write their audit row in the
+same transaction, and are idempotent (a repeat returns the attempt
+unchanged). Racing each other or a late automatic settlement, exactly one
+outcome wins.
+
+- **Record** (`POST /attempts/:id/record?branchId=`, `{ reason }`): the server
+  asks the provider for the captured amount (refused if the provider does not
+  confirm `SUCCEEDED`, or cannot be asked). That amount goes on the bill as a
+  gateway payment through the normal settlement path with the same idempotent
+  request id `gw_<attemptId>`, so it can never be recorded twice.
+  - Captured less than or equal to the balance: a normal payment; any rest
+    stays collectable.
+  - Captured more than the balance: the payment is recorded **up to the
+    balance** (revenue stays right). The excess is not dropped: it is stored
+    on the attempt as `overpaidAmount` (with `capturedAmount`), in the
+    `payment.gateway_recorded` audit row and a warning log, and is owed back to
+    the guest: refund it at the provider. (The payment's `tendered` /
+    `changeGiven` fields mean cash handed back at the till and print as
+    "Change" on the receipt, so they are not used for this.)
+  - Refused when the bill is already closed or paid: refund the guest instead
+    and mark it refunded.
+- **Mark refunded** (`POST /attempts/:id/refunded?branchId=`,
+  `{ reason, providerRefundChecked: true, refundReference? }`, reference up to
+  100 characters): staff refunded it in the provider dashboard first. The
+  attempt is closed with `resolution = REFUNDED`, nothing is recorded on the
+  bill, and the bill is freed. The adapters cannot report refunds, so this
+  relies on the confirmation and the `payment.gateway_refunded` audit row
+  (`providerVerified: false`). A settlement for an attempt marked refunded is
+  refused, so the money never lands on the bill afterwards.
+
+`GET /orders/:orderId/attempts/unresolved?branchId=` lists the bill's
+attempts waiting for one of these actions; the till shows them with both
+actions to users holding the permission.
 
 A signed webhook for a payment we have no attempt for (for example a create
 that timed out at the gateway but still went through) is acknowledged with
@@ -116,6 +157,10 @@ All under `/api/v1/payment-gateway`; staff endpoints need `bills.print`
 | GET | `/orders/:orderId/attempts/open?branchId=` | `{ attempt }`: the bill's still-payable QR (checked with the gateway first), or `null` |
 | GET | `/available` | Connected gateways the till may offer: `[{ key, name }]` (enabled, keys saved, last test passed) |
 | POST | `/attempts/:id/refresh` | Poll the gateway, settle if it succeeded |
+| GET | `/orders/:orderId/attempts/unresolved?branchId=` | Captured attempts on the bill waiting to be recorded or refunded |
+| POST | `/attempts/:id/release?branchId=` | Release a stuck reservation (`payments.gateway.release`; `releaseGatewayPaymentSchema`) |
+| POST | `/attempts/:id/record?branchId=` | Record a captured, unsettled payment on the bill (`payments.gateway.release`; `recordGatewayPaymentSchema`) |
+| POST | `/attempts/:id/refunded?branchId=` | Mark it refunded at the provider (`payments.gateway.release`; `refundedGatewayPaymentSchema`) |
 | POST | `/webhook/:restaurantId/:provider` | Public; adapter-verified signature |
 
 ## Razorpay (dynamic UPI QR)

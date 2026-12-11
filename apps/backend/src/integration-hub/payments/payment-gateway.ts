@@ -213,12 +213,16 @@ export function gatewayQrOpenSince(now = new Date()): Date {
  * Attempts that hold the bill: no further tender until they settle or are
  * resolved. A staff release lifts the hold on a stuck attempt, but never on
  * one the provider has confirmed captured (#391): that money is at the
- * provider, so a late capture after a release blocks again.
+ * provider, so a late capture after a release blocks again until a manager
+ * records it on the bill or marks it refunded.
  */
 export function unsettledGatewayReservation(): Prisma.GatewayPaymentWhereInput {
   return {
     paymentId: null,
+    // A person resolved it: recorded on the bill, or refunded at the provider.
+    resolvedAt: null,
     OR: [
+      // Captured money holds the bill until it is settled or resolved.
       { status: 'SUCCEEDED' },
       {
         releasedAt: null,

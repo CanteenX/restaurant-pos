@@ -10,6 +10,7 @@ import {
   PaymentGatewayController,
   PaymentGatewayWebhookController,
 } from './payments/payment-gateway.controller';
+import { GatewayResolutionService } from './payments/gateway-resolution.service';
 import { PaymentGatewayService } from './payments/payment-gateway.service';
 
 @Module({
@@ -24,6 +25,7 @@ import { PaymentGatewayService } from './payments/payment-gateway.service';
     IntegrationHubService,
     AggregatorOrdersService,
     PaymentGatewayService,
+    GatewayResolutionService,
     BranchAccessService,
   ],
   exports: [IntegrationHubService, PaymentGatewayService],

@@ -1632,6 +1632,8 @@ export class OrdersService {
               'This order has not been accepted yet - accept it before taking payment',
             );
           }
+          if (fromGatewaySettlement)
+            await this.assertGatewayNotRefunded(dto.requestId, tx);
           const qrOverride = fromGatewaySettlement
             ? null
             : await this.assertNoLiveGatewayQr(orderId, dto, tx);
@@ -2076,6 +2078,27 @@ export class OrdersService {
    * the bill, even when the gateway cannot be asked (switched off, bad keys).
    * Returns what to audit when the cashier overrode a live QR.
    */
+  /**
+   * A gateway settlement (`gw_<attemptId>`) for an attempt staff marked
+   * refunded must never put that money on the bill. Checked under the order
+   * lock, so it serialises with marking the attempt refunded (#391).
+   */
+  private async assertGatewayNotRefunded(
+    requestId: string | undefined,
+    db: Prisma.TransactionClient,
+  ) {
+    if (!requestId?.startsWith('gw_')) return;
+    const attempt = await db.gatewayPayment.findUnique({
+      where: { id: requestId.slice('gw_'.length) },
+      select: { resolution: true },
+    });
+    if (attempt?.resolution === 'REFUNDED') {
+      throw new ConflictException(
+        'This online payment was marked refunded and cannot be put on the bill',
+      );
+    }
+  }
+
   private async assertNoLiveGatewayQr(
     orderId: string,
     dto: CheckoutDto,
@@ -2104,7 +2127,7 @@ export class OrdersService {
       )
     ) {
       throw new ConflictException(
-        'An online payment is starting or settling. Wait for it to reconcile before taking another payment.',
+        'An online payment is starting, settling or was captured but not put on this bill. A manager with the online payment permission must record it on the bill or mark it refunded before another payment can be taken.',
       );
     }
     if (!dto.overrideOpenGatewayQr) {
