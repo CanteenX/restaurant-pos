@@ -141,22 +141,20 @@ function TicketQueue({ path, filter, scope, directory, manage, reply, onExpired,
             <TableBody>{tickets.map((ticket) => <TableRow key={ticket.id}
               data-state={selected === ticket.id ? 'selected' : undefined}>
               <TableCell className="w-full min-w-0 whitespace-normal">
-                <ul role="list" className="m-0 list-none p-0"><li>
-                  <Button variant="ghost" aria-pressed={selected === ticket.id}
-                    className="h-auto w-full flex-col items-start gap-1 whitespace-normal text-left"
-                    onClick={() => { setSelected(ticket.id); setError(''); }}>
-                    <span className="[overflow-wrap:anywhere]">{ticket.subject}</span>
-                    <span className="flex flex-wrap gap-1">
-                      <StatusBadge tone={ticketStatusTone(ticket.status)}>{label(ticket.status)}</StatusBadge>
-                      <StatusBadge tone={ticketPriorityTone(ticket.priority)}>{label(ticket.priority)}</StatusBadge>
-                    </span>
-                  </Button>
-                </li></ul>
+                <Button variant="ghost" aria-pressed={selected === ticket.id}
+                  className="h-auto w-full flex-col items-start gap-1 whitespace-normal text-left"
+                  onClick={() => { setSelected(ticket.id); setError(''); }}>
+                  <span className="[overflow-wrap:anywhere]">{ticket.subject}</span>
+                  <span className="flex flex-wrap gap-1">
+                    <StatusBadge tone={ticketStatusTone(ticket.status)}>{label(ticket.status)}</StatusBadge>
+                    <StatusBadge tone={ticketPriorityTone(ticket.priority)}>{label(ticket.priority)}</StatusBadge>
+                  </span>
+                </Button>
               </TableCell>
               <TableCell className="text-muted-foreground">
                 {ticket.unansweredSince ? <time dateTime={ticket.unansweredSince}>
                   {new Date(ticket.unansweredSince).toLocaleDateString()}
-                </time> : '—'}
+                </time> : <><span aria-hidden="true">—</span><span className="sr-only">No waiting date</span></>}
               </TableCell>
             </TableRow>)}</TableBody>
           </Table>

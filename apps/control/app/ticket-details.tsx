@@ -35,6 +35,12 @@ type Message = { id: string; direction: string; visibility: string; text: string
 type Detail = Ticket & { messages: Page<Message>; replyTarget?: ReplyTarget | null; needsBusinessLinkConfirmation?: boolean;
   scopeLocked?: boolean; replyChannel?: 'portal' | 'email' | null };
 
+class ReplyRefreshError extends Error {
+  constructor(cause: unknown) {
+    super('Could not refresh the conversation after the reply was accepted.', { cause });
+  }
+}
+
 export function TicketDetails({ id, manage, directory, reply, report, clearError, onTriageChange }: {
   id: string; manage: boolean; directory: boolean; reply: boolean; report: (failure: unknown) => void; clearError: () => void;
   onTriageChange: (id: string, triage: TicketTriage) => void;
@@ -68,7 +74,9 @@ export function TicketDetails({ id, manage, directory, reply, report, clearError
     setNotice('');
     clearError();
     try { await action(scope); }
-    catch (failure) {
+    catch (error) {
+      const accepted = error instanceof ReplyRefreshError;
+      const failure = accepted ? error.cause : error;
       // Leaving the ticket cancels its fetches; that is expected. Any other failure is still reported.
       if (isAbortError(failure)) return;
       if (failure instanceof ApiError && failure.status === 403) {
@@ -77,7 +85,7 @@ export function TicketDetails({ id, manage, directory, reply, report, clearError
       }
       report(failure);
       if (replyAction && !scope.aborted && !(failure instanceof ApiError && [401, 403].includes(failure.status))) {
-        toast.error('Could not complete the reply.');
+        toast.error(accepted ? 'Reply accepted, but the conversation could not refresh.' : 'Could not complete the reply.');
       }
     } finally {
       inFlight.current = false;
@@ -133,6 +141,14 @@ export function TicketDetails({ id, manage, directory, reply, report, clearError
     if (!scope.aborted) {
       setTicket(refreshed);
       onTriageChange(id, triageOf(refreshed));
+    }
+  }
+
+  async function refreshAfterReply(scope: AbortSignal) {
+    try {
+      await refreshConversation(scope);
+    } catch (failure) {
+      throw new ReplyRefreshError(failure);
     }
   }
 
@@ -205,7 +221,7 @@ export function TicketDetails({ id, manage, directory, reply, report, clearError
         <Button className="justify-self-start" type="submit">Add internal note</Button>
       </fieldset></form>}
       {reply && ticket.replyChannel === 'portal' && <PortalReply path={path} busy={busy} change={(action) => change(action, true)}
-        refresh={refreshConversation} posted={() => {
+        refresh={refreshAfterReply} posted={() => {
           setNotice('Portal reply posted.');
           toast.success('Reply posted to the portal.');
         }} />}
@@ -213,7 +229,7 @@ export function TicketDetails({ id, manage, directory, reply, report, clearError
         <TicketReply key={ticket.replyTarget.address + ':' + ticket.replyTarget.verified}
           path={path} target={ticket.replyTarget} busy={busy} sending={pendingAction === 'reply'}
           change={(action) => change(action, true)}
-          refresh={refreshConversation} queued={() => {
+          refresh={refreshAfterReply} queued={() => {
             setNotice('Reply queued.');
             toast.success('Email reply queued for delivery.');
           }} /> :
