@@ -163,6 +163,9 @@ export const SYNC_TABLES: Readonly<Record<string, SyncTable>> = {
 
 /** Never leave this install (table -> reason). */
 export const LOCAL_TABLES: Readonly<Record<string, string>> = {
+  qr_guest_visits: 'ephemeral online visits are installation-local',
+  qr_guest_participants:
+    'online credential digests never leave this installation',
   _prisma_migrations: 'migration bookkeeping of this database',
   sync_state: 'sync bookkeeping',
   sync_changes: 'the outbox itself',
