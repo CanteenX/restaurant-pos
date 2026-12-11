@@ -2157,7 +2157,20 @@ export class OrdersService {
           createdById: userId,
         },
       });
-      await this.verifactu.recordRefund(tx, orderId, created.id, dto.amount);
+
+      if (dto.method === 'STORE_CREDIT' && order.customerId) {
+        // Ledger entry + rounded set under the customer row lock (two
+        // concurrent STORE_CREDIT refunds serialise on it), so the balance
+        // always equals its ledger and sync can recompute it (#82).
+        await addWalletEntry(tx, {
+          customerId: order.customerId,
+          delta: dto.amount,
+          reason: 'REFUND_CREDIT',
+          refundId: created.id,
+          orderId,
+          idempotencyKey: `refund:${created.id}`,
+        });
+      }
 
       // Money-only refunds never touch stock. Stock comes back only for the
       // units the staff member says were physically returned, capped at what
@@ -2205,19 +2218,7 @@ export class OrdersService {
         );
       }
 
-      if (dto.method === 'STORE_CREDIT' && order.customerId) {
-        // Ledger entry + rounded set under the customer row lock (two
-        // concurrent STORE_CREDIT refunds serialise on it), so the balance
-        // always equals its ledger and sync can recompute it (#82).
-        await addWalletEntry(tx, {
-          customerId: order.customerId,
-          delta: dto.amount,
-          reason: 'REFUND_CREDIT',
-          refundId: created.id,
-          orderId,
-          idempotencyKey: `refund:${created.id}`,
-        });
-      }
+      await this.verifactu.recordRefund(tx, orderId, created.id, dto.amount);
 
       return { refund: created, orderNumber: order.orderNumber };
     });
