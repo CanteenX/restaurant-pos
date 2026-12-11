@@ -17,6 +17,8 @@ function setup(order: Record<string, unknown> | null, zoneClash = false) {
         .mockResolvedValue(zoneClash ? { name: 'Central' } : null),
       create: jest.fn().mockResolvedValue({ id: 'z1' }),
     },
+    // lockOrders: the order's table lookup, then the locked order row.
+    $queryRaw: jest.fn().mockResolvedValue([{ id: 'o1', tableId: null }]),
     $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
   };
   const realtime = { emitToBranch: jest.fn(), emitToUsers: jest.fn() };
@@ -39,6 +41,9 @@ describe('DeliveryService', () => {
       deliveryStatus: 'UNASSIGNED',
     });
     await svc.assignDriver('b1', 'o1', 'd1');
+    // decided and written under the shared order lock
+    expect(prisma.$transaction).toHaveBeenCalled();
+    expect(prisma.$queryRaw).toHaveBeenCalled();
     expect(prisma.order.update.mock.calls[0][0].data).toEqual({
       driverId: 'd1',
       deliveryStatus: 'ASSIGNED',
