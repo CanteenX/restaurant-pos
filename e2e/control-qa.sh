@@ -70,7 +70,7 @@ docker exec -i "$pg" psql -U fixture -d fixture -v ON_ERROR_STOP=1 < apps/contro
 node e2e/control/seed.cjs "${binding#127.0.0.1:}"
 export CONTROL_DATABASE_URL="${CONTROL_DATABASE_URL}?options=-c%20role%3Dcontrol_runtime"
 env -u DEBUG -u RUST_LOG -u NODE_DEBUG node -e 'void require("./apps/control-api/dist/bootstrap.js").createControlApi(process.env).then(({app,port}) => app.listen(port,"127.0.0.1"))' >"$work/control-api.log" 2>&1 & api=$!
-node apps/control/node_modules/next/dist/bin/next dev apps/control -H localhost -p 4172 >"$work/control-web.log" 2>&1 & web=$!
+CONTROL_UI_FIXTURES=1 node apps/control/node_modules/next/dist/bin/next dev apps/control -H localhost -p 4172 >"$work/control-web.log" 2>&1 & web=$!
 ready() {
   curl -fsS --max-time 3 'http://127.0.0.1:4173/api/control/v1/health' >/dev/null 2>&1 &&
     curl -sS --max-time 3 'http://localhost:4172/' >/dev/null 2>&1

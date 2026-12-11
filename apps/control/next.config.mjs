@@ -13,8 +13,13 @@ if (process.env.CONTROL_PROXY_SECRET && !readEdge(process.env)) {
     + 'every sign-in shares ONE rate-limit quota, so anyone can lock everyone out. Emergency fallback only.');
 }
 
+// Browser-test fixture pages (app/**/page.fixture.tsx) are routed only when
+// CONTROL_UI_FIXTURES=1 (e2e/control-qa.sh); production builds never include them.
+const pageExtensions = ['tsx', 'ts', 'jsx', 'js', ...(process.env.CONTROL_UI_FIXTURES === '1' ? ['fixture.tsx'] : [])];
+
 export default {
   poweredByHeader: false,
+  pageExtensions,
   async rewrites() {
     return apiRewrites(upstream);
   },
