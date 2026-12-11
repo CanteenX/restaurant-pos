@@ -456,7 +456,7 @@ chat, tickets or the repo.
    deploy of a new release (the order is always **migrate, then deploy**).
    After the **first** bootstrap, check the role grants (go-live checklist below).
 4. **Render.** New Blueprint from `deploy/control/render.yaml`. It creates only
-   `nventra-control` (free plan, Singapore, manual deploys) and generates
+   `nventra-control` (free plan, Singapore, manual deploys from the `staging` branch, so Control ships independently of POS releases on `master`) and generates
    `CONTROL_PROXY_SECRET`; `CONTROL_EDGE=render` and
    `CONTROL_REQUIRE_PROXY_SECRET=true` are preset (leave both). When asked,
    enter, as dashboard values only:
