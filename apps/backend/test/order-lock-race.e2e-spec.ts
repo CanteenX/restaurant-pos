@@ -14,6 +14,7 @@ import { IntegrationsService } from './../src/integrations/integrations.service'
 import { DeliveryService } from './../src/modules/delivery/delivery.service';
 import { TransfersService } from './../src/modules/inventory/transfers.service';
 import { OrdersService } from './../src/modules/orders/orders.service';
+import { ScheduledOrdersService } from './../src/modules/orders/scheduled-orders.service';
 import { WaitlistService } from './../src/modules/waitlist/waitlist.service';
 import { PrismaService } from './../src/prisma/prisma.service';
 import {
@@ -83,9 +84,12 @@ run('Order lock writer races (e2e)', () => {
     settled.flatMap((s) => (s.status === 'rejected' ? [s.reason] : []));
 
   beforeAll(async () => {
-    const mod = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
+    // The per-minute release cron would race the scheduled-release cases;
+    // the tests drive releaseDueScheduledOrders themselves.
+    const mod = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(ScheduledOrdersService)
+      .useValue({ tick: () => Promise.resolve() })
+      .compile();
     app = mod.createNestApplication();
     await app.init();
     prisma = app.get(PrismaService);
@@ -102,8 +106,9 @@ run('Order lock writer races (e2e)', () => {
     const category = await prisma.menuCategory.findFirstOrThrow({
       where: { branchId: BRANCH },
     });
-    floorId = (await prisma.floor.findFirstOrThrow({ where: { branchId: BRANCH } }))
-      .id;
+    floorId = (
+      await prisma.floor.findFirstOrThrow({ where: { branchId: BRANCH } })
+    ).id;
     ingredientId = (
       await prisma.ingredient.create({
         data: { branchId: BRANCH, name: `Race paneer ${tag}`, unit: 'PIECE' },
@@ -155,19 +160,22 @@ run('Order lock writer races (e2e)', () => {
       // store credit on the shared customer) queues behind it. Before the
       // global rank, checkout then waited for the customer the refund held
       // while the refund waited for the ingredient: 40P01.
-      const settled = await raceBehind(lockRows('ingredients', [ingredientId]), [
-        () =>
-          orders.checkout(BRANCH, open.id, ownerId, {
-            payments: [{ method: 'CASH', amount: 200 }],
-          } as any),
-        () =>
-          orders.refund(BRANCH, paid.id, ownerId, {
-            amount: 100,
-            reason: 'Returned one',
-            method: 'STORE_CREDIT',
-            returnedItems: [{ orderItemId: line.id, quantity: 1 }],
-          } as any),
-      ]);
+      const settled = await raceBehind(
+        lockRows('ingredients', [ingredientId]),
+        [
+          () =>
+            orders.checkout(BRANCH, open.id, ownerId, {
+              payments: [{ method: 'CASH', amount: 200 }],
+            } as any),
+          () =>
+            orders.refund(BRANCH, paid.id, ownerId, {
+              amount: 100,
+              reason: 'Returned one',
+              method: 'STORE_CREDIT',
+              returnedItems: [{ orderItemId: line.id, quantity: 1 }],
+            } as any),
+        ],
+      );
       expect(reasons(settled).filter(isDeadlock)).toEqual([]);
       expect(statuses(settled)).toEqual(['fulfilled', 'fulfilled']);
       const after = await prisma.customer.findUniqueOrThrow({
@@ -382,7 +390,10 @@ run('Order lock writer races (e2e)', () => {
           await held.release();
         }
         const [linked, paid] = await Promise.allSettled([settling, staff]);
-        expect([linked.status, paid.status]).toEqual(['fulfilled', 'fulfilled']);
+        expect([linked.status, paid.status]).toEqual([
+          'fulfilled',
+          'fulfilled',
+        ]);
         const after = await prisma.order.findUniqueOrThrow({
           where: { id: order.id },
           include: { payments: true },
@@ -421,14 +432,17 @@ run('Order lock writer races (e2e)', () => {
           await held.release();
         }
         const [flagged, paid] = await Promise.allSettled([settling, staff]);
-        expect([flagged.status, paid.status]).toEqual(['fulfilled', 'rejected']);
+        expect([flagged.status, paid.status]).toEqual([
+          'fulfilled',
+          'rejected',
+        ]);
         const row = await prisma.gatewayPayment.findUniqueOrThrow({
           where: { id: attempt.id },
         });
         expect(row.settlementError).toBe('Order closed meanwhile');
-        expect(await prisma.payment.count({ where: { orderId: order.id } })).toBe(
-          0,
-        );
+        expect(
+          await prisma.payment.count({ where: { orderId: order.id } }),
+        ).toBe(0);
       },
       TEST_MS,
     );
@@ -509,9 +523,9 @@ run('Order lock writer races (e2e)', () => {
         ]);
         // The bill dropped to 100 first, so a 150 card payment is refused.
         expect(statuses(settled)).toEqual(['fulfilled', 'rejected']);
-        expect(await prisma.payment.count({ where: { orderId: order.id } })).toBe(
-          0,
-        );
+        expect(
+          await prisma.payment.count({ where: { orderId: order.id } }),
+        ).toBe(0);
       },
       TEST_MS,
     );
@@ -550,20 +564,23 @@ run('Order lock writer races (e2e)', () => {
       );
       // Both transfers queue on their source rows; released together, each
       // then needed the other's source as its destination.
-      const settled = await raceBehind(lockRows('ingredients', [here.id, there.id]), [
-        () =>
-          transfers.transfer(restaurantId, ownerId, BRANCH, {
-            toBranchId: other.id,
-            ingredientId: here.id,
-            quantity: 1,
-          }),
-        () =>
-          transfers.transfer(restaurantId, ownerId, other.id, {
-            toBranchId: BRANCH,
-            ingredientId: there.id,
-            quantity: 1,
-          }),
-      ]);
+      const settled = await raceBehind(
+        lockRows('ingredients', [here.id, there.id]),
+        [
+          () =>
+            transfers.transfer(restaurantId, ownerId, BRANCH, {
+              toBranchId: other.id,
+              ingredientId: here.id,
+              quantity: 1,
+            }),
+          () =>
+            transfers.transfer(restaurantId, ownerId, other.id, {
+              toBranchId: BRANCH,
+              ingredientId: there.id,
+              quantity: 1,
+            }),
+        ],
+      );
       expect(reasons(settled).filter(isDeadlock)).toEqual([]);
       expect(statuses(settled)).toEqual(['fulfilled', 'fulfilled']);
     },
