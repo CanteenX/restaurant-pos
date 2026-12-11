@@ -1,0 +1,182 @@
+# Nventra Control Center (vendor side). SEPARATE from the POS stack: customers
+# never get this file, and nothing here is referenced by the POS
+# docker-compose.yml, install.sh or the CasaOS bundle.
+#
+#   cp .env.example .env     # then fill every placeholder (see the file)
+#   docker compose --env-file .env -f docker-compose.yml up -d --build
+#
+# Run it from this directory so ./.env and the relative paths resolve.
+# Full procedure, HTTPS, provisioning, backup and upgrade: docs/CONTROL-DEPLOY.md
+name: ${COMPOSE_PROJECT_NAME:-nventra-control}
+
+x-control-api-image: &control-api-build
+  context: ../..
+  dockerfile: apps/control-api/Dockerfile
+
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      # The admin exists only for the bootstrap step; no app connects as it.
+      POSTGRES_USER: ${CONTROL_ADMIN_USER:-control_admin}
+      POSTGRES_PASSWORD: ${CONTROL_ADMIN_PASSWORD:?set CONTROL_ADMIN_PASSWORD in .env}
+      POSTGRES_DB: control
+    # Never published: only the compose network reaches it.
+    expose: ["5432"]
+    volumes:
+      - control_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d control"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # One-shot: roles, prisma migrations, operator grants. Re-run on every upgrade.
+  control-migrate:
+    build:
+      <<: *control-api-build
+      target: migrate
+    image: nventra-control-migrate:${CONTROL_VERSION:-dev}
+    restart: "no"
+    environment:
+      PGHOST: postgres
+      PGDATABASE: control
+      CONTROL_ADMIN_USER: ${CONTROL_ADMIN_USER:-control_admin}
+      CONTROL_ADMIN_PASSWORD: ${CONTROL_ADMIN_PASSWORD}
+      CONTROL_OWNER_PASSWORD: ${CONTROL_OWNER_PASSWORD:?set CONTROL_OWNER_PASSWORD in .env}
+      CONTROL_RUNTIME_PASSWORD: ${CONTROL_RUNTIME_PASSWORD:?set CONTROL_RUNTIME_PASSWORD in .env}
+      CONTROL_PORTAL_PASSWORD: ${CONTROL_PORTAL_PASSWORD:?set CONTROL_PORTAL_PASSWORD in .env}
+      CONTROL_OPERATOR_PASSWORD: ${CONTROL_OPERATOR_PASSWORD:?set CONTROL_OPERATOR_PASSWORD in .env}
+      CONTROL_MAIL_PASSWORD: ${CONTROL_MAIL_PASSWORD:?set CONTROL_MAIL_PASSWORD in .env}
+    <<: *hardening
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  control-api:
+    build:
+      <<: *control-api-build
+      target: runtime
+    image: nventra-control-api:${CONTROL_VERSION:-dev}
+    restart: unless-stopped
+    environment:
+      CONTROL_API_PORT: "4002"
+      CONTROL_ORIGIN: ${CONTROL_ORIGIN:?set CONTROL_ORIGIN (exact https origin) in .env}
+      CONTROL_AUTH_KEY: ${CONTROL_AUTH_KEY:?set CONTROL_AUTH_KEY in .env}
+      CONTROL_DATABASE_URL: postgresql://control_api:${CONTROL_RUNTIME_PASSWORD}@postgres:5432/control?schema=control
+      CONTROL_PORTAL_AUTH_KEY: ${CONTROL_PORTAL_AUTH_KEY:?set CONTROL_PORTAL_AUTH_KEY in .env}
+      CONTROL_PORTAL_DATABASE_URL: postgresql://control_portal:${CONTROL_PORTAL_PASSWORD}@postgres:5432/control?schema=control
+      CONTROL_PORTAL_SUPPORT_EMAIL: ${CONTROL_PORTAL_SUPPORT_EMAIL:-nventra01@gmail.com}
+      # Fixed in-container path; the volume below is how releases are published.
+      CONTROL_PORTAL_DOWNLOAD_DIR: /downloads
+      # Staff invitations are shown once in the UI by default. Email delivery
+      # needs owner-approved Gmail credentials (see .env.example).
+      CONTROL_STAFF_INVITE_MAIL_ENABLED: ${CONTROL_STAFF_INVITE_MAIL_ENABLED:-false}
+      CONTROL_GMAIL_USER: ${CONTROL_GMAIL_USER:-}
+      CONTROL_GMAIL_APP_PASSWORD: ${CONTROL_GMAIL_APP_PASSWORD:-}
+    # The web container joins this network namespace (see control-web), so the
+    # one published port is the web UI; the API is reached through its /api
+    # rewrite and is never published on the host.
+    ports:
+      - "${CONTROL_BIND:-127.0.0.1}:${CONTROL_WEB_PORT:-3802}:3002"
+    volumes:
+      - control_downloads:/downloads:ro
+    <<: *hardening
+    read_only: true
+    tmpfs: [/tmp]
+    depends_on:
+      control-migrate:
+        condition: service_completed_successfully
+
+  control-web:
+    build:
+      context: ../..
+      dockerfile: apps/control/Dockerfile
+      args:
+        CONTROL_API_ORIGIN: http://127.0.0.1:4002
+    image: nventra-control-web:${CONTROL_VERSION:-dev}
+    restart: unless-stopped
+    # next.config.mjs only allows http to a loopback API, so share the API's
+    # network namespace instead of weakening that check.
+    network_mode: "service:control-api"
+    environment:
+      CONTROL_WEB_PORT: "3002"
+    <<: *hardening
+    read_only: true
+    tmpfs: [/tmp, "/repo/apps/control/.next/cache"]
+    depends_on:
+      control-api:
+        condition: service_healthy
+
+  # Optional HTTPS front door (free software, Caddy): --profile tls.
+  # `tls internal` (a local CA) is for local proof; for a real hostname
+  # see docs/CONTROL-DEPLOY.md, or terminate TLS elsewhere and skip this.
+  caddy:
+    profiles: ["tls"]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      CONTROL_HOSTNAME: ${CONTROL_HOSTNAME:-localhost}
+      CONTROL_CADDY_TLS: ${CONTROL_CADDY_TLS:-tls internal}
+    ports:
+      - "${CONTROL_TLS_BIND:-127.0.0.1}:${CONTROL_TLS_PORT:-4843}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      control-api:
+        condition: service_healthy
+
+  # Owner-run staff provisioning (operator/README.md). Stdin only, no TTY:
+  #   printf '%s' "$JSON" | docker compose --profile ops run --rm -T control-provision
+  control-provision:
+    profiles: ["ops"]
+    image: nventra-control-api:${CONTROL_VERSION:-dev}
+    restart: "no"
+    entrypoint: ["node", "dist/operator/provision.js"]
+    command: []
+    stdin_open: true
+    environment:
+      CONTROL_OPERATOR_DATABASE_URL: postgresql://control_operator:${CONTROL_OPERATOR_PASSWORD}@postgres:5432/control?schema=control
+    <<: *hardening
+    read_only: true
+    depends_on:
+      control-migrate:
+        condition: service_completed_successfully
+
+  # One-shot mail jobs, DISABLED by default (profile "mail", and
+  # CONTROL_MAIL_ENABLED=false makes them exit without opening anything).
+  # Schedule from the host (docs/CONTROL-DEPLOY.md): one inbox and one outbox
+  # run every 2-5 minutes, each under flock + timeout.
+  control-mail-inbox: &mail-job
+    profiles: ["mail"]
+    image: nventra-control-api:${CONTROL_VERSION:-dev}
+    restart: "no"
+    command: ["node", "dist/helpdesk/mail/mail-main.js", "inbox"]
+    environment:
+      CONTROL_MAIL_ENABLED: ${CONTROL_MAIL_ENABLED:-false}
+      CONTROL_MAIL_DATABASE_URL: postgresql://control_mail:${CONTROL_MAIL_PASSWORD}@postgres:5432/control?schema=control
+      CONTROL_MAIL_RETENTION_DAYS: ${CONTROL_MAIL_RETENTION_DAYS:-}
+      CONTROL_GMAIL_USER: ${CONTROL_GMAIL_USER:-}
+      CONTROL_GMAIL_APP_PASSWORD: ${CONTROL_GMAIL_APP_PASSWORD:-}
+    <<: *hardening
+    read_only: true
+    depends_on:
+      control-migrate:
+        condition: service_completed_successfully
+
+  control-mail-outbox:
+    <<: *mail-job
+    command: ["node", "dist/helpdesk/mail/mail-main.js", "outbox"]
+
+volumes:
+  control_pg_data:
+  control_downloads:
+  caddy_data:
+  caddy_config:
