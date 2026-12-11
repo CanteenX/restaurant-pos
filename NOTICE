@@ -36,7 +36,9 @@ Licences found in the installed dependency tree (checked 2026-11-01):
   LGPL-3.0-or-later (sharp-libvips, a dynamically loaded native library used
   by the image library "sharp"), and OFL-1.1 (the bundled web fonts below).
 Bundled web fonts (SIL Open Font License 1.1; font files are served by the web
-app, licence texts in apps/web/public/licenses/ and in the web image):
+app, licence texts in apps/web/public/licenses/ and in the web image; Geist is
+also served by the Control Center app, licence text in the shipped package
+apps/control/node_modules/geist/LICENSE.txt):
   Geist (npm "geist") - Copyright (c) 2023 Vercel, in collaboration with
     basement.studio (The Geist Project Authors).
   Noto Sans Devanagari (npm "@fontsource-variable/noto-sans-devanagari") -
