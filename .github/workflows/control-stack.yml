@@ -61,9 +61,9 @@ jobs:
                       CONTROL_PORTAL_PASSWORD CONTROL_OPERATOR_PASSWORD CONTROL_MAIL_PASSWORD; do
             secret "$name" 24
           done
-          if grep -q '<' "$ENV_FILE"; then
+          if grep -v '^#' "$ENV_FILE" | grep -q '<'; then
             echo "::error::unfilled placeholder left in generated env"
-            grep -n '<' "$ENV_FILE" | cut -d= -f1
+            grep -v '^#' "$ENV_FILE" | grep '<' | cut -d= -f1
             exit 1
           fi
           echo "CONTROL_ENV_FILE=$ENV_FILE" >> "$GITHUB_ENV"
