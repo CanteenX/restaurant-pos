@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call -- supertest bodies are untyped by design */
 // Bulk menu price change by percentage.
 //   BULKPRICE_E2E=1 DATABASE_URL=... JWT_SECRET=x npx jest --config ./test/jest-e2e.json --runInBand bulk-price
@@ -25,6 +26,7 @@ run('Bulk price change (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api');
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     owner = request.agent(app.getHttpServer());
     await owner

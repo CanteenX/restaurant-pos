@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -14,6 +15,7 @@ describe('AppController (e2e)', () => {
 
     app = moduleFixture.createNestApplication();
     await app.init();
+    await listenOnLoopback(app);
   });
 
   it('/ (GET)', () => {

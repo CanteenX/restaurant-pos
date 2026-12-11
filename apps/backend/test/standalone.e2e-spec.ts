@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call -- supertest bodies are untyped by design */
 // Standalone mode: the phone's snapshot and sales taken offline coming back.
 //   STANDALONE_E2E=1 DATABASE_URL=... JWT_SECRET=x npx jest --config ./test/jest-e2e.json --runInBand standalone
@@ -32,6 +33,7 @@ run('Standalone mode (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api');
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     owner = request.agent(app.getHttpServer());
     await owner.post('/api/v1/auth/login').send({ email: 'owner@demo.local', password: 'Password123!' }).expect(201);

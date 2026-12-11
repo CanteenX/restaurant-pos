@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call -- supertest bodies are untyped by design */
 // Purchase price variance report against a REAL, migrated + seeded Postgres.
 // Opt-in: PRICE_VARIANCE_E2E=1 DATABASE_URL=... JWT_SECRET=x pnpm test:e2e -- price-variance
@@ -26,6 +27,7 @@ run('Price variance report (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     owner = request.agent(app.getHttpServer());
     await owner
       .post('/api/v1/auth/login')

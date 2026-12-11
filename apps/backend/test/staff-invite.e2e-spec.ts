@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 // Staff invites (#223): invite, accept, login; expired, reused and revoked
 // links rejected; tenant isolation; privilege ceiling; rate-limited resend;
 // password-create flow unchanged. Runs against any migrated Postgres;
@@ -149,6 +150,7 @@ describe('Staff invites (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api');
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     A = await makeTenant('Alpha');
     B = await makeTenant('Beta');

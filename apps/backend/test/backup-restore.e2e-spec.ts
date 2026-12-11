@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- supertest bodies are untyped by design */
 // Backup restore DRILL against a real Postgres: seed -> backup -> wipe ->
 // restore -> the same rows are back and login works. Also proves a corrupt
@@ -223,6 +224,7 @@ run('Backup restore drill (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
 
     const migrationCount = await prisma.$queryRaw<

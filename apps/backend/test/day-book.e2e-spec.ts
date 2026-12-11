@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- supertest response bodies */
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -42,6 +43,7 @@ describe('accounting day book (PostgreSQL)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     db = app.get(PrismaService);
     const password = randomBytes(24).toString('hex') + 'Aa1!';
     const email = `day-book-${randomUUID()}@example.test`;

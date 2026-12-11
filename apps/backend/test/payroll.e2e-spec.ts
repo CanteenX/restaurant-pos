@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument -- supertest bodies are untyped by design */
 // Payroll: attendance -> run -> adjustments -> finalize -> pay once, plus the
 // duplicate-run race, permissions and tenant isolation.
@@ -49,6 +50,7 @@ run('Payroll (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     owner = request.agent(app.getHttpServer());
     await owner

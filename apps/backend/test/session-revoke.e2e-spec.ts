@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 // Session revocation and idle expiry (#17). Runs against any migrated
 // Postgres; creates and removes its own throw-away restaurant and logins.
 //   DATABASE_URL=... JWT_SECRET=x pnpm test:e2e -- session-revoke
@@ -57,6 +58,7 @@ describe('Session revoke and idle expiry (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     jwt = app.get(JwtService, { strict: false });
 

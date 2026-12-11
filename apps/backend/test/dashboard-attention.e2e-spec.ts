@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument -- supertest bodies are untyped by design */
 // Dashboard "needs attention" figures come from the database and are only
 // returned to roles allowed to see them.
@@ -46,6 +47,7 @@ run('Dashboard attention figures (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     owner = request.agent(app.getHttpServer());
     await owner
@@ -188,6 +190,7 @@ run('Display settings for every role (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     const owner = request.agent(app.getHttpServer());
     await owner
       .post('/api/v1/auth/login')
@@ -279,6 +282,7 @@ run('Dashboard layout preferences (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     owner = request.agent(app.getHttpServer());
     await owner
       .post('/api/v1/auth/login')
