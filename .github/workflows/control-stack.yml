@@ -37,6 +37,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Generate throwaway env
         run: |
@@ -92,6 +94,16 @@ jobs:
           grep -v '^CONTROL_CADDY_TLS=' "$CONTROL_ENV_FILE" > "$unset_env"
           [ "$(tls_of "$empty")" = '""' ] || { echo "::error::empty CONTROL_CADDY_TLS was not kept empty"; exit 1; }
           [ "$(tls_of "$unset_env")" = 'tls internal' ] || { echo "::error::unset CONTROL_CADDY_TLS lost its default"; exit 1; }
+
+      - name: API trusts no proxy by default
+        run: |
+          set -eu
+          value="$(docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" --env-file "$CONTROL_ENV_FILE" config \
+            | sed -n 's/^ *CONTROL_TRUSTED_PROXIES: *//p')"
+          if [ "$value" != '""' ]; then
+            echo "::error::CONTROL_TRUSTED_PROXIES must default to empty (got: $value)"
+            exit 1
+          fi
 
       - name: Start the stack
         run: |
@@ -181,6 +193,8 @@ jobs:
           set -eu
           export COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT" CONTROL_ENV_FILE
           cd deploy/control
+          migrate_cid="$(docker compose -f docker-compose.yml --env-file "$CONTROL_ENV_FILE" ps -aq control-migrate)"
+          started_before="$(docker inspect -f '{{.State.StartedAt}}' "$migrate_cid")"
           out="$(./audit-checkpoint.sh export "$RUNNER_TEMP/checkpoints")"
           cat "$out"
           ./audit-checkpoint.sh verify "$out"
@@ -188,6 +202,11 @@ jobs:
           sed 's/"hash":"[0-9a-f]\{64\}"/"hash":"'"$(printf 'f%.0s' $(seq 64))"'"/' "$out" > "$bad"
           if ./audit-checkpoint.sh verify "$bad"; then
             echo "::error::a wrong checkpoint was accepted"
+            exit 1
+          fi
+          started_after="$(docker inspect -f '{{.State.StartedAt}}' "$migrate_cid")"
+          if [ "$started_before" != "$started_after" ]; then
+            echo "::error::an audit run re-ran control-migrate ($started_before -> $started_after)"
             exit 1
           fi
 
@@ -204,6 +223,9 @@ jobs:
             sleep 3
           done
           [ "$status" = "200" ] || { echo "::error::caddy health status $status"; exit 1; }
+          caddy_ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
+            "$(docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" --env-file "$CONTROL_ENV_FILE" --profile tls ps -q caddy)")"
+          [ "$caddy_ip" = "172.29.77.2" ] || { echo "::error::caddy is not at its pinned address ($caddy_ip)"; exit 1; }
           headers="$(curl -skI --max-time 5 https://localhost:4843/ --resolve localhost:4843:127.0.0.1)"
           if printf '%s' "$headers" | grep -qi '^strict-transport-security'; then
             echo "::error::HSTS must not be sent on the local-CA localhost"

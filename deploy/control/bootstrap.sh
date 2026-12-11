@@ -15,8 +15,10 @@
 #   control_portal    login in group control_portal_runtime -> CONTROL_PORTAL_DATABASE_URL
 #   control_operator  login in group control_staff_operator -> CONTROL_OPERATOR_DATABASE_URL
 #   control_mail      login in group control_mail_worker    -> CONTROL_MAIL_DATABASE_URL
-# The API checks at startup that these logins are not superuser/createrole and
-# not members of each other's groups, so do not "simplify" them into one role.
+# The provisioning command and the portal and mail logins check at startup that
+# they are not superuser/createrole and not members of each other's groups; this
+# script re-asserts the attributes of all five on every run. Do not "simplify"
+# them into one role.
 set -eu
 
 : "${PGHOST:?}" "${PGDATABASE:?}" "${CONTROL_ADMIN_USER:?}" "${CONTROL_ADMIN_PASSWORD:?}"

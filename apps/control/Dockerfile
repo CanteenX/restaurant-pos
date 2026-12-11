@@ -19,8 +19,9 @@ RUN pnpm install --frozen-lockfile --filter @nventra/control...
 
 # CONTROL_API_ORIGIN is a BUILD arg: Next bakes rewrite destinations into the
 # routes manifest at build time. next.config.mjs only accepts https, or http on
-# a loopback host, so the compose file runs this container in the API's network
-# namespace (network_mode: service:control-api) and the default below is right.
+# loopback or the compose service name `control-api`. The default below is for
+# a standalone loopback build; deploy/control/docker-compose.yml passes
+# http://control-api:4002 as the build arg.
 FROM deps AS builder
 ARG CONTROL_API_ORIGIN=http://127.0.0.1:4002
 ENV CONTROL_API_ORIGIN=${CONTROL_API_ORIGIN} \

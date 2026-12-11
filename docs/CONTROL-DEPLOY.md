@@ -111,20 +111,27 @@ Pick one. All are free.
    `127.0.0.1:3802`.
 
 **Client address and rate limits.** Sign-in rate limits key on the client
-address. The API honours `X-Forwarded-For` only when the socket peer is inside
-`CONTROL_TRUSTED_PROXIES` (default: the private ranges, i.e. `control-web` and
-`caddy` on the unpublished compose network) and then takes the right-most hop
-that is not itself a trusted proxy, so a client cannot pick its own identity by
-sending the header. Caddy sets the header to the real client; `control-web`
-passes it through unchanged (`next start` only fills it in when absent). Do not
-publish `control-api` and keep `CONTROL_BIND=127.0.0.1` unless a proxy you
-control sets the header. Behind a tunnel or proxy on the host (options 3 and 4)
-the proxy must set `X-Forwarded-For` itself; otherwise every request shares the
-Docker gateway's address and therefore one quota, so one caller could lock
-everyone out of sign-in. That is an owner decision: for a public portal add
-edge rate limiting (Caddy rate-limit module, Cloudflare). If you must serve
-staff over the internet, prefer a private network (Tailscale) over a public
-endpoint.
+address. By default (`CONTROL_TRUSTED_PROXIES` empty) it is the socket peer
+and `X-Forwarded-For` is ignored. Through `control-web` the peer is always the
+web container, so **everyone shares one quota, and one caller can use it up and
+lock everyone out of sign-in.** `control-web` must never be trusted: it passes a
+client's own `X-Forwarded-For` through unchanged, so trusting it would let any
+caller pick its own key and defeat the limit entirely.
+
+With the bundled Caddy (option 1 or 2) you get per-client limits: Caddy routes
+`/api/control/*` straight to `control-api` (not through `control-web`),
+overwrites `X-Forwarded-For` with the real client, and sits at the pinned
+address `CONTROL_CADDY_IP` (default `172.29.77.2`, subnet `CONTROL_SUBNET`).
+Set `CONTROL_TRUSTED_PROXIES=172.29.77.2` and the API then reads the header
+from that one peer only, takes the right-most hop that is not itself trusted
+and, on anything odd (malformed hop, no usable hop, every hop trusted), falls
+back to the peer address, never to a client-written entry. For options 3 and 4
+leave it empty: a proxy in front of port 3802 cannot be trusted per client
+because the web port is also reachable directly. Anyone who can reach the web
+port or `127.0.0.1:3802` directly shares the one quota. That is an owner
+decision: for a public portal add edge rate limiting (Caddy rate-limit module,
+Cloudflare). If you must serve staff over the internet, prefer a private
+network (Tailscale) over a public endpoint.
 
 ## First owner provisioning
 
@@ -213,20 +220,25 @@ Into a fresh or the same host. Roles and grants come from `control-migrate`, the
 data from the dump. **`CONTROL_VERSION` in `.env` must name the version that
 wrote the dump** (the one running when you took it): `control-migrate` applies
 that version's migrations and `operator/*.sql`, and a newer one here would move
-the restored data forward again. Confirm that image still exists
-(`docker image ls nventra-control-migrate`) before you start.
+the restored data forward again. `--no-build` on the commands below makes
+Compose fail instead of silently building a missing old tag from the current
+(new) checkout. If the old image was pruned, `git checkout` the matching old
+revision and `docker compose build` there first. On an existing host migrate
+runs only AFTER the restore, so the old version's grants never touch the newer
+schema.
 
 ```sh
 docker compose down                          # keep volumes
 docker compose up -d postgres
-docker compose run --rm control-migrate      # roles, schema, grants (idempotent)
+# FRESH HOST ONLY (the roles do not exist yet; pg_restore --role needs them):
+# docker compose run --rm --no-build control-migrate
 docker compose exec -T postgres sh -c \
   'psql -U "$POSTGRES_USER" -d control -v ON_ERROR_STOP=1 -c "DROP SCHEMA control CASCADE"'
 docker compose exec -T postgres sh -c \
   'pg_restore -U "$POSTGRES_USER" -d control --no-owner --role=control_owner --single-transaction --exit-on-error' \
   < backups/control-<stamp>.dump
-docker compose run --rm control-migrate      # re-assert grants after restore
-docker compose up -d
+docker compose run --rm --no-build control-migrate   # re-assert grants after restore
+docker compose up -d --no-build
 ./audit-checkpoint.sh verify <saved checkpoint>
 ```
 
@@ -281,8 +293,8 @@ and no permission key (check the release notes); in every other case:
 3. Restore the pre-upgrade dump with that old version (steps in
    [Restore](#restore), same `.env` secrets). Every `control-migrate` in those
    steps now runs the old version against the old data.
-4. `docker compose up -d`, then run `./audit-checkpoint.sh verify` against the
-   pre-upgrade checkpoint.
+4. `docker compose up -d --no-build`, then run `./audit-checkpoint.sh verify`
+   against the pre-upgrade checkpoint.
 
 Events written after the backup are lost; record them from the audit export if
 needed.

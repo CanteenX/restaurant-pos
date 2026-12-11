@@ -29,6 +29,10 @@ services:
     # Never published: only the compose network reaches it.
     expose: ["5432"]
     security_opt: ["no-new-privileges:true"]
+    # The image entrypoint starts as root, chowns the data dir and drops to
+    # postgres: it needs exactly these and nothing else.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     volumes:
       - control_pg_data:/var/lib/postgresql/data
     healthcheck:
@@ -80,10 +84,11 @@ services:
       CONTROL_STAFF_INVITE_MAIL_ENABLED: ${CONTROL_STAFF_INVITE_MAIL_ENABLED:-false}
       CONTROL_GMAIL_USER: ${CONTROL_GMAIL_USER:-}
       CONTROL_GMAIL_APP_PASSWORD: ${CONTROL_GMAIL_APP_PASSWORD:-}
-      # Peers allowed to set X-Forwarded-For: the private compose network, where
-      # only control-web (and caddy) can reach this unpublished API. Per-client
-      # rate limits then key on the real client, not the proxy.
-      CONTROL_TRUSTED_PROXIES: ${CONTROL_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      # EMPTY by default: the rate-limit key is the socket peer. control-web
+      # forwards a client's own X-Forwarded-For untouched, so it must never be
+      # trusted. With the tls profile set this to Caddy's pinned address
+      # (CONTROL_CADDY_IP), the only peer that overwrites the header.
+      CONTROL_TRUSTED_PROXIES: ${CONTROL_TRUSTED_PROXIES-}
     # Never published: control-web reaches it as http://control-api:4002 over
     # the private compose network and proxies /api/control/v1 to it.
     volumes:
@@ -137,6 +142,9 @@ services:
     cap_add: [NET_BIND_SERVICE]
     read_only: true
     tmpfs: [/tmp]
+    networks:
+      default:
+        ipv4_address: ${CONTROL_CADDY_IP:-172.29.77.2}
     ports:
       - "${CONTROL_TLS_BIND:-127.0.0.1}:${CONTROL_TLS_PORT:-4843}:443"
     volumes:
@@ -145,6 +153,8 @@ services:
       - caddy_config:/config
     depends_on:
       control-web:
+        condition: service_healthy
+      control-api:
         condition: service_healthy
 
   # Owner-run audit checkpoint export/verify (audit-checkpoint.sh). Runs as the
@@ -160,9 +170,12 @@ services:
       CONTROL_DATABASE_URL: postgresql://control_api:${CONTROL_RUNTIME_PASSWORD}@postgres:5432/control?schema=control
     <<: *hardening
     read_only: true
+    # postgres only. NOT control-migrate: `compose run` would start it and re-run
+    # bootstrap (ALTER ROLE, install.sql, prisma migrate deploy) on every ops or
+    # mail run, including under a live older API during an upgrade (#343).
     depends_on:
-      control-migrate:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
 
   # Owner-run staff provisioning (operator/README.md). Stdin only, no TTY:
   #   printf '%s' "$JSON" | docker compose --profile ops run --rm -T control-provision
@@ -177,9 +190,12 @@ services:
       CONTROL_OPERATOR_DATABASE_URL: postgresql://control_operator:${CONTROL_OPERATOR_PASSWORD}@postgres:5432/control?schema=control
     <<: *hardening
     read_only: true
+    # postgres only. NOT control-migrate: `compose run` would start it and re-run
+    # bootstrap (ALTER ROLE, install.sql, prisma migrate deploy) on every ops or
+    # mail run, including under a live older API during an upgrade (#343).
     depends_on:
-      control-migrate:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
 
   # One-shot mail jobs, DISABLED by default (profile "mail", and
   # CONTROL_MAIL_ENABLED=false makes them exit without opening anything).
@@ -198,13 +214,24 @@ services:
       CONTROL_GMAIL_APP_PASSWORD: ${CONTROL_GMAIL_APP_PASSWORD:-}
     <<: *hardening
     read_only: true
+    # postgres only. NOT control-migrate: `compose run` would start it and re-run
+    # bootstrap (ALTER ROLE, install.sql, prisma migrate deploy) on every ops or
+    # mail run, including under a live older API during an upgrade (#343).
     depends_on:
-      control-migrate:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
 
   control-mail-outbox:
     <<: *mail-job
     command: ["node", "dist/helpdesk/mail/mail-main.js", "outbox"]
+
+# Pinned so Caddy has a fixed address the API can trust (CONTROL_TRUSTED_PROXIES).
+# Change CONTROL_SUBNET and CONTROL_CADDY_IP together if the range clashes.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${CONTROL_SUBNET:-172.29.77.0/24}
 
 volumes:
   control_pg_data:
