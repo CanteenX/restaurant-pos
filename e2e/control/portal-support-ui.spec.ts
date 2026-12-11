@@ -216,7 +216,7 @@ test('a customer raises a ticket through the portal UI and sees it, with staff-a
   });
   await rewriteOrigin(staff);
   await staff.goto('/');
-  await staff.getByLabel('Email').fill('portal-support-staff@example.test');
+  await staff.getByLabel('Email').fill('portal-ui-staff@example.test');
   await staff.getByLabel('Password', { exact: true }).fill(fixturePassword);
   await staff.getByRole('button', { name: 'Continue' }).click();
   const { base32Decode, hotp, stepAt } = require('../../packages/types/dist/node/totp');
