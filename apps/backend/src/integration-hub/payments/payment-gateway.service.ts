@@ -9,7 +9,6 @@ import {
 } from '@nestjs/common';
 import { Prisma, type GatewayPayment } from '@prisma/client';
 import type { CreateGatewayPaymentDto } from '@nventra/types';
-import { AuditService } from '../../audit/audit.service';
 import { lockOrders } from '../../modules/orders/order-lock';
 import { OrdersService } from '../../modules/orders/orders.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -41,7 +40,6 @@ export class PaymentGatewayService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly orders: OrdersService,
-    private readonly audit: AuditService,
   ) {}
 
   private gateway(key: string): PaymentGatewayProvider {
@@ -648,13 +646,37 @@ export class PaymentGatewayService {
       error = e.message;
     }
     // Whoever created it, the payment row keyed on this attempt is the truth:
-    // a concurrent settle that lost the race still finds it here.
-    const payment = await this.prisma.payment.findFirst({
-      where: { orderId: attempt.orderId, clientRequestId: req.requestId },
-      select: { id: true },
-    });
-    if (!payment) return this.flag(attempt, error ?? 'Settlement failed');
-    return this.prisma.$transaction(async (tx) => {
+    // a concurrent settle that lost the race still finds it here. Link or
+    // flag under the shared order lock (#391), deciding from what is
+    // committed now, so a staff checkout never sees a half-written attempt.
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      await lockOrders(tx, attempt.branchId, attempt.orderId);
+      const payment = await tx.payment.findFirst({
+        where: { orderId: attempt.orderId, clientRequestId: req.requestId },
+        select: { id: true },
+      });
+      if (!payment) {
+        const reason = (error ?? 'Settlement failed').slice(0, 300);
+        const flagged = await tx.gatewayPayment.updateMany({
+          where: { id: attempt.id, paymentId: null },
+          data: { settlementError: reason },
+        });
+        if (flagged.count) {
+          await tx.auditLog.create({
+            data: {
+              userId: attempt.createdById,
+              action: 'payment.gateway_unsettled',
+              entity: 'Order',
+              entityId: attempt.orderId,
+              metadata: { attemptId: attempt.id, reason },
+            },
+          });
+        }
+        const row = await tx.gatewayPayment.findUniqueOrThrow({
+          where: { id: attempt.id },
+        });
+        return { row, unsettled: flagged.count > 0 ? reason : null };
+      }
       const update = await tx.gatewayPayment.updateMany({
         where: { id: attempt.id, paymentId: null },
         data: { paymentId: payment.id, settledAt: new Date() },
@@ -675,27 +697,17 @@ export class PaymentGatewayService {
           },
         });
       }
-      return tx.gatewayPayment.findUniqueOrThrow({ where: { id: attempt.id } });
+      const row = await tx.gatewayPayment.findUniqueOrThrow({
+        where: { id: attempt.id },
+      });
+      return { row, unsettled: null };
     });
-  }
-
-  /** The money moved at the gateway but the order could not take it: needs a person. */
-  private async flag(
-    attempt: GatewayPayment,
-    reason: string,
-  ): Promise<GatewayPayment> {
-    this.logger.error(`gateway attempt ${attempt.id} unsettled: ${reason}`);
-    const row = await this.prisma.gatewayPayment.update({
-      where: { id: attempt.id },
-      data: { settlementError: reason.slice(0, 300) },
-    });
-    await this.audit.record({
-      userId: attempt.createdById,
-      action: 'payment.gateway_unsettled',
-      entity: 'Order',
-      entityId: attempt.orderId,
-      metadata: { attemptId: attempt.id, reason },
-    });
-    return row;
+    if (outcome.unsettled) {
+      // The money moved at the gateway but the order could not take it: needs a person.
+      this.logger.error(
+        `gateway attempt ${attempt.id} unsettled: ${outcome.unsettled}`,
+      );
+    }
+    return outcome.row;
   }
 }
