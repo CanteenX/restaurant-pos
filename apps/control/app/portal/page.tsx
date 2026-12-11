@@ -4,13 +4,15 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, call, useRequestScope } from '../api';
 import { PortalFeedbackProvider, PortalNotice, usePortalFeedback } from '../portal-feedback';
 import { Downloads, Invoices, Outlets, PortalTickets } from './sections';
-import { Loader2Icon, LogOutIcon } from 'lucide-react';
+import { ChevronDownIcon, Loader2Icon, LogOutIcon } from 'lucide-react';
 import { AuthCard } from '@/components/auth-layout';
 import { SimpleShell } from '@/components/simple-shell';
 import { FormField } from '@/components/form-field';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
+import { SectionCard } from '@/components/section-card';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
 type Principal = { accountId: string; businessId: string; email: string };
 type Summary = {
@@ -29,13 +31,17 @@ export default function CustomerPortal() {
 
 function PortalShell() {
   const [account, setAccount] = useState<Principal | null>();
+  const [businessName, setBusinessName] = useState<string>();
   const [activating, setActivating] = useState(false);
   const feedback = usePortalFeedback();
   const { fail, clear } = feedback;
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const requests = useRequestScope();
-  const expire = useCallback(() => setAccount(null), []);
+  const expire = useCallback(() => {
+    setAccount(null);
+    setBusinessName(undefined);
+  }, []);
 
   useEffect(() => {
     const scope = requests.current;
@@ -92,28 +98,35 @@ function PortalShell() {
 
   // One frame for every state, so PortalNotice's live regions stay mounted
   // from the first render (see portal-feedback.tsx).
-  return <SimpleShell product={PRODUCT} centered={!account} notice={<PortalNotice />}
-    account={account && <Button variant="outline" disabled={busy} onClick={signOut}><LogOutIcon aria-hidden="true" />Sign out</Button>}>
-    {account ? <div className="w-full"><CustomerWorkspace key={account.accountId} onExpired={expire} /></div>
+  return <SimpleShell product={businessName ?? PRODUCT} centered={!account} notice={<PortalNotice />}
+    account={account && <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="outline" className="shrink-0" />} disabled={busy}>
+        Customer account <ChevronDownIcon aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="motion-reduce:animate-none">
+        <DropdownMenuItem onClick={signOut}><LogOutIcon aria-hidden="true" />Sign out</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>}>
+    {account ? <CustomerWorkspace key={account.accountId} onExpired={expire} onBusinessName={setBusinessName} />
       : account === undefined ? <p className="m-0 flex items-center gap-2 text-sm text-muted-foreground">
-        <Loader2Icon aria-hidden="true" className="size-4 animate-spin" />Checking customer session…
+        <Loader2Icon aria-hidden="true" className="size-4 motion-safe:animate-spin" />Checking customer session…
       </p> : <AuthCard title={activating ? 'Activate portal account' : 'Customer portal sign-in'}
         description={activating ? 'Enter the activation code from Nventra support and choose a password.'
           : 'View invoices, outlets, downloads and support tickets for your business.'}>
         <form key={activating ? 'activation' : 'credentials'} method="post" onSubmit={submit} className="m-0">
           <fieldset disabled={busy} className="m-0 grid min-w-0 gap-5 border-0 p-0">
             {activating ? <FormField label="Activation code" hint="The one-time code Nventra support sent you.">
-              <Input name="code" type="password" autoComplete="off" maxLength={43} required />
+              <Input className="border-muted-foreground focus-visible:ring-ring" name="code" type="password" autoComplete="off" maxLength={43} required />
             </FormField> : <FormField label="Email">
-              <Input name="email" type="email" autoComplete="username" maxLength={254} placeholder="you@business.com" required />
+              <Input className="border-muted-foreground focus-visible:ring-ring" name="email" type="email" autoComplete="username" maxLength={254} placeholder="you@business.com" required />
             </FormField>}
             <FormField label="Password" hint={activating ? 'At least 12 characters.' : undefined}>
-              <PasswordInput name="password" autoComplete={activating ? 'new-password' : 'current-password'}
+              <PasswordInput className="border-muted-foreground focus-visible:ring-ring" name="password" autoComplete={activating ? 'new-password' : 'current-password'}
                 minLength={activating ? 12 : undefined} maxLength={72} required />
             </FormField>
             <div className="grid gap-2">
               <Button type="submit" size="lg" className="w-full">
-                {busy && <Loader2Icon aria-hidden="true" className="animate-spin" />}{activating ? 'Set password' : 'Sign in'}
+                {busy && <Loader2Icon aria-hidden="true" className="motion-safe:animate-spin" />}{activating ? 'Set password' : 'Sign in'}
               </Button>
               <Button variant="ghost" className="w-full" onClick={() => { setActivating(!activating); clear(); }}>
                 {activating ? 'Back to sign-in' : 'Activate account'}
@@ -125,7 +138,10 @@ function PortalShell() {
   </SimpleShell>;
 }
 
-function CustomerWorkspace({ onExpired }: { onExpired: () => void }) {
+function CustomerWorkspace({ onExpired, onBusinessName }: {
+  onExpired: () => void;
+  onBusinessName: (name: string) => void;
+}) {
   const [summary, setSummary] = useState<Summary>();
   const [revision, setRevision] = useState(0);
   const [tab, setTab] = useState<Tab>('Invoices');
@@ -168,6 +184,7 @@ function CustomerWorkspace({ onExpired }: { onExpired: () => void }) {
     void call<Summary>('portal/summary', undefined, controller.signal).then((value) => {
       if (controller.signal.aborted) return;
       setSummary(value);
+      onBusinessName(value.business.displayName);
       if (value.hostedStatus === 'suspended') setTab('Invoices');
     }).catch((failure: unknown) => {
       if (controller.signal.aborted) return;
@@ -175,7 +192,7 @@ function CustomerWorkspace({ onExpired }: { onExpired: () => void }) {
       showError(failure);
     });
     return () => controller.abort();
-  }, [revision, showError]);
+  }, [revision, showError, onBusinessName]);
 
   useEffect(() => {
     if (!retryFocus.current || (!summary && !summaryFailed)) return;
@@ -186,26 +203,29 @@ function CustomerWorkspace({ onExpired }: { onExpired: () => void }) {
   }, [summary, summaryFailed]);
 
   const active = summary?.hostedStatus === 'active';
-  return <>
-    {!summary ? <section ref={loadingRegion} tabIndex={-1} className="detail">
-      {!summaryFailed && <p>Checking hosted access…</p>}
-      {summaryFailed && <button type="button" onClick={retrySummary}>Retry</button>}
-    </section> : <>
-      <h1 ref={heading} tabIndex={-1}>{summary.business.displayName}</h1>
-      {summary.hostedStatus === 'suspended' && <aside aria-label="Hosted access suspended">
-        <h2>Hosted access suspended</h2>
-        <p>{summary.paymentInstructions}</p>
-        <p>Contact support at <a href={'mailto:' + summary.supportEmail}>{summary.supportEmail}</a>.</p>
-      </aside>}
-      <nav className="actions staff-workspace-nav" aria-label="Customer workspace">
-        {(active ? tabs : ['Invoices'] as const).map((name) => <button key={name} type="button"
-          aria-pressed={name === tab} onClick={() => { setTab(name); clear(); }}>{name}</button>)}
-        <button type="button" onClick={refreshAccess}>Refresh access</button>
+  return <div className="grid min-w-0 gap-4 sm:gap-6">
+    {!summary ? <SectionCard ref={loadingRegion} tabIndex={-1} aria-label="Hosted access">
+      {!summaryFailed && <p className="m-0 text-sm text-muted-foreground">Checking hosted access…</p>}
+      {summaryFailed && <Button variant="outline" onClick={retrySummary}>Retry</Button>}
+    </SectionCard> : <>
+      <h1 ref={heading} tabIndex={-1} className="m-0 text-2xl font-semibold tracking-tight wrap-anywhere">
+        {summary.business.displayName}
+      </h1>
+      {summary.hostedStatus === 'suspended' && <SectionCard title="Hosted access suspended" contentClassName="space-y-2 text-sm">
+        <p className="m-0">{summary.paymentInstructions}</p>
+        <p className="m-0">Contact support at <a className="font-medium text-primary underline underline-offset-4 wrap-anywhere"
+          href={'mailto:' + summary.supportEmail}>{summary.supportEmail}</a>.</p>
+      </SectionCard>}
+      <nav className="flex flex-wrap gap-2" aria-label="Customer workspace">
+        {(active ? tabs : ['Invoices'] as const).map((name) => <Button key={name}
+          variant={name === tab ? 'default' : 'outline'} aria-pressed={name === tab}
+          onClick={() => { setTab(name); clear(); }}>{name}</Button>)}
+        <Button variant="ghost" className="sm:ml-auto" onClick={refreshAccess}>Refresh access</Button>
       </nav>
       {tab === 'Invoices' && <Invoices onError={showError} />}
       {active && tab === 'Outlets' && <Outlets onError={paidError} />}
       {active && tab === 'Downloads' && <Downloads onError={paidError} />}
       {active && tab === 'Tickets' && <PortalTickets onError={paidError} />}
     </>}
-  </>;
+  </div>;
 }

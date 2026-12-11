@@ -97,7 +97,11 @@ test('sign-in and ticket creation use only same-origin public portal paths and r
   const message = page.getByText('<b>Fixture note</b>', { exact: true });
   await expect(message).toBeVisible();
   await expect(message.locator('b')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  const accountMenu = page.getByRole('button', { name: 'Customer account' });
+  await expect(accountMenu).toBeVisible();
+  await accountMenu.focus();
+  await accountMenu.press('Enter');
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
   await expect(page.getByRole('heading', { name: 'Customer portal sign-in' })).toBeVisible();
 });
 
