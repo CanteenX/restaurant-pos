@@ -40,12 +40,49 @@ for name in CONTROL_OWNER_PASSWORD CONTROL_RUNTIME_PASSWORD CONTROL_PORTAL_PASSW
     ''|*[!0-9a-f]*) echo "bootstrap: $name must be lowercase hex (openssl rand -hex 24)" >&2; exit 1 ;;
   esac
 done
-# bootstrap-local.sh --check: validate only, never contact the database.
-if [ "${CONTROL_BOOTSTRAP_CHECK_ONLY:-}" = 1 ]; then
+export PGPORT="${PGPORT:-5432}"
+# These go into the prisma URL, so only plain host, port and name characters.
+case "$PGHOST" in
+  *:*) case "$PGHOST" in *[!0-9A-Fa-f:]*) echo "bootstrap: PGHOST must be a host name or IP address" >&2; exit 1 ;; esac ;;
+  *[!A-Za-z0-9.-]*) echo "bootstrap: PGHOST must be a host name or IP address" >&2; exit 1 ;;
+esac
+case "$PGPORT" in ''|*[!0-9]*) echo "bootstrap: PGPORT must be digits" >&2; exit 1 ;; esac
+case "$PGDATABASE" in *[!A-Za-z0-9_]*) echo "bootstrap: PGDATABASE may use only letters, digits and _" >&2; exit 1 ;; esac
+
+# PGSSLMODE (e.g. require, for Neon) is honoured by psql and mapped onto the
+# prisma URL: prisma ignores libpq's verify-ca/verify-full, so those become
+# sslaccept=strict (certificate and host checked against PGSSLROOTCERT, or the
+# system trust store for PGSSLROOTCERT=system or unset). CONTROL_PRISMA_URL_PARAMS
+# appends further query parameters, never one this script sets. The URL is built
+# by node from the environment (never argv) with every part encoded.
+DB_URL() { # $1 role, $2 name of the variable holding its password
+  CONTROL_URL_ROLE="$1" CONTROL_URL_PASSWORD_VAR="$2" node -e '
+    const e = process.env;
+    const host = e.PGHOST.includes(":") ? `[${e.PGHOST}]` : e.PGHOST;
+    const u = new URL(`postgresql://${encodeURIComponent(e.CONTROL_URL_ROLE)}:` +
+      `${encodeURIComponent(e[e.CONTROL_URL_PASSWORD_VAR])}@${host}:${e.PGPORT}/${encodeURIComponent(e.PGDATABASE)}`);
+    u.searchParams.set("schema", "control");
+    const mode = e.PGSSLMODE || "";
+    const tls = { "": {}, disable: { sslmode: "disable" }, allow: { sslmode: "prefer" }, prefer: { sslmode: "prefer" },
+      require: { sslmode: "require" }, "verify-ca": { sslmode: "require", sslaccept: "strict" },
+      "verify-full": { sslmode: "require", sslaccept: "strict" } }[mode];
+    if (!tls) throw new Error("unsupported PGSSLMODE");
+    if (tls.sslaccept && e.PGSSLROOTCERT && e.PGSSLROOTCERT !== "system") tls.sslcert = e.PGSSLROOTCERT;
+    for (const [k, v] of Object.entries(tls)) u.searchParams.set(k, v);
+    for (const [k, v] of new URLSearchParams(e.CONTROL_PRISMA_URL_PARAMS || "")) {
+      if (u.searchParams.has(k) || /^(ssl|schema$)/.test(k)) throw new Error("CONTROL_PRISMA_URL_PARAMS may not set " + k);
+      u.searchParams.append(k, v);
+    }
+    process.stdout.write(u.href);' 2>/dev/null || { echo "bootstrap: cannot build the prisma URL (check PGSSLMODE and CONTROL_PRISMA_URL_PARAMS)" >&2; exit 1; }
+}
+OWNER_URL="$(DB_URL control_owner CONTROL_OWNER_PASSWORD)"
+
+# --check (bootstrap-local.sh): validate only, never contact the database. An
+# argument, not a variable, so no env file or platform setting can trigger it.
+if [ "${1:-}" = --check ]; then
   echo "bootstrap: check passed (no database contacted)"
   exit 0
 fi
-PGPORT="${PGPORT:-5432}"
 OPERATOR_DIR="${CONTROL_OPERATOR_DIR:-/repo/apps/control-api/operator}"
 
 echo "bootstrap: creating roles"
@@ -117,16 +154,8 @@ SELECT format('REVOKE control_owner FROM %I', current_user)
       WHERE g.rolname = 'control_owner' AND u.rolname = current_user AND b.rolname = current_user) \gexec
 SQL
 
-# PGSSLMODE (e.g. require, for Neon) is honoured by psql and added to the URL
-# prisma uses. CONTROL_PRISMA_URL_PARAMS appends further query parameters.
-DB_URL() { # $1 role, $2 password. Passwords are hex, so no URL escaping is needed.
-  printf 'postgresql://%s:%s@%s:%s/%s?schema=control%s%s' "$1" "$2" "$PGHOST" "$PGPORT" "$PGDATABASE" \
-    "${PGSSLMODE:+&sslmode=$PGSSLMODE}" "${CONTROL_PRISMA_URL_PARAMS:+&$CONTROL_PRISMA_URL_PARAMS}"
-}
-
 echo "bootstrap: applying prisma migrations as control_owner"
-CONTROL_DATABASE_URL="$(DB_URL control_owner "$CONTROL_OWNER_PASSWORD")" \
-  node_modules/.bin/prisma migrate deploy --schema prisma/schema.prisma
+CONTROL_DATABASE_URL="$OWNER_URL" node_modules/.bin/prisma migrate deploy --schema prisma/schema.prisma
 
 echo "bootstrap: applying operator grants as control_owner"
 for file in install.sql mail-worker-grants.sql portal-runtime-grants.sql; do

@@ -3,13 +3,14 @@
 // except 127.0.0.1:1 (closed), which must fail before anything is changed.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { platform, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const SCRIPT = fileURLToPath(new URL('./bootstrap-local.sh', import.meta.url));
+const BOOTSTRAP = fileURLToPath(new URL('./bootstrap.sh', import.meta.url));
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
 const PRISMA_BIN = join(REPO, 'apps/control-api/node_modules/.bin/prisma');
 
@@ -42,20 +43,21 @@ function envFile(vars, { mode = 0o600, raw } = {}) {
 }
 
 /** A shim directory with fake psql/node that answer --version and log every other call's argv. */
-function shims({ psqlVersion = '16.4', nodeVersion, psqlMissing = false } = {}) {
+function shims({ psqlVersion = '16.4', nodeVersion, psqlMissing = false, psqlSucceeds = false } = {}) {
   const dir = mkdtempSync(join(work, 'bin-'));
   const log = join(dir, 'calls.log');
+  const envLog = join(dir, 'env.log');
   if (!psqlMissing) {
     writeFileSync(join(dir, 'psql'), `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "psql (PostgreSQL) ${psqlVersion}"; exit 0; fi
 printf '%s\\n' "psql $*" >> '${log}'
+env >> '${envLog}'
 cat > /dev/null
-echo "psql: error: fake shim refuses to connect" >&2
-exit 2
+${psqlSucceeds ? 'exit 0' : 'echo "psql: error: fake shim refuses to connect" >&2; exit 2'}
 `, { mode: 0o755 });
   }
   if (nodeVersion) writeFileSync(join(dir, 'node'), `#!/bin/sh\necho ${nodeVersion}\n`, { mode: 0o755 });
-  return { dir, log };
+  return { dir, log, envLog };
 }
 
 function run(args, { bin, env = {} } = {}) {
@@ -132,12 +134,6 @@ test('reads secrets only from the env file, never from the calling environment',
   assert.match(r.out, /CONTROL_ADMIN_PASSWORD/);
 });
 
-test('ignores PGHOSTADDR and PGSERVICE from the calling environment', () => {
-  const bin = shims();
-  const r = run([envFile(BASE), '--check'], { bin, env: { PGHOSTADDR: '10.9.9.9', PGSERVICE: 'other' } });
-  assert.equal(r.status, 0, r.out);
-});
-
 test('rejects unknown keys and values with spaces, naming only the key', () => {
   const unknown = run([envFile({ ...BASE, SOMETHING_ELSE: 'x' }), '--check'], { bin: shims() });
   assert.notEqual(unknown.status, 0);
@@ -212,4 +208,180 @@ test('real psql against a closed port fails cleanly without leaking a secret', (
   assert.notEqual(r.status, 0);
   assert.ok(!r.out.includes('bootstrap: done'));
   assertNoSecrets(r.out, 'real psql output');
+});
+
+// ---- #449 review: TLS policy and connection-field validation (M1) ----
+
+for (const [label, extra, pattern] of [
+  ['a missing PGSSLMODE', { PGSSLMODE: undefined }, /PGSSLMODE/],
+  ['PGSSLMODE=disable on a remote host', { PGSSLMODE: 'disable' }, /PGSSLMODE/],
+  ['PGSSLMODE=prefer', { PGSSLMODE: 'prefer' }, /PGSSLMODE/],
+  ['PGSSLMODE=allow', { PGSSLMODE: 'allow' }, /PGSSLMODE/],
+  ['sslmode in the prisma URL params', { CONTROL_PRISMA_URL_PARAMS: 'sslmode=disable' }, /CONTROL_PRISMA_URL_PARAMS/],
+  ['sslaccept in the prisma URL params', { CONTROL_PRISMA_URL_PARAMS: 'connect_timeout=30&sslaccept=accept_invalid_certs' }, /CONTROL_PRISMA_URL_PARAMS/],
+  ['sslcert in the prisma URL params', { CONTROL_PRISMA_URL_PARAMS: 'sslcert=/tmp/x.crt' }, /CONTROL_PRISMA_URL_PARAMS/],
+  ['a PGHOST that smuggles URL syntax', { PGHOST: 'ep-x.neon.tech/x?sslmode=disable#' }, /PGHOST/],
+  ['a PGHOST with a user part', { PGHOST: 'evil@ep-x.neon.tech' }, /PGHOST/],
+  ['a non-numeric PGPORT', { PGPORT: '5432/x' }, /PGPORT/],
+  ['a PGDATABASE outside the identifier charset', { PGDATABASE: 'control?sslmode=disable' }, /PGDATABASE/],
+  ['a relative PGSSLROOTCERT', { PGSSLMODE: 'verify-full', PGSSLROOTCERT: 'root.crt' }, /PGSSLROOTCERT/],
+]) {
+  test(`refuses ${label} before contacting the database`, () => {
+    const vars = { ...BASE, ...extra };
+    for (const k of Object.keys(vars)) if (vars[k] === undefined) delete vars[k];
+    const bin = shims();
+    const r = run([envFile(vars), '--check'], { bin });
+    assert.notEqual(r.status, 0, r.out);
+    assert.match(r.out, pattern);
+    assert.ok(!existsSync(bin.log), 'no database call');
+    assertNoSecrets(r.out, label);
+  });
+}
+
+for (const [label, extra] of [
+  ['verify-full with the system trust store', { PGSSLMODE: 'verify-full', PGSSLROOTCERT: 'system' }],
+  ['verify-ca', { PGSSLMODE: 'verify-ca' }],
+  ['disable on 127.0.0.1 (local rehearsal)', { PGHOST: '127.0.0.1', PGSSLMODE: 'disable' }],
+  ['disable on localhost', { PGHOST: 'localhost', PGSSLMODE: 'disable' }],
+  ['disable on ::1', { PGHOST: '::1', PGSSLMODE: 'disable' }],
+]) {
+  test(`accepts ${label}`, (t) => {
+    if (!existsSync(PRISMA_BIN)) return t.skip('pnpm install has not run');
+    const r = run([envFile({ ...BASE, ...extra }), '--check'], { bin: shims() });
+    assert.equal(r.status, 0, r.out);
+  });
+}
+
+// ---- env file hygiene (L1, L2, L3) ----
+
+test('an invalid key line is reported by line number only, never echoed (L1)', () => {
+  const url = `postgresql://neondb_owner:${SECRETS.CONTROL_ADMIN_PASSWORD}@ep-x.neon.tech/control?sslmode=require`;
+  const raw = Object.entries(BASE).map(([k, v]) => `${k}=${v}`).join('\n') + `\n${url}\n`;
+  const r = run([envFile(null, { raw }), '--check'], { bin: shims() });
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /line 11: invalid key/);
+  assert.ok(!r.out.includes('neondb_owner:'), 'the line must not be echoed');
+  assertNoSecrets(r.out, 'invalid-key error');
+});
+
+test('a duplicate key is refused (L2)', () => {
+  const raw = Object.entries(BASE).map(([k, v]) => `${k}=${v}`).join('\n') + '\nPGHOST=other-direct.example\n';
+  const r = run([envFile(null, { raw }), '--check'], { bin: shims() });
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /PGHOST is set more than once/);
+});
+
+test('an env file with an ACL entry is refused (L3, macOS)', (t) => {
+  if (platform() !== 'darwin') return t.skip('chmod +a is macOS only');
+  const file = envFile(BASE);
+  const acl = spawnSync('chmod', ['+a', 'everyone allow read', file]);
+  if (acl.status !== 0) return t.skip('cannot set an ACL here');
+  const r = run([file, '--check'], { bin: shims() });
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /ACL/);
+});
+
+// ---- the hand-off runs with an allow-listed environment only (M2) ----
+
+const HOSTILE_ENV = {
+  PGSSLROOTCERT: '/tmp/hostile-root.crt', PGCHANNELBINDING: 'disable', PGREQUIREAUTH: 'password',
+  PGGSSENCMODE: 'disable', PGSYSCONFDIR: '/tmp/hostile', PGSERVICE: 'hostile', PGSERVICEFILE: '/tmp/hostile.conf',
+  PGHOSTADDR: '10.9.9.9', PGSSLCERT: '/tmp/c', PGSSLKEY: '/tmp/k', PGSSLNEGOTIATION: 'direct',
+  PGTARGETSESSIONATTRS: 'any', PGOPTIONS: '-c x=y', NODE_OPTIONS: '--require /tmp/hostile.js',
+  DEBUG: '*', RUST_LOG: 'trace', PRISMA_SCHEMA_ENGINE_BINARY: '/tmp/hostile-engine',
+  PRISMA_QUERY_ENGINE_LIBRARY: '/tmp/hostile.node', CONTROL_DATABASE_URL: 'postgresql://hostile',
+  CONTROL_OPERATOR_DIR: '/tmp/hostile-ops', CONTROL_BOOTSTRAP_CHECK_ONLY: '1', SHELLOPTS: 'xtrace',
+  ENV: '/tmp/hostile-env.sh', BASH_ENV: '/tmp/hostile-bashenv.sh',
+};
+const EXPECTED_CHILD_KEYS = new Set([
+  'PATH', 'HOME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'PWD', 'OLDPWD', 'SHLVL', '_',
+  'PGHOST', 'PGPORT', 'PGDATABASE', 'PGSSLMODE', 'PGSSLROOTCERT', 'PGUSER', 'PGPASSWORD',
+  'CONTROL_ADMIN_USER', 'CONTROL_ADMIN_PASSWORD', 'CONTROL_OWNER_PASSWORD', 'CONTROL_RUNTIME_PASSWORD',
+  'CONTROL_PORTAL_PASSWORD', 'CONTROL_OPERATOR_PASSWORD', 'CONTROL_MAIL_PASSWORD', 'CONTROL_PRISMA_URL_PARAMS',
+  'CONTROL_OPERATOR_DIR', 'CHECKPOINT_DISABLE',
+]);
+
+test('a full run hands psql only allow-listed variables, none from the calling environment', (t) => {
+  if (!existsSync(PRISMA_BIN)) return t.skip('pnpm install has not run');
+  const bin = shims();
+  const r = run([envFile(BASE)], { bin, env: HOSTILE_ENV });
+  assert.notEqual(r.status, 0);
+  const childEnv = readFileSync(bin.envLog, 'utf8');
+  const keys = childEnv.split('\n').filter((l) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(l)).map((l) => l.split('=')[0]);
+  for (const key of keys) assert.ok(EXPECTED_CHILD_KEYS.has(key), `unexpected variable reached psql: ${key}`);
+  for (const key of Object.keys(HOSTILE_ENV)) {
+    if (key === 'CONTROL_OPERATOR_DIR') continue;
+    assert.ok(!keys.includes(key), `${key} from the caller reached psql`);
+  }
+  assert.ok(!childEnv.includes('/tmp/hostile'), 'a caller value reached psql');
+  assert.match(childEnv, /^PGSSLMODE=require$/m);
+});
+
+// ---- bootstrap.sh itself (shared with the migrate image) ----
+
+/** Runs bootstrap.sh directly in a fake API dir whose prisma shim records the URL it was given. */
+function runBootstrap(vars, args = []) {
+  const dir = mkdtempSync(join(work, 'api-'));
+  const ops = join(dir, 'operator');
+  mkdirSync(join(dir, 'node_modules/.bin'), { recursive: true });
+  mkdirSync(ops);
+  for (const f of ['install.sql', 'mail-worker-grants.sql', 'portal-runtime-grants.sql']) writeFileSync(join(ops, f), '');
+  const urlLog = join(dir, 'prisma-url.log');
+  writeFileSync(join(dir, 'node_modules/.bin/prisma'),
+    `#!/bin/sh\nprintf '%s\\n' "$CONTROL_DATABASE_URL" > '${urlLog}'\n`, { mode: 0o755 });
+  const bin = shims({ psqlSucceeds: true });
+  const r = spawnSync('sh', [BOOTSTRAP, ...args], {
+    cwd: dir, encoding: 'utf8', timeout: 30_000,
+    env: { PATH: [bin.dir, dirname(process.execPath), '/usr/bin', '/bin'].join(':'), CONTROL_OPERATOR_DIR: ops, ...vars },
+  });
+  return { ...r, out: `${r.stdout}${r.stderr}`, bin, url: existsSync(urlLog) ? readFileSync(urlLog, 'utf8').trim() : null };
+}
+
+test('bootstrap.sh ignores CONTROL_BOOTSTRAP_CHECK_ONLY from the environment; only --check stops it (L4)', () => {
+  const viaEnv = runBootstrap({ ...BASE, CONTROL_BOOTSTRAP_CHECK_ONLY: '1' });
+  assert.equal(viaEnv.status, 0, viaEnv.out);
+  assert.match(viaEnv.out, /bootstrap: done/);
+  assert.ok(existsSync(viaEnv.bin.log), 'the env switch must not skip the work');
+
+  const viaArg = runBootstrap(BASE, ['--check']);
+  assert.equal(viaArg.status, 0, viaArg.out);
+  assert.match(viaArg.out, /bootstrap: check passed/);
+  assert.ok(!existsSync(viaArg.bin.log));
+});
+
+test('bootstrap.sh maps libpq sslmode onto prisma TLS settings that really verify', () => {
+  const pg = (extra) => new URL(runBootstrap({ ...BASE, ...extra }).url);
+  const req = pg({});
+  assert.equal(req.searchParams.get('sslmode'), 'require');
+  assert.equal(req.searchParams.get('sslaccept'), null);
+  assert.equal(req.searchParams.get('schema'), 'control');
+
+  const full = pg({ PGSSLMODE: 'verify-full', PGSSLROOTCERT: 'system' });
+  assert.equal(full.searchParams.get('sslmode'), 'require');
+  assert.equal(full.searchParams.get('sslaccept'), 'strict');
+  assert.equal(full.searchParams.get('sslcert'), null);
+
+  const ca = pg({ PGSSLMODE: 'verify-ca', PGSSLROOTCERT: '/etc/ssl/neon root.crt' });
+  assert.equal(ca.searchParams.get('sslaccept'), 'strict');
+  assert.equal(ca.searchParams.get('sslcert'), '/etc/ssl/neon root.crt');
+
+  const local = pg({ PGHOST: '::1', PGPORT: '55432', PGSSLMODE: 'disable', CONTROL_PRISMA_URL_PARAMS: 'connect_timeout=30' });
+  assert.equal(local.hostname, '[::1]');
+  assert.equal(local.port, '55432');
+  assert.equal(local.searchParams.get('sslmode'), 'disable');
+  assert.equal(local.searchParams.get('connect_timeout'), '30');
+  assert.equal(local.username, 'control_owner');
+  assert.equal(decodeURIComponent(local.password), SECRETS.CONTROL_OWNER_PASSWORD);
+});
+
+test('bootstrap.sh refuses URL syntax in PGHOST, PGPORT or PGDATABASE and duplicate prisma params', () => {
+  for (const extra of [
+    { PGHOST: 'ep-x.neon.tech/x?sslmode=disable#' }, { PGPORT: '5432x' }, { PGDATABASE: 'control#' },
+    { CONTROL_PRISMA_URL_PARAMS: 'schema=public' }, { CONTROL_PRISMA_URL_PARAMS: 'sslmode=disable' },
+  ]) {
+    const r = runBootstrap({ ...BASE, ...extra });
+    assert.notEqual(r.status, 0, JSON.stringify(extra));
+    assert.ok(!existsSync(r.bin.log), `no database call for ${JSON.stringify(extra)}`);
+    assertNoSecrets(r.out, JSON.stringify(extra));
+  }
 });

@@ -409,10 +409,16 @@ SUPERUSER, CREATEDB, CREATEROLE, REPLICATION and BYPASSRLS off, and the admin
 keeps only the ADMIN OPTION PostgreSQL gave it on creation (no inherited owner
 privileges; the temporary `control_owner` membership is revoked on every run).
 Attribute drift is repaired by a superuser admin and makes a non-superuser
-admin fail loudly. PostgreSQL 16 or newer is required (`WITH SET TRUE`). The no-Docker path (`deploy/control/bootstrap-local.sh`) was run end to end the
-same way, twice, against a throwaway local PostgreSQL 16 with a simulated Neon
-owner, and then provisioned a first owner with `node --env-file`. Not checked against Neon itself
-(no cloud call was made): watch the first run for a Neon-specific refusal and
+admin fail loudly. PostgreSQL 16 or newer is required (`WITH SET TRUE`).
+
+The no-Docker path (`deploy/control/bootstrap-local.sh`) was run end to end
+the same way, twice, against a throwaway local PostgreSQL 16 with a simulated
+Neon owner and TLS checked against a private CA (`verify-full` for psql,
+`sslaccept=strict` for prisma), and then provisioned a first owner with
+`node --env-file`.
+
+Not checked against Neon itself (no cloud call was made): watch the first run
+for a Neon-specific refusal and
 report it instead of working around it with a superuser role.
 
 ### Runbook (owner actions, in this order)
@@ -444,7 +450,8 @@ chat, tickets or the repo.
    # no comment after a value.
    PGHOST=ep-xxxx.ap-southeast-1.aws.neon.tech
    PGDATABASE=control
-   PGSSLMODE=require
+   PGSSLMODE=verify-full
+   PGSSLROOTCERT=system
    CONTROL_ADMIN_USER=<neon owner role>
    CONTROL_ADMIN_PASSWORD=<its password>
    CONTROL_OWNER_PASSWORD=<hex-24>
@@ -458,6 +465,11 @@ chat, tickets or the repo.
    docker build -f apps/control-api/Dockerfile --target migrate -t nventra-control-migrate .
    docker run --rm --env-file ~/secrets/control-neon.env nventra-control-migrate
    ```
+   `verify-full` with `PGSSLROOTCERT=system` (psql 16+) checks Neon's certificate
+   and host name against your system's trusted certificates; prisma gets the
+   same check (`sslaccept=strict`). If a run fails on the certificate, do not
+   switch TLS off: `PGSSLMODE=require` (encrypted, certificate not checked) with
+   the `PGSSLROOTCERT` line removed is the weakest allowed setting.
    It ends with `bootstrap: done`. It is idempotent: run it again before every
    deploy of a new release (the order is always **migrate, then deploy**).
    After the **first** bootstrap, check the role grants (go-live checklist below).
@@ -475,13 +487,18 @@ chat, tickets or the repo.
    ```
    `--check` validates without connecting and ends with `bootstrap: check passed`;
    the second command ends with `bootstrap: done`, and is just as safe to repeat.
-   The script reads the secrets only from the file you name (never from the
-   command line or your shell's environment) and never prints them. It stops
-   with a plain message if psql is older than 16 or missing (macOS:
-   `brew install postgresql@16`, then put its `bin` folder on `PATH`), if Node is
-   older than 22, if the file is readable by anyone but you, if a variable is
-   missing or has an unknown name, or if `PGHOST` is a pooler (`-pooler` or
-   pgbouncer): bootstrap needs the direct host.
+   The script reads the secrets only from the file you name, never from the
+   command line, and never prints them. psql and prisma start from an empty
+   environment: only `PATH`, `HOME`, your locale and the keys from the file
+   reach them, so stray `PG*`, `DEBUG` or `NODE_OPTIONS` settings in your shell
+   cannot change the connection. It stops with a plain message if:
+   - psql is older than 16 or missing (macOS: `brew install postgresql@16`,
+     then put its `bin` folder on `PATH`), or Node is older than 22;
+   - the file is readable by anyone but you, or has an ACL (macOS: `chmod -N`);
+   - a variable is missing, unknown or set twice;
+   - `PGHOST` is a pooler (`-pooler` or pgbouncer): bootstrap needs the direct host;
+   - `PGSSLMODE` is missing or weaker than `require` (`disable` is accepted
+     only for a local rehearsal database on `localhost`).
 4. **Render.** New Blueprint from `deploy/control/render.yaml`. It creates only
    `nventra-control` (free plan, Singapore, manual deploys) and generates
    `CONTROL_PROXY_SECRET`; `CONTROL_EDGE=render` and
@@ -502,38 +519,45 @@ chat, tickets or the repo.
    operator URL in its own file with mode 600 (never on the command line), e.g.
    `~/secrets/control-operator.env`:
    ```sh
-   CONTROL_OPERATOR_DATABASE_URL=postgresql://control_operator:<OPERATOR_PW>@<direct-host>/control?schema=control&sslmode=require
+   CONTROL_OPERATOR_DATABASE_URL=postgresql://control_operator:<OPERATOR_PW>@<direct-host>/control?schema=control&sslmode=require&sslaccept=strict
    ```
-   Then (this runs only the provisioning command, never migrate):
+   Keep `sslmode=require&sslaccept=strict` in that URL: it makes prisma check
+   Neon's certificate. Then prepare the proof and the new owner's password in
+   your shell. Neither ends up in shell history or in any process's argv:
+   `read -s` does not echo, and `printf` is a shell builtin. The password must
+   not contain `"` or `\` (they would break the JSON):
+   ```sh
+   PROOF="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+   printf 'New owner password (12+ chars): '; read -rs PW; echo
+   ```
+   **With Docker:** (this runs only the provisioning command, never migrate)
    ```sh
    docker build -f apps/control-api/Dockerfile --target runtime -t nventra-control-api .
-   PROOF="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
-   printf '{"operation":"create","email":"owner@example.com","role":"admin","password":"<12+ chars>","proof":"%s"}' "$PROOF" \
+   printf '{"operation":"create","email":"owner@example.com","role":"admin","password":"%s","proof":"%s"}' "$PW" "$PROOF" \
      | docker run --rm -i --entrypoint node --env-file ~/secrets/control-operator.env \
          nventra-control-api dist/operator/provision.js
    ```
-   `printf` is a shell builtin, so the JSON is not in any process's argv; keep it
-   out of shell history as in "First owner provisioning".
-
    **Without Docker (any OS with Node 22+, pnpm 11, psql 16+).** From the same
-   checkout, at the repo root (`chmod 600` the operator file first). Node loads
-   the file itself with `--env-file`, so the URL never appears on a command
-   line; write `$HOME`, not `~`, because the shell does not expand `~` after `=`:
+   checkout, at the repo root, with the operator file at mode 600. Node loads
+   the file itself (`--env-file`), so the URL is never on a command line.
+   `env -u` drops any `CONTROL_OPERATOR_DATABASE_URL` already set in your shell,
+   which would otherwise win over the file. Write `$HOME`, not `~`: the shell
+   does not expand `~` after `=`.
    ```sh
    pnpm install --frozen-lockfile
    pnpm --filter ./packages/types build
    pnpm --filter ./apps/control-api build
-   PROOF="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
-   printf '{"operation":"create","email":"owner@example.com","role":"admin","password":"<12+ chars>","proof":"%s"}' "$PROOF" \
-     | node --env-file="$HOME/secrets/control-operator.env" apps/control-api/dist/operator/provision.js
+   printf '{"operation":"create","email":"owner@example.com","role":"admin","password":"%s","proof":"%s"}' "$PW" "$PROOF" \
+     | env -u CONTROL_OPERATOR_DATABASE_URL node --env-file="$HOME/secrets/control-operator.env" apps/control-api/dist/operator/provision.js
    ```
-   Same result as the Docker command: exit code 0 and no output means success;
-   any failure prints only `Staff provisioning failed.`. Do not set `DEBUG` or
-   `NODE_DEBUG` in that shell (the command refuses to run with them).
-   Exit code 0 and no output means success. The proof lasts 10 minutes; the owner
-   then signs in at `CONTROL_ORIGIN` and **enrols an authenticator (2FA)** and
-   saves the recovery codes (same rules as "First owner provisioning" above,
-   including `rotate`).
+   Do not set `DEBUG` or `NODE_DEBUG` in that shell (the command refuses to run
+   with them).
+
+   Then run `unset PW`. Exit code 0 and no output means success (both ways); a
+   failure prints only `Staff provisioning failed.`. The proof lasts 10 minutes;
+   the owner then signs in at `CONTROL_ORIGIN`, **enrols an authenticator
+   (2FA)** and saves the recovery codes (same rules as "First owner
+   provisioning" above, including `rotate`).
 6. **Keep-alive.** In GitHub: Settings, Secrets and variables, Actions, **Variables**
    (a variable, not a secret) `CONTROL_HEALTH_URL` =
    `https://<service>.onrender.com/api/control/v1/health`, exactly (no trailing
