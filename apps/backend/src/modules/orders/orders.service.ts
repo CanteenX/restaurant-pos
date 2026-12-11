@@ -2518,20 +2518,26 @@ export class OrdersService {
    */
   async releaseDueScheduledOrders(): Promise<number> {
     const due = await this.prisma.order.findMany({
-      where: {
-        status: 'OPEN',
-        acceptance: { in: ['NOT_REQUIRED', 'ACCEPTED'] },
-        scheduledFor: {
-          lte: new Date(Date.now() + OrdersService.SCHEDULE_LEAD_MS),
-        },
-        kots: { none: {} },
-      },
-      include: { items: true },
+      where: this.releasableScheduledOrder(),
+      select: { id: true, branchId: true },
     });
-    for (const order of due) {
-      await this.prisma.$transaction((tx) =>
-        this.generateKots(tx, order.id, order.branchId, order.items),
-      );
+    let released = 0;
+    for (const candidate of due) {
+      // The list above is only a hint: a cancellation, edit or a second
+      // tick may have committed since. Decide again under the order lock and
+      // send the items the order has now.
+      const order = await this.prisma.$transaction(async (tx) => {
+        await lockOrders(tx, candidate.branchId, candidate.id);
+        const fresh = await tx.order.findFirst({
+          where: { id: candidate.id, ...this.releasableScheduledOrder() },
+          include: { items: true },
+        });
+        if (!fresh) return null;
+        await this.generateKots(tx, fresh.id, fresh.branchId, fresh.items);
+        return fresh;
+      });
+      if (!order) continue;
+      released++;
       this.realtime.emitToBranch(order.branchId, 'kot.updated', {
         orderId: order.id,
       });
@@ -2553,7 +2559,18 @@ export class OrdersService {
         );
       }
     }
-    return due.length;
+    return released;
+  }
+
+  private releasableScheduledOrder(): Prisma.OrderWhereInput {
+    return {
+      status: 'OPEN',
+      acceptance: { in: ['NOT_REQUIRED', 'ACCEPTED'] },
+      scheduledFor: {
+        lte: new Date(Date.now() + OrdersService.SCHEDULE_LEAD_MS),
+      },
+      kots: { none: {} },
+    };
   }
 
   private async generateKots(
