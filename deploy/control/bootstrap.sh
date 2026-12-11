@@ -40,6 +40,11 @@ for name in CONTROL_OWNER_PASSWORD CONTROL_RUNTIME_PASSWORD CONTROL_PORTAL_PASSW
     ''|*[!0-9a-f]*) echo "bootstrap: $name must be lowercase hex (openssl rand -hex 24)" >&2; exit 1 ;;
   esac
 done
+# bootstrap-local.sh --check: validate only, never contact the database.
+if [ "${CONTROL_BOOTSTRAP_CHECK_ONLY:-}" = 1 ]; then
+  echo "bootstrap: check passed (no database contacted)"
+  exit 0
+fi
 PGPORT="${PGPORT:-5432}"
 OPERATOR_DIR="${CONTROL_OPERATOR_DIR:-/repo/apps/control-api/operator}"
 

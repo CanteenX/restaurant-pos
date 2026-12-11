@@ -409,13 +409,17 @@ SUPERUSER, CREATEDB, CREATEROLE, REPLICATION and BYPASSRLS off, and the admin
 keeps only the ADMIN OPTION PostgreSQL gave it on creation (no inherited owner
 privileges; the temporary `control_owner` membership is revoked on every run).
 Attribute drift is repaired by a superuser admin and makes a non-superuser
-admin fail loudly. PostgreSQL 16 or newer is required (`WITH SET TRUE`). Not checked against Neon itself
+admin fail loudly. PostgreSQL 16 or newer is required (`WITH SET TRUE`). The no-Docker path (`deploy/control/bootstrap-local.sh`) was run end to end the
+same way, twice, against a throwaway local PostgreSQL 16 with a simulated Neon
+owner, and then provisioned a first owner with `node --env-file`. Not checked against Neon itself
 (no cloud call was made): watch the first run for a Neon-specific refusal and
 report it instead of working around it with a superuser role.
 
 ### Runbook (owner actions, in this order)
 
-You need accounts at Neon, Render and GitHub, and Docker on your machine.
+You need accounts at Neon, Render and GitHub, and on your machine either Docker
+or, without Docker, Node.js 22+, pnpm 11 and psql 16+ with a repo checkout
+(steps 3 and 5 show both ways).
 Generate secrets on your machine and keep them in a password manager, not in
 chat, tickets or the repo.
 
@@ -436,7 +440,9 @@ chat, tickets or the repo.
 3. **Bootstrap from your machine** (roles, migrations, grants). Put this in a file
    outside the repo with mode 600, e.g. `~/secrets/control-neon.env`:
    ```sh
-   PGHOST=ep-xxxx.ap-southeast-1.aws.neon.tech   # DIRECT host
+   # PGHOST is the DIRECT host (no -pooler). One KEY=VALUE per line, no quotes,
+   # no comment after a value.
+   PGHOST=ep-xxxx.ap-southeast-1.aws.neon.tech
    PGDATABASE=control
    PGSSLMODE=require
    CONTROL_ADMIN_USER=<neon owner role>
@@ -455,6 +461,27 @@ chat, tickets or the repo.
    It ends with `bootstrap: done`. It is idempotent: run it again before every
    deploy of a new release (the order is always **migrate, then deploy**).
    After the **first** bootstrap, check the role grants (go-live checklist below).
+
+   **Without Docker (any OS with Node 22+, pnpm 11, psql 16+).** Same env file,
+   same steps, same SQL, same order: `deploy/control/bootstrap-local.sh` checks
+   your tools and the file, then runs the very script the migrate image runs
+   (`deploy/control/bootstrap.sh`) with the repo's own pinned prisma. From a
+   checkout of the release you are deploying, at the repo root:
+   ```sh
+   chmod 600 ~/secrets/control-neon.env
+   pnpm install --frozen-lockfile
+   sh deploy/control/bootstrap-local.sh ~/secrets/control-neon.env --check
+   sh deploy/control/bootstrap-local.sh ~/secrets/control-neon.env
+   ```
+   `--check` validates without connecting and ends with `bootstrap: check passed`;
+   the second command ends with `bootstrap: done`, and is just as safe to repeat.
+   The script reads the secrets only from the file you name (never from the
+   command line or your shell's environment) and never prints them. It stops
+   with a plain message if psql is older than 16 or missing (macOS:
+   `brew install postgresql@16`, then put its `bin` folder on `PATH`), if Node is
+   older than 22, if the file is readable by anyone but you, if a variable is
+   missing or has an unknown name, or if `PGHOST` is a pooler (`-pooler` or
+   pgbouncer): bootstrap needs the direct host.
 4. **Render.** New Blueprint from `deploy/control/render.yaml`. It creates only
    `nventra-control` (free plan, Singapore, manual deploys) and generates
    `CONTROL_PROXY_SECRET`; `CONTROL_EDGE=render` and
@@ -487,6 +514,22 @@ chat, tickets or the repo.
    ```
    `printf` is a shell builtin, so the JSON is not in any process's argv; keep it
    out of shell history as in "First owner provisioning".
+
+   **Without Docker (any OS with Node 22+, pnpm 11, psql 16+).** From the same
+   checkout, at the repo root (`chmod 600` the operator file first). Node loads
+   the file itself with `--env-file`, so the URL never appears on a command
+   line; write `$HOME`, not `~`, because the shell does not expand `~` after `=`:
+   ```sh
+   pnpm install --frozen-lockfile
+   pnpm --filter ./packages/types build
+   pnpm --filter ./apps/control-api build
+   PROOF="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+   printf '{"operation":"create","email":"owner@example.com","role":"admin","password":"<12+ chars>","proof":"%s"}' "$PROOF" \
+     | node --env-file="$HOME/secrets/control-operator.env" apps/control-api/dist/operator/provision.js
+   ```
+   Same result as the Docker command: exit code 0 and no output means success;
+   any failure prints only `Staff provisioning failed.`. Do not set `DEBUG` or
+   `NODE_DEBUG` in that shell (the command refuses to run with them).
    Exit code 0 and no output means success. The proof lasts 10 minutes; the owner
    then signs in at `CONTROL_ORIGIN` and **enrols an authenticator (2FA)** and
    saves the recovery codes (same rules as "First owner provisioning" above,

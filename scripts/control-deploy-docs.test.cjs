@@ -45,3 +45,18 @@ test('the go-live checklist keeps the xff-check timing, the self-host RENDER/VER
   };
   for (const [name, pattern] of Object.entries(required)) assert.ok(pattern.test(doc), 'runbook is missing: ' + name);
 });
+
+test('the cloud runbook documents a no-Docker path for bootstrap (step 3) and provisioning (step 5)', () => {
+  const doc = readFileSync('docs/CONTROL-DEPLOY.md', 'utf8');
+  const runbook = doc.slice(doc.indexOf('### Runbook (owner actions, in this order)'), doc.indexOf('### Go-live checklist'));
+  const step3 = runbook.slice(runbook.indexOf('3. **Bootstrap from your machine**'), runbook.indexOf('4. **Render.**'));
+  const step5 = runbook.slice(runbook.indexOf('5. **Provision the first owner**'), runbook.indexOf('6. **Keep-alive.**'));
+  const heading = '**Without Docker (any OS with Node 22+, pnpm 11, psql 16+).**';
+  assert.ok(step3.includes('docker run --rm --env-file') && step3.includes(heading), 'step 3 keeps Docker and adds the Node path');
+  assert.match(step3, /sh deploy\/control\/bootstrap-local\.sh ~\/secrets\/control-neon\.env --check\n/);
+  assert.match(step3, /sh deploy\/control\/bootstrap-local\.sh ~\/secrets\/control-neon\.env\n/);
+  assert.ok(step5.includes('nventra-control-api dist/operator/provision.js') && step5.includes(heading), 'step 5 keeps Docker and adds the Node path');
+  assert.match(step5, /pnpm --filter \.\/apps\/control-api build/);
+  assert.match(step5, /\| node --env-file="\$HOME\/secrets\/control-operator\.env" apps\/control-api\/dist\/operator\/provision\.js/);
+  assert.doesNotMatch(runbook, /^\s*PG\w+=\S+\s+#/m, 'env file samples must not put a comment after a value');
+});
