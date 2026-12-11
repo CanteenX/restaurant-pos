@@ -12,7 +12,7 @@ The browser only talks to Vercel. `apps/web` proxies `/api/*` and `/socket.io/*`
 
 ## 1. Database: Neon
 1. Sign up at https://neon.tech and create a project. Choose Postgres 16 and region **AWS Asia Pacific (Singapore)**.
-2. Copy the **direct** connection string, not the `-pooler` one, because Prisma migrations and the backend's single-writer lock need it (the backend refuses to start on a transaction pooler). It looks like `postgresql://USER:PASSWORD@ep-xxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`.
+2. Copy the **direct** connection string, not the `-pooler` one, because Prisma migrations and the backend's single-writer lock need it (the backend refuses to start on a transaction pooler). Connection poolers are unsupported, even ones the backend cannot recognise from the URL: always use a direct connection. It looks like `postgresql://USER:PASSWORD@ep-xxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`.
 
 ## 2. Backend: Render
 1. Create the Blueprint from `render.yaml`, using the dashboard or the Render MCP.
