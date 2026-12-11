@@ -81,6 +81,7 @@ jobs:
             control:
               - "apps/control/**"
               - "apps/control-api/**"
+              - "deploy/control/**"
               - "packages/types/**"
               - "pnpm-lock.yaml"
               - "e2e/control/**"
@@ -120,6 +121,14 @@ jobs:
 
       - name: Control table accessibility checks
         run: node --test e2e/control-table-access.test.cjs
+
+      - name: Control deploy compose config (only when Control changed)
+        if: steps.changes.outputs.control == 'true' || github.event_name == 'workflow_dispatch'
+        run: |
+          docker compose --env-file deploy/control/.env.example -f deploy/control/docker-compose.yml \
+            --profile tls --profile ops --profile mail config -q
+          sh -n deploy/control/bootstrap.sh
+          bash -n deploy/control/audit-checkpoint.sh
 
       - name: Managed database startup, recovery and PostgreSQL role checks
         if: steps.changes.outputs.db_runtime == 'true' || github.event_name == 'workflow_dispatch'
