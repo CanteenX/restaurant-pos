@@ -25,6 +25,19 @@ import {
   waitQueued,
 } from './lock-barrier';
 
+// The race suite drives two private writers directly so it can hold them at a
+// lock barrier; these typed accessors keep that intent explicit for tsc.
+type PrivateSettle = { settle(attempt: unknown): Promise<unknown> };
+const settleAttempt = (gateway: PaymentGatewayService, attempt: unknown) =>
+  (gateway as unknown as PrivateSettle).settle(attempt);
+type PrivateApplyRewards = {
+  applyRewards(...args: unknown[]): Promise<unknown>;
+};
+const applyRewardsOf = (integrations: IntegrationsService) => {
+  const target = integrations as unknown as PrivateApplyRewards;
+  return (...args: unknown[]) => target.applyRewards(...args);
+};
+
 const run =
   process.env.ORDER_FLOW_E2E && process.env.CHECKOUT_RACE_E2E === '1'
     ? describe
@@ -257,7 +270,7 @@ run('Order lock writer races (e2e)', () => {
         },
         [
           () =>
-            integrations.applyRewards(
+            applyRewardsOf(integrations)(
               { id: 'race', restaurantId, branchId: BRANCH, scopes: [] },
               BRANCH,
               order.id,
@@ -376,7 +389,7 @@ run('Order lock writer races (e2e)', () => {
         const attempt = await succeededAttempt(order.id, 80);
         const gateway = app.get(PaymentGatewayService);
         const holder = interceptSettlement(false);
-        const settling: Promise<any> = gateway.settle(attempt);
+        const settling: Promise<any> = settleAttempt(gateway, attempt);
         const held = await holder;
         let staff: Promise<unknown> | undefined;
         try {
@@ -418,7 +431,7 @@ run('Order lock writer races (e2e)', () => {
         const attempt = await succeededAttempt(order.id, 80);
         const gateway = app.get(PaymentGatewayService);
         const holder = interceptSettlement(true);
-        const settling: Promise<any> = gateway.settle(attempt);
+        const settling: Promise<any> = settleAttempt(gateway, attempt);
         const held = await holder;
         let staff: Promise<unknown> | undefined;
         try {
