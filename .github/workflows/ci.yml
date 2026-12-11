@@ -54,7 +54,9 @@ jobs:
       JWT_SECRET: ci-only-not-a-secret-ci-only-not-a-secret
       TURBO_TELEMETRY_DISABLED: "1"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: What changed
         id: changes
@@ -117,7 +119,7 @@ jobs:
         run: pnpm -r --if-present test
 
       - name: Release image drift guard
-        run: node --test scripts/release-images.test.cjs scripts/upgrade-docs.test.cjs scripts/published-install-docs.test.cjs scripts/control-deploy-docs.test.cjs scripts/control-render-blueprint.test.cjs deploy/control/supervisor.test.mjs deploy/control/xff-check.test.mjs
+        run: node --test scripts/ci-checkout.test.cjs scripts/release-images.test.cjs scripts/upgrade-docs.test.cjs scripts/published-install-docs.test.cjs scripts/control-deploy-docs.test.cjs scripts/control-render-blueprint.test.cjs deploy/control/supervisor.test.mjs deploy/control/xff-check.test.mjs
 
       - name: Control table accessibility checks
         run: node --test e2e/control-table-access.test.cjs
