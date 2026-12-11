@@ -7,6 +7,10 @@ import {
   round2,
   toEffectiveInclusiveUnitPrice,
 } from '../modules/orders/pricing';
+import {
+  assertNoGatewayHold,
+  hasGatewayHold,
+} from '../modules/orders/gateway-hold';
 import { lockOrders } from '../modules/orders/order-lock';
 import { OrdersService } from '../modules/orders/orders.service';
 import type {
@@ -247,25 +251,7 @@ export class StandaloneService {
     } catch (err) {
       const reason =
         err instanceof Error ? err.message : 'Payment could not be recorded';
-      await this.prisma.$transaction(async (tx) => {
-        await lockOrders(tx, branchId, order.id);
-        await tx.order.updateMany({
-          where: {
-            id: order.id,
-            branchId,
-            status: 'OPEN',
-            payments: { none: {} },
-          },
-          data: {
-            status: 'CANCELLED',
-            cancelledAt: new Date(),
-            cancelReason: `Offline sale could not be settled: ${reason}`.slice(
-              0,
-              250,
-            ),
-          },
-        });
-      });
+      await this.cancelUnsettledSale(branchId, order.id, reason);
       throw new Error(reason);
     }
     const done = await this.prisma.order.findUniqueOrThrow({
@@ -278,6 +264,35 @@ export class StandaloneService {
       orderId: done.id,
       orderNumber: done.orderNumber,
     };
+  }
+
+  /** Withdraws an offline sale whose payment could not be recorded. */
+  private async cancelUnsettledSale(
+    branchId: string,
+    orderId: string,
+    reason: string,
+  ): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await lockOrders(tx, branchId, orderId);
+      // Never withdraw a bill a gateway attempt still holds (#391).
+      if (await hasGatewayHold(tx, [orderId])) return;
+      await tx.order.updateMany({
+        where: {
+          id: orderId,
+          branchId,
+          status: 'OPEN',
+          payments: { none: {} },
+        },
+        data: {
+          status: 'CANCELLED',
+          cancelledAt: new Date(),
+          cancelReason: `Offline sale could not be settled: ${reason}`.slice(
+            0,
+            250,
+          ),
+        },
+      });
+    });
   }
 
   /**
@@ -302,6 +317,7 @@ export class StandaloneService {
       });
       if (!open)
         throw new ConflictException('The offline order is no longer editable');
+      await assertNoGatewayHold(tx, [orderId]);
       const branch = await tx.branch.findUniqueOrThrow({
         where: { id: branchId },
         select: { taxMode: true },

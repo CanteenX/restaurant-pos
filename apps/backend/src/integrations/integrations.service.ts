@@ -17,6 +17,7 @@ import { DeliveryService } from '../modules/delivery/delivery.service';
 import { OrdersService } from '../modules/orders/orders.service';
 import { ReferralsService } from '../modules/referrals/referrals.service';
 import { ReservationsService } from '../modules/reservations/reservations.service';
+import { hasGatewayHold } from '../modules/orders/gateway-hold';
 import { lockOrders } from '../modules/orders/order-lock';
 
 type OrderMoney = Pick<
@@ -440,6 +441,8 @@ export class IntegrationsService {
         }),
       ]);
       if (order.status !== 'OPEN' || order._count.payments > 0) return null;
+      // A gateway QR or unresolved capture fixes the amount the same way (#391).
+      if (await hasGatewayHold(tx, [orderId])) return null;
       const value = Number(rest.loyaltyPointValue);
       if (!(value > 0)) return null;
       // Never more than the balance, never more than the bill is worth.

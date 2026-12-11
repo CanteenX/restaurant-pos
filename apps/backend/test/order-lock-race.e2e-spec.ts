@@ -19,6 +19,7 @@ import { WasteService } from './../src/modules/inventory/waste.service';
 import { OrdersService } from './../src/modules/orders/orders.service';
 import { ReferralsService } from './../src/modules/referrals/referrals.service';
 import { ScheduledOrdersService } from './../src/modules/orders/scheduled-orders.service';
+import { StandaloneService } from './../src/standalone/standalone.service';
 import { WaitlistService } from './../src/modules/waitlist/waitlist.service';
 import { PrismaService } from './../src/prisma/prisma.service';
 import {
@@ -294,6 +295,117 @@ run('Order lock writer races (e2e)', () => {
     },
     TEST_MS,
   );
+
+  it(
+    'an integration points-redemption request cannot change a bill held by a gateway QR',
+    async () => {
+      const guest = await customer(500);
+      const order = await takeaway(plainItemId, 2, { customerId: guest.id });
+      const integrations = app.get(IntegrationsService);
+      const restaurant = await prisma.restaurant.findUniqueOrThrow({
+        where: { id: restaurantId },
+      });
+      expect(Number(restaurant.loyaltyPointValue)).toBeGreaterThan(0);
+      // The holder stands in for a QR being issued for the full balance.
+      const settled = await raceBehind(
+        async (tx) => {
+          await lockRows('orders', [order.id])(tx);
+          await tx.gatewayPayment.create({
+            data: {
+              restaurantId,
+              branchId: BRANCH,
+              orderId: order.id,
+              provider: 'mock-gateway',
+              method: 'UPI',
+              amount: 200,
+              status: 'PENDING',
+              idempotencyKey: `hold-${randomUUID()}`,
+              externalId: `mock_hold_${randomUUID()}`,
+              createdById: ownerId,
+            },
+          });
+        },
+        [
+          () =>
+            applyRewardsOf(integrations)(
+              { id: 'race', restaurantId, branchId: BRANCH, scopes: [] },
+              BRANCH,
+              order.id,
+              guest.id,
+              { redeemPoints: 10, items: [] },
+            ),
+        ],
+      );
+      expect(statuses(settled)).toEqual(['fulfilled']);
+      const after = await prisma.order.findUniqueOrThrow({
+        where: { id: order.id },
+      });
+      expect(after.requestedRedeemPoints).toBe(0);
+      expect((settled[0] as PromiseFulfilledResult<any>).value.redeem).toBe(
+        undefined,
+      );
+    },
+    TEST_MS,
+  );
+
+  describe('standalone offline writers behind a gateway hold', () => {
+    type OfflinePrivate = {
+      applyOfflinePrices(
+        branchId: string,
+        orderId: string,
+        lines: { menuItemId: string; quantity: number; unitPrice: number }[],
+      ): Promise<void>;
+      cancelUnsettledSale(
+        branchId: string,
+        orderId: string,
+        reason: string,
+      ): Promise<void>;
+    };
+    const held = async () => {
+      const order = await takeaway(plainItemId, 1);
+      await prisma.gatewayPayment.create({
+        data: {
+          restaurantId,
+          branchId: BRANCH,
+          orderId: order.id,
+          provider: 'mock-gateway',
+          method: 'UPI',
+          amount: 100,
+          status: 'PENDING',
+          idempotencyKey: `hold-${randomUUID()}`,
+          externalId: `mock_hold_${randomUUID()}`,
+          createdById: ownerId,
+        },
+      });
+      return order;
+    };
+    const offline = (): OfflinePrivate => {
+      const service: unknown = app.get(StandaloneService);
+      return service as OfflinePrivate;
+    };
+
+    it('refuses to reprice an order held by a gateway QR', async () => {
+      const order = await held();
+      await expect(
+        offline().applyOfflinePrices(BRANCH, order.id, [
+          { menuItemId: plainItemId, quantity: 1, unitPrice: 50 },
+        ]),
+      ).rejects.toBeInstanceOf(ConflictException);
+      const item = await prisma.orderItem.findFirstOrThrow({
+        where: { orderId: order.id },
+      });
+      expect(Number(item.unitPriceSnapshot)).toBe(100);
+    });
+
+    it('does not withdraw an order held by a gateway QR', async () => {
+      const order = await held();
+      await offline().cancelUnsettledSale(BRANCH, order.id, 'card declined');
+      const after = await prisma.order.findUniqueOrThrow({
+        where: { id: order.id },
+      });
+      expect(after.status).toBe('OPEN');
+    });
+  });
 
   it(
     'one waitlist entry is seated once when two hosts seat it together',
