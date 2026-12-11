@@ -63,3 +63,25 @@ export async function lockOrders(
   if (rows.length !== orderIds.length)
     throw new NotFoundException('Order not found');
 }
+
+/**
+ * Global lock rank (#391, docs/design/checkout-writer-inventory.md):
+ * tables -> orders -> gateway attempts -> customers -> coupons -> gift cards
+ * -> ingredients -> fiscal advisory lock. Every customer a transaction may
+ * write (buyer, referrer, store-credit holder) is locked here, in ascending
+ * id, straight after the order lock and before any coupon, gift-card or
+ * stock row. FOR UPDATE matches addWalletEntry, so no later lock upgrade.
+ */
+export async function lockCustomers(
+  tx: Prisma.TransactionClient,
+  customerIds: readonly (string | null | undefined)[],
+): Promise<void> {
+  const ids = [...new Set(customerIds.filter((id): id is string => !!id))];
+  if (!ids.length) return;
+  await tx.$queryRaw`
+    SELECT id FROM customers
+    WHERE id IN (${Prisma.join(ids)})
+    ORDER BY id
+    FOR UPDATE
+  `;
+}

@@ -56,7 +56,12 @@ import { ReferralsService } from '../referrals/referrals.service';
 import { VerifactuService } from '../verifactu/verifactu.service';
 
 import { checkoutFingerprint } from './checkout-fingerprint';
-import { lockOrders, lockOrdersWithTables, lockTables } from './order-lock';
+import {
+  lockCustomers,
+  lockOrders,
+  lockOrdersWithTables,
+  lockTables,
+} from './order-lock';
 
 const KOT_FORWARD_STATUSES = [
   'ACCEPTED',
@@ -1643,11 +1648,33 @@ export class OrdersService {
             if (!customer) throw new BadRequestException('Customer not found');
             effectiveCustomerId = customer.id;
           }
+          // Rank: every customer this checkout can write (buyer, plus the
+          // referrer a first paid order rewards) before coupon, gift-card and
+          // stock rows. Refunds take the same rank, so they cannot deadlock.
+          const referral = effectiveCustomerId
+            ? await tx.referral.findUnique({
+                where: { referredId: effectiveCustomerId },
+                select: { referrerId: true, status: true },
+              })
+            : null;
+          await lockCustomers(tx, [
+            effectiveCustomerId,
+            referral?.status === 'PENDING' ? referral.referrerId : null,
+          ]);
+          // Loyalty balances are read again now that the customer is locked.
+          const billOrder = order.customerId
+            ? {
+                ...order,
+                customer: await tx.customer.findUnique({
+                  where: { id: order.customerId },
+                }),
+              }
+            : order;
 
           const { bill, locked, paid, auto, pointsToRedeem } =
             await this.resolveBill(
               branchId,
-              order,
+              billOrder,
               dto,
               effectiveCustomerId,
               tx,
@@ -2131,6 +2158,10 @@ export class OrdersService {
       if (!order) throw new NotFoundException('Order not found');
       if (order.status !== 'PAID') {
         throw new BadRequestException('Only a paid order can be refunded');
+      }
+      // Rank: the store-credit customer right after the order, before stock.
+      if (dto.method === 'STORE_CREDIT') {
+        await lockCustomers(tx, [order.customerId]);
       }
 
       await tx.order.update({
