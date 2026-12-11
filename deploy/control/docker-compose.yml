@@ -226,12 +226,15 @@ services:
     command: ["node", "dist/helpdesk/mail/mail-main.js", "outbox"]
 
 # Pinned so Caddy has a fixed address the API can trust (CONTROL_TRUSTED_PROXIES).
-# Change CONTROL_SUBNET and CONTROL_CADDY_IP together if the range clashes.
+# Containers get dynamic addresses only from the upper half (ip_range), so the
+# static Caddy address in the lower half can never be taken first. Change
+# CONTROL_SUBNET, CONTROL_IP_RANGE and CONTROL_CADDY_IP together on a clash.
 networks:
   default:
     ipam:
       config:
         - subnet: ${CONTROL_SUBNET:-172.29.77.0/24}
+          ip_range: ${CONTROL_IP_RANGE:-172.29.77.128/25}
 
 volumes:
   control_pg_data:

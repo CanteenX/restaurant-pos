@@ -121,7 +121,8 @@ caller pick its own key and defeat the limit entirely.
 With the bundled Caddy (option 1 or 2) you get per-client limits: Caddy routes
 `/api/control/*` straight to `control-api` (not through `control-web`),
 overwrites `X-Forwarded-For` with the real client, and sits at the pinned
-address `CONTROL_CADDY_IP` (default `172.29.77.2`, subnet `CONTROL_SUBNET`).
+address `CONTROL_CADDY_IP` (default `172.29.77.2`, subnet `CONTROL_SUBNET`,
+dynamic addresses only from `CONTROL_IP_RANGE`, which must exclude it).
 Set `CONTROL_TRUSTED_PROXIES=172.29.77.2` and the API then reads the header
 from that one peer only, takes the right-most hop that is not itself trusted
 and, on anything odd (malformed hop, no usable hop, every hop trusted), falls
