@@ -21,6 +21,7 @@ test('role key HTML pattern supports hyphens under the Unicode sets flag', () =>
 test('other scrollable tables expose keyboard-focusable labelled regions', () => {
   for (const file of ['audit-log.tsx', 'business-billing.tsx', 'outlet-plans.tsx', 'portal/sections.tsx']) {
     const source = readFileSync(`apps/control/app/${file}`, 'utf8');
-    assert.match(source, /className="table-scroll"[^>]*role="region"[^>]*tabIndex=\{0\}[^>]*aria-label="[^"]+"/, file);
+    // A screen either spells the region out or uses the shared TableRegion pattern, which renders the same markup.
+    assert.match(source, /className="table-scroll"[^>]*role="region"[^>]*tabIndex=\{0\}[^>]*aria-label="[^"]+"|<TableRegion label="[^"]+"/, file);
   }
 });

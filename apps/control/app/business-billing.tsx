@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { call, pagePath, useRequestScope, type Page } from './api';
 import { formatInr } from './money';
+import { SectionCard } from '@/components/section-card';
+import { FormField } from '@/components/form-field';
+import { EmptyState } from '@/components/empty-state';
+import { StatusBadge } from '@/components/status-badge';
+import { TableRegion } from '@/components/data-table';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { NativeSelect } from '@/components/ui/native-select';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { invoiceStatus } from './business-tones';
+import { FormActions, ListSkeleton, LoadError, inlinePanel, legendClass, plainList, rowCard, sectionSpacing } from './business-ui';
 
 type Failure = (error: unknown) => void;
 type Invoice = {
@@ -23,8 +34,9 @@ type Payment = {
 export type BillingAttempts = RefObject<Map<string, string>>;
 
 export function useOperationList<T>(path: string, refresh: number, onError: Failure) {
-  const [result, setResult] = useState<{ path: string; page: Page<T> }>();
+  const [result, setResult] = useState<{ path: string; page?: Page<T> }>();
   const page = result?.path === path ? result.page : undefined;
+  const failed = result?.path === path && !result.page;
   const [loading, setLoading] = useState(false);
   const request = useRef<AbortController | undefined>(undefined);
   const paging = useRef(false);
@@ -36,7 +48,7 @@ export function useOperationList<T>(path: string, refresh: number, onError: Fail
       if (!controller.signal.aborted) setResult({ path, page: result });
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
-      setResult(undefined);
+      setResult({ path });
       onError(error);
     });
     return () => controller.abort();
@@ -49,12 +61,12 @@ export function useOperationList<T>(path: string, refresh: number, onError: Fail
     setLoading(true);
     try {
       const next = await call<Page<T>>(pagePath(path, page.nextCursor), undefined, signal);
-      if (!signal.aborted) setResult((current) => current?.path === path ? { path, page: {
+      if (!signal.aborted) setResult((current) => current?.path === path && current.page ? { path, page: {
         items: [...current.page.items, ...next.items], nextCursor: next.nextCursor,
       } } : current);
     } catch (error) {
       if (!signal.aborted) {
-        setResult(undefined);
+        setResult({ path });
         onError(error);
       }
     } finally {
@@ -62,7 +74,7 @@ export function useOperationList<T>(path: string, refresh: number, onError: Fail
       setLoading(false);
     }
   }
-  return { page, more, loading };
+  return { page, more, loading, failed };
 }
 
 function amountInPaise(value: FormDataEntryValue | null) {
@@ -113,18 +125,25 @@ function RecordAmount({ path, kind, attempts, onSaved, onCancel, onError }: {
     }
   }
 
-  return <form onSubmit={submit}><fieldset disabled={busy}>
-    <label>{invoice ? 'Invoice reference' : 'Payment reference'}<input name="reference" maxLength={120} required /></label>
-    {invoice ? <>
-      <label>Description<input name="description" maxLength={1000} required /></label>
-      <label>Due date<input type="date" name="dueOn" required /></label>
-    </> : <label>Payment method<select name="method" defaultValue="bank_transfer">
-      <option value="bank_transfer">Bank transfer</option><option value="upi">UPI</option>
-    </select></label>}
-    <label>{invoice ? 'Invoice amount (INR)' : 'Payment amount (INR)'}<input name="amount" inputMode="decimal" required /></label>
-    {validation && <p role="alert">{validation}</p>}
-    <div className="actions"><button className="primary">Save {kind}</button>
-      <button type="button" onClick={onCancel}>Cancel</button></div>
+  return <form onSubmit={submit} className={inlinePanel + ' m-0 mt-4'}><fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0">
+    <legend className={legendClass}>{invoice ? 'New invoice' : 'New payment'}</legend>
+    <div className="grid gap-4 sm:grid-cols-2">
+      <FormField label={invoice ? 'Invoice reference' : 'Payment reference'}><Input name="reference" maxLength={120} required /></FormField>
+      {invoice ? <>
+        <FormField label="Description"><Input name="description" maxLength={1000} required /></FormField>
+        <FormField label="Due date"><Input type="date" name="dueOn" required /></FormField>
+      </> : <FormField label="Payment method"><NativeSelect name="method" defaultValue="bank_transfer">
+        <option value="bank_transfer">Bank transfer</option><option value="upi">UPI</option>
+      </NativeSelect></FormField>}
+      <FormField label={invoice ? 'Invoice amount (INR)' : 'Payment amount (INR)'} hint="Rupees, up to two decimal places.">
+        <Input name="amount" inputMode="decimal" placeholder="0.00" required />
+      </FormField>
+    </div>
+    {validation && <p role="alert" className="m-0 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive">{validation}</p>}
+    <FormActions>
+      <Button type="submit">Save {kind}</Button>
+      <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
+    </FormActions>
   </fieldset></form>;
 }
 
@@ -133,19 +152,25 @@ function Payments({ invoice, path, manage, refresh, attempts, onChanged, onError
   onChanged: () => void; onError: Failure; onReadError: Failure;
 }) {
   const [recording, setRecording] = useState(false);
-  const { page, more, loading } = useOperationList<Payment>(path, refresh, onReadError);
-  return <section aria-label="Payments">
-    <h3>Payments for {invoice.reference}</h3>
-    <p>Balance {formatInr(invoice.balancePaise)}</p>
-    {page?.items.length === 0 && <p>No payments recorded.</p>}
-    {!!page?.items.length && <ul>{page.items.map((payment) => <li key={payment.id}>
-      <span>{payment.reference}</span> · {payment.method === 'upi' ? 'UPI' : 'Bank transfer'} · {formatInr(payment.amountPaise)}
+  const { page, more, loading, failed } = useOperationList<Payment>(path, refresh, onReadError);
+  return <SectionCard aria-label="Payments" title={'Payments for ' + invoice.reference} headingLevel={4}
+    aria-busy={!page && !failed} className="mt-4 bg-muted/20 shadow-none"
+    actions={manage && invoice.balancePaise > 0 && !recording && <Button size="sm" onClick={() => setRecording(true)}>Record payment</Button>}>
+    <p className="m-0 mb-3 text-sm text-muted-foreground">Balance <strong className="font-semibold text-foreground tabular-nums">{formatInr(invoice.balancePaise)}</strong></p>
+    {!page && !failed && <ListSkeleton rows={2} />}
+    {failed && <LoadError what="payments" />}
+    {page?.items.length === 0 && <EmptyState title="No payments recorded." description="Recorded payments appear here and reduce the balance." />}
+    {!!page?.items.length && <ul className={plainList}>{page.items.map((payment) => <li key={payment.id} className={rowCard}>
+      <span className="min-w-0 break-words text-sm font-medium">{payment.reference}</span>
+      <span className="flex items-center gap-3 text-sm">
+        <StatusBadge>{payment.method === 'upi' ? 'UPI' : 'Bank transfer'}</StatusBadge>
+        <span className="font-medium tabular-nums">{formatInr(payment.amountPaise)}</span>
+      </span>
     </li>)}</ul>}
-    {page?.nextCursor && <button type="button" disabled={loading} onClick={more}>More payments</button>}
-    {manage && invoice.balancePaise > 0 && !recording && <button type="button" onClick={() => setRecording(true)}>Record payment</button>}
+    {page?.nextCursor && <Button variant="outline" size="sm" className="mt-3" disabled={loading} onClick={more}>More payments</Button>}
     {recording && <RecordAmount path={path} kind="payment" attempts={attempts} onError={onError} onCancel={() => setRecording(false)}
       onSaved={() => { setRecording(false); onChanged(); }} />}
-  </section>;
+  </SectionCard>;
 }
 
 export function BusinessBilling({ id, manage, attempts, onError, onReadError, onChanged }: {
@@ -155,30 +180,39 @@ export function BusinessBilling({ id, manage, attempts, onError, onReadError, on
   const [selectedId, setSelectedId] = useState<string>();
   const [refresh, setRefresh] = useState(0);
   const path = 'businesses/' + id + '/invoices';
-  const { page, more, loading } = useOperationList<Invoice>(path, refresh, onReadError);
+  const { page, more, loading, failed } = useOperationList<Invoice>(path, refresh, onReadError);
   const selected = page?.items.find(({ id: invoiceId }) => invoiceId === selectedId);
   function changed() {
     setRefresh((revision) => revision + 1);
     onChanged();
   }
-  return <section aria-label="Invoices and payments">
-    <h3>Invoices and payments</h3>
-    {page?.items.length === 0 && <p>No invoices recorded.</p>}
-    {!!page?.items.length && <div className="table-scroll" role="region" tabIndex={0} aria-label="Invoices table"><table>
-      <thead><tr><th scope="col">Invoice</th><th scope="col">Due date</th><th scope="col">Amount</th><th scope="col">Status</th></tr></thead>
-      <tbody>{page.items.map((row) => <tr key={row.id}>
-        <td><button type="button" aria-pressed={selectedId === row.id} onClick={() => setSelectedId(row.id)}>{row.reference}</button></td>
-        <td>{row.dueOn}</td><td>{formatInr(row.amountPaise)}</td>
-        <td>{row.balancePaise === 0 ? 'Paid' : row.overdue ? 'Overdue' : row.paidPaise ? 'Partially paid' : 'Open'}</td>
-      </tr>)}</tbody>
-    </table></div>}
-    {page?.nextCursor && <button type="button" disabled={loading} onClick={more}>More invoices</button>}
-    {manage && !recording && <button type="button" onClick={() => setRecording(true)}>Record invoice</button>}
+  return <SectionCard aria-label="Invoices and payments" title="Invoices and payments" headingLevel={3}
+    aria-busy={!page && !failed} className={sectionSpacing}
+    actions={manage && !recording && <Button size="sm" onClick={() => setRecording(true)}>Record invoice</Button>}>
+    {!page && !failed && <ListSkeleton rows={3} />}
+    {failed && <LoadError what="invoices" />}
+    {page?.items.length === 0 && <EmptyState title="No invoices recorded."
+      description={manage ? 'Record an invoice to start tracking what this business owes.' : 'Invoices recorded for this business appear here.'} />}
+    {!!page?.items.length && <TableRegion label="Invoices table"><Table>
+      <TableHeader><TableRow><TableHead scope="col">Invoice</TableHead><TableHead scope="col">Due date</TableHead>
+        <TableHead scope="col" className="text-right">Amount</TableHead><TableHead scope="col">Status</TableHead></TableRow></TableHeader>
+      <TableBody>{page.items.map((row) => {
+        const status = invoiceStatus(row);
+        return <TableRow key={row.id} data-state={selectedId === row.id ? 'selected' : undefined}>
+          <TableCell><Button variant="ghost" size="sm" className="-ml-2 font-semibold aria-pressed:bg-primary/10 aria-pressed:text-primary"
+            aria-pressed={selectedId === row.id} onClick={() => setSelectedId(row.id)}>{row.reference}</Button></TableCell>
+          <TableCell className="tabular-nums">{row.dueOn}</TableCell>
+          <TableCell className="text-right tabular-nums">{formatInr(row.amountPaise)}</TableCell>
+          <TableCell><StatusBadge tone={status.tone}>{status.label}</StatusBadge></TableCell>
+        </TableRow>;
+      })}</TableBody>
+    </Table></TableRegion>}
+    {page?.nextCursor && <Button variant="outline" size="sm" className="mt-3" disabled={loading} onClick={more}>More invoices</Button>}
     {recording && <RecordAmount path={path} kind="invoice" attempts={attempts} onError={onError} onCancel={() => setRecording(false)}
       onSaved={() => { setRecording(false); changed(); }} />}
     {selected && <Payments key={selected.id} invoice={selected} path={path + '/' + selected.id + '/payments'} manage={manage}
       refresh={refresh} attempts={attempts} onChanged={changed} onError={onError} onReadError={onReadError} />}
-  </section>;
+  </SectionCard>;
 }
 
 type QueueProps = {
@@ -189,37 +223,46 @@ function useQueue<T>(endpoint: string, { businessId, refresh, onError }: QueuePr
   const [currentOnly, setCurrentOnly] = useState(false);
   const query = currentOnly && businessId ? '?businessId=' + encodeURIComponent(businessId) : '';
   const list = useOperationList<T>(endpoint + query, refresh, onError);
-  return { ...list, filter: businessId && <label><input type="checkbox" checked={currentOnly}
-    onChange={(event) => setCurrentOnly(event.currentTarget.checked)} />Selected business only</label> };
+  return { ...list, filter: businessId && <label className="mb-3 flex w-fit items-center gap-2 text-sm font-medium"><input type="checkbox"
+    className="size-4 rounded border-input accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+    checked={currentOnly} onChange={(event) => setCurrentOnly(event.currentTarget.checked)} />Selected business only</label> };
 }
 
 export function OverdueInvoices(props: QueueProps) {
-  const { page, more, loading, filter } = useQueue<Invoice>('billing/overdue', props);
-  return <section className="detail" aria-label="Overdue invoices">
-    <h2>Overdue invoices</h2>
+  const { page, more, loading, failed, filter } = useQueue<Invoice>('billing/overdue', props);
+  return <SectionCard aria-label="Overdue invoices" title="Overdue invoices" aria-busy={!page && !failed} className="mb-4">
     {filter}
-    {page?.items.length === 0 && <p>No overdue invoices.</p>}
-    {!!page?.items.length && <ul>{page.items.map((invoice) => <li key={invoice.id}>
-      <button type="button" onClick={() => props.openBusiness(invoice.businessId)}>{invoice.reference}</button>
-      {' · ' + invoice.dueOn + ' · ' + formatInr(invoice.balancePaise)}
+    {!page && !failed && <ListSkeleton rows={2} />}
+    {failed && <LoadError what="overdue invoices" />}
+    {page?.items.length === 0 && <EmptyState title="No overdue invoices." description="Every recorded invoice is paid or not yet due." />}
+    {!!page?.items.length && <ul className={plainList}>{page.items.map((invoice) => <li key={invoice.id} className={rowCard}>
+      <Button variant="link" className="h-auto min-w-0 justify-start p-0 font-semibold" onClick={() => props.openBusiness(invoice.businessId)}>{invoice.reference}</Button>
+      <span className="flex items-center gap-3 text-sm text-muted-foreground">
+        <span className="tabular-nums">{invoice.dueOn}</span>
+        <span className="font-medium text-destructive tabular-nums">{formatInr(invoice.balancePaise)}</span>
+      </span>
     </li>)}</ul>}
-    {page?.nextCursor && <button type="button" disabled={loading} onClick={more}>More overdue invoices</button>}
-  </section>;
+    {page?.nextCursor && <Button variant="outline" size="sm" className="mt-3" disabled={loading} onClick={more}>More overdue invoices</Button>}
+  </SectionCard>;
 }
 
 type Upcoming = { businessId: string; businessName: string; outletId: string; outletName: string; label: string; endsAt: string };
 const indiaDate = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' });
 
 export function UpcomingRenewals(props: QueueProps) {
-  const { page, more, loading, filter } = useQueue<Upcoming>('plans/renewals', props);
-  return <section className="detail" aria-label="Upcoming renewals">
-    <h2>Upcoming renewals</h2>
+  const { page, more, loading, failed, filter } = useQueue<Upcoming>('plans/renewals', props);
+  return <SectionCard aria-label="Upcoming renewals" title="Upcoming renewals" aria-busy={!page && !failed} className="mb-4">
     {filter}
-    {page?.items.length === 0 && <p>No service terms end in the next 30 days.</p>}
-    {!!page?.items.length && <ul>{page.items.map((row) => <li key={row.outletId}>
-      <button type="button" onClick={() => props.openBusiness(row.businessId)}>{row.businessName} · {row.outletName}</button>
-      {' · ' + row.label + ' · ' + indiaDate.format(new Date(row.endsAt))}
+    {!page && !failed && <ListSkeleton rows={2} />}
+    {failed && <LoadError what="upcoming renewals" />}
+    {page?.items.length === 0 && <EmptyState title="No service terms end in the next 30 days." description="Renewals due soon will be listed here." />}
+    {!!page?.items.length && <ul className={plainList}>{page.items.map((row) => <li key={row.outletId} className={rowCard}>
+      <Button variant="link" className="h-auto min-w-0 justify-start p-0 text-left font-semibold whitespace-normal" onClick={() => props.openBusiness(row.businessId)}>{row.businessName} · {row.outletName}</Button>
+      <span className="flex items-center gap-3 text-sm text-muted-foreground">
+        <StatusBadge tone="info">{row.label}</StatusBadge>
+        <span className="tabular-nums">{indiaDate.format(new Date(row.endsAt))}</span>
+      </span>
     </li>)}</ul>}
-    {page?.nextCursor && <button type="button" disabled={loading} onClick={more}>More renewals</button>}
-  </section>;
+    {page?.nextCursor && <Button variant="outline" size="sm" className="mt-3" disabled={loading} onClick={more}>More renewals</Button>}
+  </SectionCard>;
 }
