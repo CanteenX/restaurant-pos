@@ -30,6 +30,7 @@ import { WebhooksService } from '../webhooks/webhooks.service';
 import { ReceiptEmailService } from './receipt-email.service';
 import { IntegrationOutboxService } from '../../integration-hub/outbox/integration-outbox.service';
 import { unsettledGatewayReservation } from '../../integration-hub/payments/payment-gateway';
+import { assertNoGatewayHold, assertNoGatewayRecords } from './gateway-hold';
 import { resolveProfile } from './escpos/encoder';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
@@ -802,6 +803,7 @@ export class OrdersService {
         );
       }
 
+      await assertNoGatewayRecords(tx, ids);
       const invoiced = await this.verifactu.ordersWithRecords(ids, tx);
       if (invoiced.length > 0) {
         throw new BadRequestException(
@@ -937,6 +939,7 @@ export class OrdersService {
             'This order already has a payment - refund it instead of cancelling',
           );
         }
+        await assertNoGatewayHold(tx, [orderId]);
         const statuses = order.kots.map((k) => k.status);
         if (statuses.includes('SERVED')) {
           throw new BadRequestException(
@@ -1089,6 +1092,7 @@ export class OrdersService {
       );
     }
     this.assertNoPayments(order);
+    await assertNoGatewayHold(db, [orderId]);
     return order;
   }
 
@@ -2311,6 +2315,7 @@ export class OrdersService {
       }
       this.assertNoPayments(target);
       this.assertNoPayments(source);
+      await assertNoGatewayHold(tx, [targetOrderId, sourceOrderId]);
 
       await tx.orderItem.updateMany({
         where: { orderId: sourceOrderId },
@@ -2856,6 +2861,7 @@ export class OrdersService {
           'This order already has a payment - refund it instead of rejecting a ticket',
         );
       }
+      await assertNoGatewayHold(tx, [order.id]);
 
       const otherLive = order.kots.some(
         (k) => k.id !== kotId && !['CANCELLED', 'REJECTED'].includes(k.status),

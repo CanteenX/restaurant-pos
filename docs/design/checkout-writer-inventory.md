@@ -25,7 +25,7 @@ Every transaction that holds an order lock takes the rows below in this order, e
 | --- | --- | --- |
 | 1 | tables (`FOR NO KEY UPDATE`) | `lockTables`, also first step of `lockOrdersWithTables`; waitlist seat, table status, reservations, order creation |
 | 2 | orders (`FOR UPDATE`) | `lockOrders` / `lockOrdersWithTables`; checkout, refund, item/header edits, cancel, merge, KOT, scheduled release, delivery, integration redeem request, standalone repricing, gateway initiation/report/link/flag |
-| 3 | gateway attempts | written only while the order lock is held (`payment-gateway.service.ts`) |
+| 3 | gateway attempts | written only while the order lock is held (`payment-gateway.service.ts`); item/header edits, cancel, merge and KOT rejection read them under the order lock and refuse (409) while `unsettledGatewayReservation` matches (`orders/gateway-hold.ts`), and bulk delete refuses any order that has attempts so the cascade never removes provider records |
 | 4 | customers (`FOR UPDATE`) | `lockCustomers`: checkout locks buyer and pending referrer right after the order and re-reads loyalty under the lock; store-credit refund locks its customer before stock; `addWalletEntry` re-locks the same row (no upgrade) |
 | 5 | coupons | `MarketingService.redeemCoupon` guarded update |
 | 6 | gift cards | `GiftCardsService.debit` guarded update |

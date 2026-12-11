@@ -702,4 +702,90 @@ describe('Payment gateway (e2e)', () => {
         .expect(403);
     });
   });
+  describe('bill writers against a gateway hold', () => {
+    const O = '/api/v1/orders';
+    const itemOf = async (orderId: string) =>
+      (await prisma.orderItem.findFirstOrThrow({ where: { orderId } })).id;
+    const writers = async (orderId: string) => {
+      const itemId = await itemOf(orderId);
+      const other = await newOrder(499);
+      return {
+        editHeader: owner
+          .patch(`${O}/${orderId}${q}`)
+          .send({ guestName: 'Renamed guest' }),
+        removeItem: owner
+          .post(`${O}/${orderId}/items/${itemId}/remove${q}`)
+          .send({ reason: 'Guest changed mind' }),
+        mergeInto: owner
+          .post(`${O}/${other}/merge${q}`)
+          .send({ sourceOrderId: orderId }),
+        mergeFrom: owner
+          .post(`${O}/${orderId}/merge${q}`)
+          .send({ sourceOrderId: other }),
+        cancel: owner
+          .post(`${O}/${orderId}/cancel${q}`)
+          .send({ reason: 'Guest left' }),
+      };
+    };
+    const expectHeld = async (orderId: string) => {
+      const before = await prisma.orderItem.findMany({ where: { orderId } });
+      const w = await writers(orderId);
+      for (const [name, req] of Object.entries(w)) {
+        const res = await req;
+        expect({ name, status: res.status }).toEqual({ name, status: 409 });
+        expect(res.body.message).toMatch(/online payment/i);
+      }
+      const order = await prisma.order.findUniqueOrThrow({
+        where: { id: orderId },
+      });
+      expect(order.status).toBe('OPEN');
+      expect(await prisma.orderItem.findMany({ where: { orderId } })).toEqual(
+        before,
+      );
+    };
+
+    it('an open QR blocks item edits, cancel and merge', async () => {
+      const orderId = await newOrder(410);
+      await attempt(orderId).expect(201);
+      await expectHeld(orderId);
+    });
+
+    it('a captured but unsettled attempt blocks them too', async () => {
+      const orderId = await newOrder(411);
+      const a = (await attempt(orderId).expect(201)).body;
+      await webhook({
+        externalId: a.externalId,
+        status: 'SUCCEEDED',
+        amountMinor: 100,
+      }).expect(200);
+      await expectHeld(orderId);
+    });
+
+    it('a declined QR does not hold the bill', async () => {
+      const orderId = await newOrder(MOCK_DECLINE_PAISE / 100);
+      await attempt(orderId);
+      const w = await writers(orderId);
+      await w.editHeader.expect(200);
+      await w.cancel.expect(201);
+    });
+
+    it('refuses to delete a sale with gateway records and keeps them', async () => {
+      const orderId = await newOrder(412);
+      const a = (await attempt(orderId).expect(201)).body;
+      await webhook({ externalId: a.externalId, status: 'SUCCEEDED' }).expect(
+        200,
+      );
+      expect(
+        (await prisma.order.findUniqueOrThrow({ where: { id: orderId } }))
+          .status,
+      ).toBe('PAID');
+      const res = await owner
+        .post(`${O}/delete-bulk${q}`)
+        .send({ orderIds: [orderId], password: PASSWORD })
+        .expect(400);
+      expect(res.body.message).toMatch(/online payment/i);
+      expect(await prisma.gatewayPayment.count({ where: { orderId } })).toBe(1);
+      expect(await prisma.order.count({ where: { id: orderId } })).toBe(1);
+    });
+  });
 });
