@@ -4,6 +4,13 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, call, useRequestScope } from '../api';
 import { PortalFeedbackProvider, PortalNotice, usePortalFeedback } from '../portal-feedback';
 import { Downloads, Invoices, Outlets, PortalTickets } from './sections';
+import { Loader2Icon, LogOutIcon } from 'lucide-react';
+import { AppShell } from '@/components/app-shell';
+import { AuthLayout } from '@/components/auth-layout';
+import { FormField } from '@/components/form-field';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 
 type Principal = { accountId: string; businessId: string; email: string };
 type Summary = {
@@ -13,6 +20,7 @@ type Summary = {
   paymentInstructions: string;
 };
 const tabs = ['Invoices', 'Outlets', 'Downloads', 'Tickets'] as const;
+const PRODUCT = 'Customer portal';
 type Tab = typeof tabs[number];
 
 export default function CustomerPortal() {
@@ -82,33 +90,45 @@ function PortalShell() {
     });
   }
 
-  return <>
-    <header className="masthead">
-      <div className="brand"><b aria-hidden="true">N</b><span>Nventra <small>Customer portal</small></span></div>
-      {account && <button type="button" disabled={busy} onClick={signOut}>Sign out</button>}
-    </header>
-    <main>
-      <PortalNotice />
-      {account ? <CustomerWorkspace key={account.accountId} onExpired={expire} /> : account === null ?
-        <section className="signin">
-          <h1>{activating ? 'Activate portal account' : 'Customer portal sign-in'}</h1>
-          <form key={activating ? 'activation' : 'credentials'} method="post" onSubmit={submit}>
-            <fieldset disabled={busy}>
-              {activating ? <label>Activation code<input name="code" type="password" autoComplete="off" maxLength={43} required /></label> :
-                <label>Email<input name="email" type="email" autoComplete="username" maxLength={254} required /></label>}
-              <label>Password<input name="password" type="password" autoComplete={activating ? 'new-password' : 'current-password'}
-                minLength={activating ? 12 : undefined} maxLength={72} required /></label>
-              <div className="actions">
-                <button className="primary">{activating ? 'Set password' : 'Sign in'}</button>
-                <button type="button" onClick={() => { setActivating(!activating); clear(); }}>
-                  {activating ? 'Back to sign-in' : 'Activate account'}
-                </button>
-              </div>
-            </fieldset>
-          </form>
-        </section> : <p>Checking customer session…</p>}
-    </main>
-  </>;
+  if (account) return <AppShell product={PRODUCT}
+    account={<Button variant="outline" disabled={busy} onClick={signOut}><LogOutIcon aria-hidden="true" />Sign out</Button>}>
+    <PortalNotice />
+    <CustomerWorkspace key={account.accountId} onExpired={expire} />
+  </AppShell>;
+
+  if (account === undefined) return <main className="m-0 grid min-h-dvh max-w-none place-items-center p-6">
+    <PortalNotice />
+    <p className="m-0 flex items-center gap-2 text-sm text-muted-foreground">
+      <Loader2Icon aria-hidden="true" className="size-4 animate-spin" />Checking customer session…
+    </p>
+  </main>;
+
+  return <AuthLayout product={PRODUCT} title={activating ? 'Activate portal account' : 'Customer portal sign-in'}
+    description={activating ? 'Enter the activation code from Nventra support and choose a password.'
+      : 'View invoices, outlets, downloads and support tickets for your business.'}>
+    <div className="[&>[role=alert]:not(:empty)]:mb-5 [&>[role=status]:not(:empty)]:mb-5"><PortalNotice /></div>
+    <form key={activating ? 'activation' : 'credentials'} method="post" onSubmit={submit} className="m-0">
+      <fieldset disabled={busy} className="m-0 grid min-w-0 gap-5 border-0 p-0">
+        {activating ? <FormField label="Activation code" hint="The one-time code Nventra support sent you.">
+          <Input name="code" type="password" autoComplete="off" maxLength={43} required />
+        </FormField> : <FormField label="Email">
+          <Input name="email" type="email" autoComplete="username" maxLength={254} placeholder="you@business.com" required />
+        </FormField>}
+        <FormField label="Password" hint={activating ? 'At least 12 characters.' : undefined}>
+          <PasswordInput name="password" autoComplete={activating ? 'new-password' : 'current-password'}
+            minLength={activating ? 12 : undefined} maxLength={72} required />
+        </FormField>
+        <div className="grid gap-2">
+          <Button type="submit" size="lg" className="w-full">
+            {busy && <Loader2Icon aria-hidden="true" className="animate-spin" />}{activating ? 'Set password' : 'Sign in'}
+          </Button>
+          <Button variant="ghost" className="w-full" onClick={() => { setActivating(!activating); clear(); }}>
+            {activating ? 'Back to sign-in' : 'Activate account'}
+          </Button>
+        </div>
+      </fieldset>
+    </form>
+  </AuthLayout>;
 }
 
 function CustomerWorkspace({ onExpired }: { onExpired: () => void }) {
