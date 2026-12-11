@@ -14,7 +14,7 @@ import {
 // outside clicks and both buttons are inert. Pass the exact confirm button
 // name existing tests click (e.g. "Confirm suspension").
 export function ConfirmDialog({ open, onOpenChange, title, description, confirmLabel, cancelLabel = "Cancel",
-  onConfirm, busy = false, destructive = false, children }: {
+  onConfirm, busy = false, destructive = false, finalFocus, children }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   title: React.ReactNode
@@ -24,11 +24,13 @@ export function ConfirmDialog({ open, onOpenChange, title, description, confirmL
   onConfirm: () => void
   busy?: boolean
   destructive?: boolean
+  // Where focus goes on close. Omit for the default: back to the element that opened the dialog.
+  finalFocus?: React.ComponentProps<typeof DialogContent>["finalFocus"]
   children?: React.ReactNode
 }) {
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next) }}>
-      <DialogContent showCloseButton={false} className="sm:max-w-md">
+      <DialogContent showCloseButton={false} finalFocus={finalFocus} className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}

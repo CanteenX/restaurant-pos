@@ -110,6 +110,12 @@ test('Admin creates a role, invites and enrolls a member, then edits their live 
     await page.getByRole('button', { name: 'Confirm Deactivate for browser-colleague@example.test', exact: true }).click();
     await expect(row).toContainText('Deactivated');
     await expect(page.getByRole('region', { name: 'Team table' })).toBeFocused();
+    // Later dialogs behave normally: Cancel returns focus to the button that opened them.
+    await row.getByRole('button', { name: 'Reactivate', exact: true }).click();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(row.getByRole('button', { name: 'Reactivate', exact: true })).toBeFocused();
+    await page.waitForTimeout(400);
+    await expect(row.getByRole('button', { name: 'Reactivate', exact: true })).toBeFocused();
     expect((await colleague.request.get(prefix + 'session')).status()).toBe(401);
     await colleague.getByRole('button', { name: 'Fixture Bistro', exact: true }).click();
     await expect(colleague.getByRole('heading', { name: 'Staff sign-in' })).toBeVisible();
