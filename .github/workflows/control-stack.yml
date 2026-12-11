@@ -55,7 +55,6 @@ jobs:
           }
           set_var CONTROL_ORIGIN "https://localhost:4843"
           set_var CONTROL_WEB_PORT "$WEB_PORT"
-          set_var CONTROL_PORTAL_SUPPORT_EMAIL "ci@example.invalid"
           secret CONTROL_AUTH_KEY 32
           secret CONTROL_PORTAL_AUTH_KEY 32
           for name in CONTROL_ADMIN_PASSWORD CONTROL_OWNER_PASSWORD CONTROL_RUNTIME_PASSWORD \
