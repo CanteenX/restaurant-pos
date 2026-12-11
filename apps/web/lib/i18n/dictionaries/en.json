@@ -2741,5 +2741,22 @@
   "orders.detail.onArrival": "Declined when it came in",
   "orders.detail.open": "Open",
   "orders.detail.billed": "Billed",
-  "orders.detail.settled": "Paid"
+  "orders.detail.settled": "Paid",
+  "pos.gatewayReview.title": "Online payment captured but not on this bill",
+  "pos.gatewayReview.captured": "{provider} captured {amount}",
+  "pos.gatewayReview.record": "Record on bill",
+  "pos.gatewayReview.refunded": "Mark refunded",
+  "pos.gatewayReview.recordTitle": "Record the online payment on this bill",
+  "pos.gatewayReview.recordHelp": "Adds the amount the provider captured ({amount} expected) as a payment. Anything above the balance is stored as owed back to the guest; refund it at the provider.",
+  "pos.gatewayReview.refundedTitle": "Mark the online payment refunded",
+  "pos.gatewayReview.refundedHelp": "Use this only after refunding {amount} in the provider dashboard. Nothing is recorded on the bill.",
+  "pos.gatewayReview.reason": "Reason",
+  "pos.gatewayReview.reasonHint": "5 to 300 characters, saved in the audit log",
+  "pos.gatewayReview.providerChecked": "I refunded this payment in the provider dashboard",
+  "pos.gatewayReview.reference": "Provider refund reference (optional)",
+  "pos.gatewayReview.recordConfirm": "Record payment",
+  "pos.gatewayReview.refundedConfirm": "Mark refunded",
+  "pos.gatewayReview.recordedDone": "Payment recorded on the bill",
+  "pos.gatewayReview.refundedDone": "Marked refunded; the bill is free",
+  "pos.gatewayReview.failed": "Could not resolve the payment"
 }
