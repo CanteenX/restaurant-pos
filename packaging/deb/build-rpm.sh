@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 . "$here/product.conf"
 command -v rpmbuild >/dev/null || { echo "rpmbuild not found (install the rpm-build package)" >&2; exit 1; }
 ver="${1:?version, e.g. 1.2.3}"; ver="${ver#v}"
-archs="${2:-x86_64 aarch64}"; out="${OUT_DIR:-$root/dist}"; mkdir -p "$out"
+archs="${2:-$(uname -m)}"; out="${OUT_DIR:-$root/dist}"; mkdir -p "$out"
 for arch in $archs; do
   stage=$(mktemp -d); top=$(mktemp -d)
   sed "s/@VERSION@/$ver/g" "$here/docker-compose.yml" > "$stage/docker-compose.yml"

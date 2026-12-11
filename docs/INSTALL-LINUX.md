@@ -15,15 +15,16 @@ Open http://localhost:1995 (first start pulls images and can take a few minutes)
 - Status/logs: `systemctl status nventra-pos`
 - Settings: `/etc/nventra-pos/nventra-pos.env` (mode 600, secrets generated once), then `sudo systemctl restart nventra-pos`
 - Uninstall, keeping data and settings: `sudo bash install-linux.sh --uninstall`
-- Uninstall and delete everything: `sudo bash install-linux.sh --uninstall --purge-data`
+- While the package is installed, uninstall and delete its data and settings: `sudo bash install-linux.sh --uninstall --purge-data`
 
 ## Build locally
 ```bash
-packaging/deb/build.sh 1.2.3            # deb for amd64+arm64; also rpm when rpmbuild is installed (RPM=0 skips)
-packaging/deb/build-rpm.sh 1.2.3        # rpm only (needs rpmbuild)
+packaging/deb/build.sh 1.2.3            # deb for amd64+arm64; also native rpm when rpmbuild is installed (RPM=0 skips)
+packaging/deb/build-rpm.sh 1.2.3        # native rpm only (needs rpmbuild)
 STATIC=1 packaging/deb/test.sh          # fast checks, no root or Docker
-sudo DEB=dist/nventra-pos_1.2.3_amd64.deb packaging/deb/test.sh   # full install/upgrade/remove/purge test
+sudo DEB=dist/nventra-pos_1.2.3_amd64.deb packaging/deb/test.sh
+sudo RPM_FILE=dist/nventra-pos-1.2.3-1.aarch64.rpm packaging/deb/test.sh
 ```
-Packages are not signed and there is no hosted repository yet.
+Packages are not signed and there is no hosted package repository. The one-line download requires a release with the Linux package assets attached.
 
-Note: `.github/workflows/deb.yml` is disabled and still uses the old `nodedr-orderrestro` names; update it to `nventra-pos` before re-enabling.
+The manual Linux packages workflow builds both architectures and runs the native DEB install drill. Attach assets only from the matching release tag after verification, including an RPM install drill on a clean supported host.

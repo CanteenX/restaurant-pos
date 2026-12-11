@@ -7,16 +7,25 @@ if [ "$1" = configure ]; then
     install -d -m 0755 /etc/nventra-pos
     install -m 0600 /usr/share/nventra-pos/nventra-pos.env.example "$ENVF"
   fi
-  # Replace every @SECRET@ with a fresh random value (only a new file has any).
-  if grep -q '@SECRET@' "$ENVF" 2>/dev/null; then
+  # Existing package installs did not ship a JWT key. Add it once without
+  # rotating the database password or an existing manually supplied JWT key.
+  if ! grep -q '^JWT_SECRET=' "$ENVF"; then
+    printf '\nJWT_SECRET=@SECRET@\n' >> "$ENVF"
+  fi
+  # Fill only the two settings shipped with a generation placeholder.
+  if grep -Eq '^(POSTGRES_PASSWORD|JWT_SECRET)=@SECRET@$' "$ENVF"; then
     tmp=$(mktemp)
-    while IFS= read -r line; do
+    trap 'rm -f "$tmp"' EXIT
+    while IFS= read -r line || [ -n "$line" ]; do
       case "$line" in
-        *@SECRET@*) s=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'); printf '%s\n' "${line%%@SECRET@*}$s${line#*@SECRET@}" ;;
+        POSTGRES_PASSWORD=@SECRET@|JWT_SECRET=@SECRET@)
+          secret=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+          [ "${#secret}" -eq 64 ] || exit 1
+          printf '%s=%s\n' "${line%%=*}" "$secret" ;;
         *) printf '%s\n' "$line" ;;
       esac
     done < "$ENVF" > "$tmp"
-    cat "$tmp" > "$ENVF"; rm -f "$tmp"
+    install -m 0600 "$tmp" "$ENVF"
   fi
   chmod 0600 "$ENVF"
   # Warn early about a missing Docker or a busy port (never fails the install).

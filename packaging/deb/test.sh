@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs the .deb on this machine (needs root, systemd and Docker), waits for the app to answer over HTTP,
 # then reinstalls, removes and purges it. Usage: sudo DEB=/path/to/pkg.deb packaging/deb/test.sh
+# RPM usage: sudo RPM_FILE=/path/to/pkg.rpm packaging/deb/test.sh
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); . "$here/product.conf"
 step() { printf '\n== %s\n' "$*"; }
@@ -17,6 +18,11 @@ if [ "${STATIC:-}" = 1 ]; then
   for f in build.sh build-rpm.sh install-linux.sh postinst prerm postrm preflight.sh; do [ -f "$here/$f" ] || fail "missing $f"; bash -n "$here/$f" || fail "syntax $f"; done
   step "service unit"
   grep -q "docker compose --project-name $PROJECT" "$here/$PKG.service" || fail "unit does not use project $PROJECT"
+  step "packaged stack uses scoped database setup and a generated session secret"
+  grep -q 'condition: service_completed_successfully' "$here/docker-compose.yml" || fail "backend is not gated on database setup"
+  ! grep -q '^      DATABASE_URL:' "$here/docker-compose.yml" || fail "backend directly connects as database owner"
+  grep -q '^JWT_SECRET=@SECRET@$' "$here/$PKG.env" || fail "JWT secret is not generated"
+  grep -q 'JWT_SECRET:' "$here/docker-compose.yml" || fail "JWT secret is not passed to the backend"
   step "installer supports rpm and uninstall"
   grep -q 'dnf' "$here/install-linux.sh" || fail "installer has no dnf/rpm path"
   grep -q -- '--uninstall' "$here/install-linux.sh" || fail "installer has no --uninstall"
@@ -28,40 +34,69 @@ if [ "${STATIC:-}" = 1 ]; then
   rm -rf "$out"; echo OK; exit 0
 fi
 
-: "${DEB:?set DEB to the .deb path}"
-step "install with the one-command installer"; PKG_FILE="$DEB" bash "$here/install-linux.sh"
+package="${DEB:-${RPM_FILE:-}}"
+: "${package:?set DEB or RPM_FILE to the package path}"
+step "install with the one-command installer"; PKG_FILE="$package" bash "$here/install-linux.sh"
 systemctl is-enabled "$PKG.service"
 [ "$(stat -c %a "/etc/$PKG/$PKG.env")" = 600 ] || { echo "env file is not mode 600" >&2; exit 1; }
 ! grep -q '@SECRET@' "/etc/$PKG/$PKG.env" || { echo "unreplaced secret placeholder" >&2; exit 1; }
-step "wait for http://127.0.0.1:$PORT$PATHCHECK"
+step "wait for the proxied backend health endpoint"
 ok=0; code=000
 for _ in $(seq 1 120); do
-  code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT$PATHCHECK" || true)
-  case "$code" in 2*|3*) ok=1; break;; esac; sleep 5
+  code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/api/health" || true)
+  case "$code" in 200) ok=1; break;; esac; sleep 5
 done
 if [ "$ok" != 1 ]; then
   systemctl status "$PKG.service" --no-pager || true; docker ps -a || true
-  docker compose --project-name "$PROJECT" logs --tail 60 || true
+  docker compose --project-name "$PROJECT" --env-file "/etc/$PKG/$PKG.env" -f "/usr/lib/$PKG/docker-compose.yml" logs --tail 60 || true
   echo "app did not answer (last code $code)" >&2; exit 1
 fi
 echo "answered HTTP $code"
+endpoint="http://127.0.0.1:$PORT/api/v1/auth"
+fixture=$(mktemp -d)
+trap 'rm -rf "$fixture"' EXIT
+chmod 700 "$fixture"
+password=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+email="package-drill@example.test"
+register() {
+  printf '{"email":"%s","password":"%sAa1!","ownerName":"Package Drill","restaurantName":"Package Drill","branchName":"Main"}' "$email" "$password"
+}
+login() {
+  printf '{"email":"%s","password":"%sAa1!"}' "$email" "$password" |
+    curl -fsS -o /dev/null -c "$fixture/cookies" -H 'Content-Type: application/json' --data-binary @- "$endpoint/login"
+  curl -fsS -o /dev/null -b "$fixture/cookies" "$endpoint/me"
+}
+step "register and authenticate a disposable owner"
+register | curl -fsS -o /dev/null -H 'Content-Type: application/json' --data-binary @- "$endpoint/register"
+login
 step "reinstall keeps settings"
-sum=$(sha256sum "/etc/$PKG/$PKG.env"); apt-get install -y --reinstall "$DEB"
+sum=$(sha256sum "/etc/$PKG/$PKG.env")
+if [ -n "${DEB:-}" ]; then apt-get install -y --reinstall "$package";
+elif command -v dnf >/dev/null; then dnf reinstall -y "$package";
+else yum reinstall -y "$package"; fi
 [ "$sum" = "$(sha256sum "/etc/$PKG/$PKG.env")" ] || { echo "settings changed on reinstall" >&2; exit 1; }
-step "remove"; apt-get remove -y "$PKG"
+step "remove"; bash "$here/install-linux.sh" --uninstall
 ! systemctl is-active --quiet "$PKG.service" || { echo "service still active after remove" >&2; exit 1; }
 [ -z "$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT")" ] || { echo "containers still running after remove" >&2; exit 1; }
 [ -f "/etc/$PKG/$PKG.env" ] || { echo "settings were removed by apt remove" >&2; exit 1; }
-step "purge keeps settings and data"; sum=$(sha256sum "/etc/$PKG/$PKG.env"); apt-get purge -y "$PKG"
-[ -f "/etc/$PKG/$PKG.env" ] && [ "$sum" = "$(sha256sum "/etc/$PKG/$PKG.env")" ] || { echo "settings changed or vanished on purge" >&2; exit 1; }
-step "reinstall after purge reuses settings and data"
-PKG_FILE="$DEB" bash "$here/install-linux.sh"
-[ "$sum" = "$(sha256sum "/etc/$PKG/$PKG.env")" ] || { echo "settings regenerated after purge (would not match the data volumes)" >&2; exit 1; }
+if [ -n "${DEB:-}" ]; then
+  step "apt purge keeps settings and data"
+  apt-get purge -y "$PKG"
+  [ -f "/etc/$PKG/$PKG.env" ] && [ "$sum" = "$(sha256sum "/etc/$PKG/$PKG.env")" ] ||
+    { echo "settings changed or vanished on purge" >&2; exit 1; }
+fi
+step "reinstall reuses settings and data"
+PKG_FILE="$package" bash "$here/install-linux.sh"
+[ "$sum" = "$(sha256sum "/etc/$PKG/$PKG.env")" ] || { echo "settings regenerated after removal" >&2; exit 1; }
 ok=0; for _ in $(seq 1 120); do
-  code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT$PATHCHECK" || true)
-  case "$code" in 2*|3*) ok=1; break;; esac; sleep 5
+  code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/api/health" || true)
+  case "$code" in 200) ok=1; break;; esac; sleep 5
 done
-[ "$ok" = 1 ] || { docker compose --project-name "$PROJECT" logs --tail 60 || true; echo "app did not answer after reinstall (last code $code)" >&2; exit 1; }
-echo "answered HTTP $code after purge and reinstall"
-step "clean up everything"; apt-get purge -y "$PKG"; docker compose --project-name "$PROJECT" down -v >/dev/null 2>&1 || true; rm -rf "/etc/$PKG"
+[ "$ok" = 1 ] || { docker compose --project-name "$PROJECT" --env-file "/etc/$PKG/$PKG.env" -f "/usr/lib/$PKG/docker-compose.yml" logs --tail 60 || true; echo "app did not answer after reinstall (last code $code)" >&2; exit 1; }
+login
+echo "authenticated after removal and reinstall"
+step "explicit purge removes owned configuration and volumes"
+bash "$here/install-linux.sh" --uninstall --purge-data
+[ ! -e "/etc/$PKG" ]
+[ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT")" ]
 echo OK

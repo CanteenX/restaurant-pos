@@ -29,14 +29,20 @@ esac
 { command -v systemctl >/dev/null && [ -d /run/systemd/system ]; } || die "systemd is required. In a container or WSL without systemd, use Docker Compose instead: https://github.com/CanteenX/restaurant-pos"
 
 if [ "${1:-}" = "--uninstall" ]; then
-  say "Removing $PKG (your data and settings are kept)"
+  if [ "${2:-}" = "--purge-data" ]; then
+    configure="/etc/$PKG/$PKG.env"
+    compose="/usr/lib/$PKG/docker-compose.yml"
+    [ -f "$configure" ] && [ -f "$compose" ] ||
+      die "Reinstall $PKG before purging so its package-owned stack can be identified safely."
+    say "Stopping the package service and deleting its Docker volumes"
+    systemctl stop "$PKG.service"
+    docker compose --project-name "$PKG" --env-file "$configure" -f "$compose" down --volumes
+  fi
   if [ "$FAMILY" = deb ]; then apt-get remove -y "$PKG"; else (dnf remove -y "$PKG" 2>/dev/null || yum remove -y "$PKG"); fi
   if [ "${2:-}" = "--purge-data" ]; then
-    say "Deleting data volumes and settings"
-    docker compose --project-name "$PKG" down -v >/dev/null 2>&1 || true
     rm -rf "/etc/$PKG"
   else
-    say "Kept: /etc/$PKG/$PKG.env and the Docker volumes. Delete them with --uninstall --purge-data."
+    say "Kept: /etc/$PKG/$PKG.env and the Docker volumes."
   fi
   exit 0
 fi
@@ -97,15 +103,19 @@ else
     [ -n "$VERSION" ] || die "Could not determine the latest version. Set NVENTRA_VERSION, for example NVENTRA_VERSION=1.8.1."
   fi
   VERSION="${VERSION#v}"
+  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Expected a numeric release version (X.Y.Z)."
   if [ "$EXT" = deb ]; then FILE="${PKG}_${VERSION}_${ARCH}.deb"; else FILE="${PKG}-${VERSION}-1.${ARCH}.rpm"; fi
   BASE="https://github.com/$REPO/releases/download/v${VERSION}"
   say "Downloading Nventra POS $VERSION ($ARCH)"
   curl -fSL --retry 3 -o "$WORK/$FILE" "$BASE/$FILE" || die "Could not download $BASE/$FILE"
   curl -fsSL -o "$WORK/$FILE.sha256" "$BASE/$FILE.sha256" || die "Could not download the checksum file."
 fi
-( cd "$WORK" && sha256sum -c "$FILE.sha256" >/dev/null ) || die "Checksum mismatch: the download is damaged. Nothing was installed."
+expected=$(awk -v file="$FILE" 'NF == 2 && ($2 == file || $2 == "*" file) { print $1 }' "$WORK/$FILE.sha256")
+[[ "$expected" =~ ^[0-9A-Fa-f]{64}$ ]] || die "Checksum must identify $FILE."
+( cd "$WORK" && printf '%s  %s\n' "$expected" "$FILE" | sha256sum -c - >/dev/null ) || die "Checksum mismatch: the download is damaged. Nothing was installed."
 chmod 0644 "$WORK/$FILE"
 
 say "Installing (the first start pulls the container images and can take a few minutes)"
 if [ "$FAMILY" = deb ]; then apt-get install -y "$WORK/$FILE"; else "$PM" install -y "$WORK/$FILE"; fi
+systemctl is-active --quiet "$PKG.service" || die "Package installed but $PKG.service is not active. Check its systemd journal."
 say "Done. Open http://localhost:1995  ·  status: systemctl status $PKG  ·  settings: /etc/$PKG/$PKG.env"
