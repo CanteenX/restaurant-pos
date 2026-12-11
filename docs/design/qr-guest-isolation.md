@@ -51,6 +51,18 @@ the linked QR order and batch state. Never expose another table's order, staff
 tab, guestName or openRequests. Guest name is optional personal data and stays
 out of status, tokens, logs and metrics.
 
+An unapproved printed visit holds the table for at most ten minutes from
+creation, independent of ordinary idle/absolute timers, joins or polling.
+Expiry rejects pending rounds and releases the hold atomically under the
+table lock, without dispatch. The guest phone displays a single-use,
+uniform eight-digit decimal match code (about 26.6 bits); store a keyed
+digest scoped to the visit and first round. Authorized staff enter the code
+shown in person; only a matching code permits approval. Five failed guesses
+invalidate it and require ending the pending visit. Consume the code in the
+approval transaction and never log it. The pending card includes one-tap
+**End and reject**, which revokes the visit and rejects its pending batches.
+Visit starts have a separate shared table budget below.
+
 ## Visit lifecycle and existing order transitions
 
 In `orders.service.ts`, revoke on the checkout mutation that marks the bill
@@ -77,8 +89,13 @@ or converted order.
 
 ## Acceptance, pricing and limits
 
-Use AcceptanceStatus PENDING for a gated first order so it appears in the
-existing staff queue. Store repeat rounds requiring approval as pending
+Force AcceptanceStatus PENDING for the printed first round, every round
+while approval is ON, and every round exceeding the unpaid cap, regardless
+of branch autoConfirmOrders. Current staging OrdersService.createOrder
+branches on autoConfirmOrders for requireAcceptance; introduce an explicit
+mandatory gate ahead of that branch. First orders use order acceptance;
+repeat rounds use the same PENDING state on the batch, leaving the existing
+order's acceptance unchanged. Store repeat rounds requiring approval as pending
 batches separate from live order items. Every pending first or repeat round
 must be invisible to automatic KOT, manual retry and scheduled dispatch until
 approved. Audit the staff decision separately. Commit acceptance, insertion of
@@ -90,22 +107,39 @@ work. Deduplicate submissions by visit and normalized request fingerprint;
 reusing an idempotency key with another payload fails. Approval, expiry and
 bill close must race safely under the same locks.
 
-The server prices menu items and modifiers and ignores all client-supplied
-prices/totals. Record guest origin without a staff creator; replace the current
-assigned-waiter/first-user attribution in public-menu.service.ts:109–116 with
-an explicit guest-origin model and a separate staff approver audit actor.
-Reporting must not count these as staff-created.
+Use server menu base price and modifier prices, excluding website priceAdjust.
+Ignore client totals. Migrate Order.createdById to nullable and introduce an
+origin enum. Backfill existing QR_ORDER rows as QR guest origin and exclude
+their historical synthetic creator from staff attribution. New QR guest orders
+write a null creator; staff-created orders retain a required creator by
+origin-aware validation. Audit approval actor separately. Staff sales reports
+group QR-origin orders in a Guest QR bucket. Aggregator attribution is outside
+this migration.
 
-Restaurant-adjustable defaults are 30 requests/min per visit, 60 per IP and
-120 per table. Apply each applicable budget using trusted IP resolution and
-shared counters, including failed joins (IP/table). Bound payload size; allow
-25 lines per round and at most 20 of one item in aggregate across modifiers.
-The default unpaid threshold is Rs 10,000 per visit. Compute projected unpaid
-value from server-priced amounts and committed payments, serializing checks
-against concurrent rounds and including unaccepted rounds in the approval
-decision. A round that takes the total above the threshold requires explicit
-staff approval rather than automatic acceptance. The visit idle and absolute
-defaults are as above; the display and join lifetimes are two and ten minutes.
+Store per-restaurant settings with API and server validation. These proposed
+bounds retain all owner-approved defaults and reject out-of-range values
+rather than allowing unlimited settings.
+
+| Limit | Default | Minimum–maximum |
+|---|---:|---:|
+| Requests/min per visit | 30 | 1–120 |
+| Requests/min per IP | 60 | 1–240 |
+| Requests/min per table | 120 | 1–480 |
+| Visit starts per table per 10 min | 3 | 1–10 |
+| Lines per round | 25 | 1–50 |
+| Quantity per item across modifiers | 20 | 1–40 |
+| Unpaid approval threshold | Rs 10,000 | Rs 100–50,000 |
+| Visit idle expiry | 90 min | 5–180 min |
+| Visit absolute expiry | 6 h | 1–12 h |
+| On-screen code lifetime | 2 min | 30 s–2 min |
+| Join code lifetime | 10 min | 1–10 min |
+
+Keep idle at or below absolute expiry. The ten-minute printed hold, waiter
+cooldown and match-code protections are separate fixed safety controls. Apply
+all applicable budgets with shared counters and trusted IP resolution. Limit
+request bytes. Serialize projected unpaid value checks against concurrent
+rounds, including pending server-priced amounts and committed payments; force
+approval above the threshold.
 
 ## Requests, permissions and realtime
 
@@ -129,13 +163,24 @@ target branch are required, without an owner/admin branch bypass.
 | Show or rotate on-screen table codes | `@Auth('qr_orders.display.manage')` |
 | End a visit | `@Auth('qr_orders.visits.end')` |
 
+Seed approve and visits.end for Owner, Administrator, Restaurant Manager,
+Cashier and Waiter; settings.manage for Owner and Administrator;
+display.manage for Owner, Administrator and Restaurant Manager. Add no
+PERMISSION_IMPLIES entries. Run an idempotent upgrade backfill inserting only
+the new keys for these built-in roles by stable identity in each restaurant.
+Do not copy grants to custom roles or overwrite existing unrelated grants.
+Use the same defaults for new installs.
+
 For the restaurant-wide write, require the explicit restaurant-scoped grant
 and a verified assignment to the selected management branch in that restaurant;
 the branch assignment alone does not authorize changing the setting.
 Send pending and decision notifications via emitToUsers to staff with current
 approval permission and matching branch, with IDs only. Accepted rounds use
 the normal authorized staff order/KOT events; waiter/bill notifications go
-only to assigned table-service staff. Guest clients poll the scoped endpoint.
+to the assigned waiter if active and assigned to the branch. If absent or
+ineligible, notify active branch-assigned staff with tables.manage via
+emitToUsers. Leave the request visible to that entitled staff queue even when
+no recipient is online. Guest clients poll the scoped endpoint.
 Guest cookies never authenticate Socket.IO, staff APIs or staff room joins.
 
 ## Display signing and rollout
@@ -145,7 +190,12 @@ canonical encoding, constant-time comparison and purpose, key ID, restaurant,
 branch, table, display generation, issued-at and expiry bound into the signed
 payload. The server clock sets and validates expiry; tolerate up to five
 seconds of future issued-at skew without extending the two-minute expiry.
-Displays render server-minted codes and have no signing key.
+Provision a dedicated revocable display-device credential through staff with
+display.manage and branch assignment. Store only its hash; bind it to one
+restaurant, branch and table, and authorize only fetching server-minted
+codes. Rotate/revoke on reassignment or loss; revocation also invalidates its
+display generation. Displays hold no signing key or staff session, allowing
+guest-side placement without granting POS access.
 
 Use a dedicated QR signing keyring independent of JWT_SECRET. Self-host first
 boot generates a random 256-bit key atomically in protected persistent
@@ -158,27 +208,33 @@ the key ID immediately with no overlap, bump all display generations, revoke
 visits established with the compromised signing key, and audit the incident.
 Printed table identity remains unchanged.
 
-Phase 0 ships independently now, subject to the #430 merge before
-implementation. The legacy status/append lookup may only target QR_ORDER;
-disable legacy status and ordering handlers in that same rollout because
-identifying QR_ORDER alone cannot prove visit ownership. Remove openRequests
-and block legacy BILL. An old qrToken is never a visit redemption credential.
-Old printed links show the public menu and “Please ask staff to order” after
-upgrade, with no grace period. The same print can be scanned using the new
-table-identity entry flow, which resolves the print to a table but creates a
-fresh visit through the separate printed-mode exchange with a mandatory first
-tap. The old link itself stays read-only. The new client needs a distinct
-scanner/entry context because an ordinary camera opening an unchanged legacy
-URL cannot tell these modes apart.
+Ship phase 0 and the visit flow atomically in one release. Disable legacy
+status, order and BILL handlers without a grace period; every new status or add
+requires a matching visit and targets only its QR_ORDER. The unchanged
+`/order/<qrToken>` URL opens the new page and displays the menu. Only the
+explicit **Start order** action sends a rate-limited POST with Origin and CSRF
+checks. GET, page render, prefetch and link previews never start a visit. The
+printed token identifies the table and never serves as a visit credential.
+Old cached clients, the dead legacy ordering API, a disabled feature, and
+tables held by staff tabs or unpaid bills use menu-only with “Please ask staff
+to order”. An active joinable visit instead offers the join flow.
 
-Gate the new visit routes with `QR_GUEST_VISITS_ENABLED` (deployment switch).
-Roll back to menu-only by turning it off; it never restores legacy order or
-status authority. Self-host receives the legacy cutover with the update.
-Release note: “Older printed QR links are menu-only after upgrade; the same
-prints work in the new ordering flow.” QR ordering fails closed if the backend
-is offline; standalone POS and offline sync never create or link QR visits.
+`QR_GUEST_VISITS_ENABLED` ships enabled for the update, including self-host.
+Turning it off rolls back to menu-only and never reopens the legacy APIs.
+Release note: “Use the same printed QR; staff confirm the first order.”
+QR ordering fails closed when the backend is unavailable. Standalone POS
+and offline sync never create or link visits.
 
 ## Test plan
+
+Named regression `forces QR mandatory acceptance with autoConfirmOrders on`
+covers printed first rounds, approval ON and above-cap rounds, and asserts no
+KOT before approval. Test unchanged print entry, explicit POST with Origin/CSRF,
+no visit on GET/prefetch/preview, cached-client fallback, atomic cutover,
+off-switch rollback, ten-minute hold expiry, join/poll not extending the hold,
+visit-start budget, single-use match, wrong-code limit, end-and-reject,
+upgrade role grants and branch checks, and device credential scope/revocation.
+
 
 Use an injected clock for inactivity, absolute expiry, close/release,
 two-minute displays, ten-minute invites, skew, overlap and immediate key
@@ -214,3 +270,13 @@ and #430 merge.
 | L3 | Acceptance specifies server totals and guest attribution. |
 | L4 | One visit restricts guestName as personal data. |
 | L5 | Rollout defines offline refusal and standalone boundaries. |
+
+| R-H1 | Display signing and rollout: existing print URL opens the new page; only explicit POST starts a visit. |
+| R-M1 | One visit: ten-minute hold, single-use match, start budget, end and reject. |
+| R-M2 | Acceptance and named test: forced PENDING despite autoConfirmOrders. |
+| R-M3 | Permissions: exact built-in role defaults and idempotent upgrade backfill. |
+| R-M4 | Display signing: revocable fetch-only device credential, no staff session. |
+| R-L1 | Acceptance: creator migration, Guest QR report bucket and server menu pricing. |
+| R-L2 | Limits: default and enforced per-restaurant range for each adjustable setting. |
+| R-L3 | Realtime: active branch tables.manage fallback when no waiter is assigned. |
+| R-L4 | Rollout: atomic phase 0 and new flow in one release. |
