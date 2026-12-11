@@ -118,3 +118,17 @@ looks stale, trust `git log` and `ROADMAP.md`'s checkboxes over prose here.
 2. Check `ROADMAP.md` checkboxes for what's actually done vs. planned.
 3. Check `git log` — this doc is updated per-session but git is the ground
    truth for what code exists.
+
+## Control Center deploy path (claude/control-deploy-path)
+
+Control is vendor-side and never ships with the POS. `deploy/control/` has its
+own compose project (postgres16, one-shot role bootstrap + migrate, API, web,
+optional Caddy `tls`, `ops` provisioning and held `mail` profiles), env
+template, `audit-checkpoint.sh`; Dockerfiles at `apps/control-api/Dockerfile`
+and `apps/control/Dockerfile`; runbook `docs/CONTROL-DEPLOY.md`. Proven in CI
+(`.github/workflows/control-stack.yml` builds the committed Dockerfiles, brings
+the stack up, checks health, published ports, ops provisioning and the audit
+checkpoint). A local Docker/Colima run was NOT possible (container DNS fails
+AAAA lookups for the Alpine mirror), so nothing was proven on a laptop; nothing
+deployed. Owner decisions pending: host, domain/HTTPS path,
+off-host backup target, mail go-live.

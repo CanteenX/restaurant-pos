@@ -42,7 +42,7 @@ export async function captureAuditCheckpoint(db: AuditReader): Promise<AuditChec
   return { sequence: tip?.sequence.toString() ?? '0', hash: tip?.eventHash ?? genesisHash };
 }
 
-function hashEvent(event: AuditEvent): string {
+export function hashEvent(event: AuditEvent): string {
   const fields = [
     event.sequence, event.occurredAtMs, event.actorType, event.actorId, event.businessId ?? '',
     event.action, event.subjectType, event.subjectId ?? '', event.requestId, event.outcome,
