@@ -22,7 +22,7 @@ Stack: Tailwind v4 + shadcn/ui (style `base-nova`, on Base UI) + lucide icons, c
   `className="table-scroll" role="region" tabIndex={0} aria-label=...`. If you switch one of
   those files to `TableRegion`, update that test to accept `<TableRegion label=...>` in the
   same PR.
-- Legacy CSS (`app/styles.css`, `app/helpdesk.css`) stays loaded in a low cascade layer for
+- Legacy CSS (`app/styles.css`) stays loaded in a low cascade layer for
   screens not yet migrated. Element rules there skip anything with `data-slot`, so `ui/*`
   components are unaffected. Delete a legacy rule only when no screen uses it (Area F).
 
