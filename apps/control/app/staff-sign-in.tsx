@@ -14,7 +14,9 @@ import { cn } from '@/lib/utils';
 
 const QR_SIZE = 144;
 
-export function CredentialFields({ invitation }: { invitation: boolean }) {
+export function CredentialFields({ invitation, proofOpen = false, onProofOpenChange = () => undefined }: {
+  invitation: boolean; proofOpen?: boolean; onProofOpenChange?: (open: boolean) => void;
+}) {
   return <>
     {invitation
       ? <FormField label="Your name" hint="Shown to colleagues in the Control Center. Optional.">
@@ -27,27 +29,43 @@ export function CredentialFields({ invitation }: { invitation: boolean }) {
       <PasswordInput name="password" minLength={invitation ? 12 : undefined}
         autoComplete={invitation ? 'new-password' : 'current-password'} required />
     </FormField>
-    {!invitation && <FirstTimeSetup />}
+    {!invitation && <FirstTimeSetup open={proofOpen} onOpenChange={onProofOpenChange} />}
   </>;
 }
 
 // The enrollment proof is only used once, when the first owner account is set
 // up, so it sits behind a disclosure. The field stays mounted while hidden, so
-// a value typed before collapsing is still submitted (unchanged behaviour).
-export function FirstTimeSetup() {
-  const [open, setOpen] = useState(false);
+// its value is still submitted. A hidden value would make every sign-in of an
+// enrolled account fail (and spend its rate limit), so the disclosure opens as
+// soon as the field gets a value: typing, a password manager's input event, or
+// browser autofill (animationstart, see globals.css). page.tsx also opens it
+// instead of submitting if a value is still hidden. Collapsing a filled field
+// leaves a visible "Proof entered" cue next to the toggle.
+export function FirstTimeSetup({ open = false, onOpenChange = () => undefined }: {
+  open?: boolean; onOpenChange?: (open: boolean) => void;
+}) {
+  const [filled, setFilled] = useState(false);
   const panel = useId();
+  const noticeValue = (input: HTMLInputElement) => {
+    setFilled(input.value !== '');
+    if (input.value) onOpenChange(true);
+  };
   return <div className="grid gap-3">
-    <button type="button" data-slot="disclosure" aria-expanded={open} aria-controls={panel} onClick={() => setOpen(!open)}
-      className="flex w-fit items-center gap-1.5 rounded-md text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/40">
-      <KeyRoundIcon aria-hidden="true" className="size-4" />
-      First-time setup?
-      <ChevronDownIcon aria-hidden="true" className={cn('size-4 transition-transform', open && 'rotate-180')} />
-    </button>
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" data-slot="disclosure" aria-expanded={open} aria-controls={panel} onClick={() => onOpenChange(!open)}
+        className="flex w-fit items-center gap-1.5 rounded-md text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/40">
+        <KeyRoundIcon aria-hidden="true" className="size-4" />
+        First-time setup?
+        <ChevronDownIcon aria-hidden="true" className={cn('size-4 transition-transform', open && 'rotate-180')} />
+      </button>
+      {filled && !open && <span className="rounded-full border border-warning/30 bg-warning/10 px-2 py-0.5 text-xs font-medium text-warning-foreground">Proof entered</span>}
+    </div>
     <div id={panel} hidden={!open} className="rounded-lg border border-border bg-muted/50 p-3">
       <FormField label="Enrollment proof"
         hint="Only for setting up the first owner account. Paste the one-time proof from your operator.">
-        <Input name="proof" type="password" autoComplete="off" />
+        <Input name="proof" type="password" autoComplete="off" data-autofill-watch=""
+          onInput={(event) => noticeValue(event.currentTarget)} onChange={(event) => noticeValue(event.currentTarget)}
+          onAnimationStart={(event) => { if (event.animationName === 'nv-autofill') onOpenChange(true); }} />
       </FormField>
     </div>
   </div>;
