@@ -8,6 +8,7 @@ module.exports = async function seedPortalSupport(db, passwordHash) {
   const access = ['cc.hosted.read', 'cc.hosted.manage'];
   await db.staff.createMany({ data: [
     ['portal-support-staff@example.test', [...directory, ...access, ...support]],
+    ['portal-ui-staff@example.test', [...directory, ...access]],
     ['portal-recovery-staff@example.test', [...directory, ...access, 'cc.billing.read', 'cc.billing.manage']],
   ].map(([email, grants]) => {
     const id = randomUUID();

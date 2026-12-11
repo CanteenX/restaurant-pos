@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, call, useRequestScope } from '../api';
+import { PortalFeedbackProvider, PortalNotice, usePortalFeedback } from '../portal-feedback';
 import { Downloads, Invoices, Outlets, PortalTickets } from './sections';
 
 type Principal = { accountId: string; businessId: string; email: string };
@@ -15,9 +16,14 @@ const tabs = ['Invoices', 'Outlets', 'Downloads', 'Tickets'] as const;
 type Tab = typeof tabs[number];
 
 export default function CustomerPortal() {
+  return <PortalFeedbackProvider><PortalShell /></PortalFeedbackProvider>;
+}
+
+function PortalShell() {
   const [account, setAccount] = useState<Principal | null>();
   const [activating, setActivating] = useState(false);
-  const [error, setError] = useState('');
+  const feedback = usePortalFeedback();
+  const { fail, clear } = feedback;
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const requests = useRequestScope();
@@ -31,19 +37,19 @@ export default function CustomerPortal() {
     }).catch((failure: unknown) => {
       if (scope.aborted) return;
       setAccount(null);
-      if (!(failure instanceof ApiError && failure.status === 401)) setError('The customer portal is unavailable.');
+      if (!(failure instanceof ApiError && failure.status === 401)) fail(failure, 'The customer portal is unavailable.');
     });
-  }, [requests]);
+  }, [requests, fail]);
 
   async function run(work: (scope: AbortSignal) => Promise<void>) {
     const scope = requests.current;
     if (!scope || scope.aborted || pending.current) return;
     pending.current = true;
     setBusy(true);
-    setError('');
+    clear();
     try { await work(scope); }
-    catch {
-      if (!scope.aborted) setError(account ? 'Sign-out could not be completed.' :
+    catch (failure) {
+      if (!scope.aborted) fail(failure, account ? 'Sign-out could not be completed.' :
         activating ? 'Activation failed. Check your code.' : 'Sign-in failed. Check your email and password.');
     } finally {
       pending.current = false;
@@ -82,7 +88,7 @@ export default function CustomerPortal() {
       {account && <button type="button" disabled={busy} onClick={signOut}>Sign out</button>}
     </header>
     <main>
-      {error && <p role="alert">{error}</p>}
+      <PortalNotice />
       {account ? <CustomerWorkspace key={account.accountId} onExpired={expire} /> : account === null ?
         <section className="signin">
           <h1>{activating ? 'Activate portal account' : 'Customer portal sign-in'}</h1>
@@ -94,13 +100,13 @@ export default function CustomerPortal() {
                 minLength={activating ? 12 : undefined} maxLength={72} required /></label>
               <div className="actions">
                 <button className="primary">{activating ? 'Set password' : 'Sign in'}</button>
-                <button type="button" onClick={() => { setActivating(!activating); setError(''); }}>
+                <button type="button" onClick={() => { setActivating(!activating); clear(); }}>
                   {activating ? 'Back to sign-in' : 'Activate account'}
                 </button>
               </div>
             </fieldset>
           </form>
-        </section> : <p role="status">Checking customer session…</p>}
+        </section> : <p>Checking customer session…</p>}
     </main>
   </>;
 }
@@ -109,25 +115,39 @@ function CustomerWorkspace({ onExpired }: { onExpired: () => void }) {
   const [summary, setSummary] = useState<Summary>();
   const [revision, setRevision] = useState(0);
   const [tab, setTab] = useState<Tab>('Invoices');
-  const [error, setError] = useState('');
+  const [summaryFailed, setSummaryFailed] = useState(false);
+  const { fail, clear } = usePortalFeedback();
   const refreshAccess = useCallback(() => {
     setSummary(undefined);
-    setError('');
+    setSummaryFailed(false);
+    clear();
     setRevision((next) => next + 1);
-  }, []);
+  }, [clear]);
+
+  const loadingRegion = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const retryFocus = useRef(false);
+  // The Retry button unmounts while access is rechecked: park focus on its section, then move it to the
+  // loaded heading (or back to a failed Retry) once the check settles, unless the user moved elsewhere.
+  function retrySummary() {
+    retryFocus.current = true;
+    loadingRegion.current?.focus();
+    refreshAccess();
+  }
 
   const showError = useCallback((failure: unknown) => {
     if (failure instanceof ApiError && failure.status === 401) return onExpired();
-    setError(failure instanceof ApiError && failure.status === 404 ? 'This resource could not be found.' :
-      'The request could not be completed. Try again.');
-  }, [onExpired]);
+    fail(failure);
+  }, [onExpired, fail]);
   const paidError = useCallback((failure: unknown) => {
     if (failure instanceof ApiError && failure.status === 403) {
       setTab('Invoices');
-      return refreshAccess();
+      setSummary(undefined);
+      setSummaryFailed(false);
+      setRevision((next) => next + 1);
     }
     showError(failure);
-  }, [showError, refreshAccess]);
+  }, [showError]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -136,19 +156,28 @@ function CustomerWorkspace({ onExpired }: { onExpired: () => void }) {
       setSummary(value);
       if (value.hostedStatus === 'suspended') setTab('Invoices');
     }).catch((failure: unknown) => {
-      if (!controller.signal.aborted) showError(failure);
+      if (controller.signal.aborted) return;
+      setSummaryFailed(true);
+      showError(failure);
     });
     return () => controller.abort();
   }, [revision, showError]);
 
+  useEffect(() => {
+    if (!retryFocus.current || (!summary && !summaryFailed)) return;
+    retryFocus.current = false;
+    if (document.activeElement !== loadingRegion.current && document.activeElement !== document.body) return;
+    if (summary) heading.current?.focus();
+    else loadingRegion.current?.querySelector('button')?.focus();
+  }, [summary, summaryFailed]);
+
   const active = summary?.hostedStatus === 'active';
   return <>
-    {error && <p role="alert">{error}</p>}
-    {!summary ? <section className="detail">
-      {!error && <p role="status">Checking hosted access…</p>}
-      {error && <button type="button" onClick={refreshAccess}>Retry</button>}
+    {!summary ? <section ref={loadingRegion} tabIndex={-1} className="detail">
+      {!summaryFailed && <p>Checking hosted access…</p>}
+      {summaryFailed && <button type="button" onClick={retrySummary}>Retry</button>}
     </section> : <>
-      <h1>{summary.business.displayName}</h1>
+      <h1 ref={heading} tabIndex={-1}>{summary.business.displayName}</h1>
       {summary.hostedStatus === 'suspended' && <aside aria-label="Hosted access suspended">
         <h2>Hosted access suspended</h2>
         <p>{summary.paymentInstructions}</p>
@@ -156,7 +185,7 @@ function CustomerWorkspace({ onExpired }: { onExpired: () => void }) {
       </aside>}
       <nav className="actions staff-workspace-nav" aria-label="Customer workspace">
         {(active ? tabs : ['Invoices'] as const).map((name) => <button key={name} type="button"
-          aria-pressed={name === tab} onClick={() => { setTab(name); setError(''); }}>{name}</button>)}
+          aria-pressed={name === tab} onClick={() => { setTab(name); clear(); }}>{name}</button>)}
         <button type="button" onClick={refreshAccess}>Refresh access</button>
       </nav>
       {tab === 'Invoices' && <Invoices onError={showError} />}

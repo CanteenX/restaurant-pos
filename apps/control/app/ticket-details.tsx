@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ApiError, call, pagePath, useRequestScope, type Page } from './api';
+import { ApiError, call, isAbortError, pagePath, useRequestScope, type Page } from './api';
 import { ticketPatch } from '@nventra/types/dist/control-ticket';
 import { TicketReply, type ReplyTarget } from './ticket-reply';
 import { TicketAssignment } from './ticket-routing';
@@ -43,7 +43,9 @@ export function TicketDetails({ id, manage, directory, reply, report, clearError
     void call<Detail>(path, undefined, scope).then((detail) => {
       if (!scope.aborted) setTicket(detail);
     }).catch((failure: unknown) => {
-      if (!scope.aborted) { setTicket(null); report(failure); }
+      if (isAbortError(failure)) return;
+      if (!scope.aborted) setTicket(null);
+      report(failure);
     });
   }, [path, report, requests]);
 
@@ -56,7 +58,8 @@ export function TicketDetails({ id, manage, directory, reply, report, clearError
     clearError();
     try { await action(scope); }
     catch (failure) {
-      if (scope.aborted) return;
+      // Leaving the ticket cancels its fetches; that is expected. Any other failure is still reported.
+      if (isAbortError(failure)) return;
       if (failure instanceof ApiError && failure.status === 403) {
         setTicket(null);
         noteAttempt.current = undefined;
