@@ -7,8 +7,6 @@ on:
       - 'windows/installer/**'
       - 'docker-compose.yml'
       - '.env.example'
-      - 'updater/Dockerfile'
-      - 'updater/server.js'
       - 'LICENSE'
       - 'NOTICE'
   workflow_dispatch:
@@ -38,6 +36,10 @@ jobs:
               throw "$($script.Name): $($errors -join [Environment]::NewLine)"
             }
           }
+
+      - name: Verify version and volume ownership policies
+        shell: powershell
+        run: ./windows/installer/test-setup-policy.ps1
 
       - name: Install the Inno Setup compiler
         shell: powershell

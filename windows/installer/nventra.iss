@@ -26,8 +26,6 @@ Source: "..\..\docker-compose.yml"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\.env.example"; DestDir: "{app}"; Flags: ignoreversion
 Source: "setup-nventra.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "compose.windows.yml"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\updater\Dockerfile"; DestDir: "{app}\updater"; Flags: ignoreversion
-Source: "..\..\updater\server.js"; DestDir: "{app}\updater"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\..\NOTICE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 

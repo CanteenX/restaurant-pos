@@ -91,7 +91,6 @@ function Write-EnvFile {
     Log 'Saved machine configuration.'
 }
 
-$env:APP_VERSION = $Version
 $marker = Join-Path $stateDir 'compose-project'
 $baseCompose = Join-Path $AppDir 'docker-compose.yml'
 $legacyEnv = Join-Path $AppDir '.env'
@@ -156,6 +155,122 @@ function Assert-PackageContainerNames([string]$project) {
     }
 }
 
+$ownerPath = Join-Path $stateDir 'installation-id'
+$volumeHistory = Join-Path $stateDir 'legacy-volumes.json'
+$versionFile = Join-Path $stateDir 'installed-version'
+
+function Get-DockerMetadata([string]$command, [string]$id, [string]$format) {
+    $result = docker $command inspect --format $format $id
+    if ($LASTEXITCODE -ne 0) { throw "Could not inspect Docker $command metadata." }
+    return $result | ConvertFrom-Json
+}
+
+function Assert-OwnedVolumes([string]$project, [string]$ownerId, [string[]]$containers) {
+    $expected = @{
+        pg_data = @{ Service = 'postgres'; Path = '/var/lib/postgresql/data' }
+        db_runtime_auth = @{ Service = 'db-setup'; Path = '/run/nventra-db' }
+        uploads_data = @{ Service = 'backend'; Path = '/data/uploads' }
+    }
+    $existing = @(docker volume ls --quiet)
+    if ($LASTEXITCODE -ne 0) { throw 'Could not list Docker volumes.' }
+    $recorded = @{}
+    if (Test-Path -LiteralPath $volumeHistory) {
+        $history = [IO.File]::ReadAllText($volumeHistory) | ConvertFrom-Json
+        foreach ($property in $history.PSObject.Properties) {
+            $recorded[$property.Name] = [string]$property.Value
+        }
+    }
+    $changed = $false
+    foreach ($logicalName in $expected.Keys) {
+        $volume = "${project}_$logicalName"
+        if ($volume -notin $existing) { continue }
+        $info = Get-DockerMetadata 'volume' $volume '{{json .}}'
+        if ($info.Labels.'com.docker.compose.project' -cne $project -or
+            $info.Labels.'com.docker.compose.volume' -cne $logicalName) {
+            throw "Volume $volume is not part of the package Compose project."
+        }
+        if ($info.Labels.'io.nventra.windows.installation' -ceq $ownerId) { continue }
+        if ($info.Labels.'io.nventra.windows.installation') {
+            throw "Volume $volume belongs to a different Windows package installation."
+        }
+        # Docker labels on existing volumes cannot be amended in place.
+        # Record identity only for volumes mounted by a verified old package
+        # container. Later runs must match that exact recorded volume.
+        if (-not $info.CreatedAt -or -not $info.Mountpoint -or $info.Driver -cne 'local') {
+            throw "Volume $volume has no stable identity."
+        }
+        $identity = "$($info.CreatedAt)|$($info.Driver)|$($info.Mountpoint)"
+        if ($recorded.ContainsKey($volume)) {
+            if ($recorded[$volume] -cne $identity) { throw "Volume $volume no longer matches the recorded legacy volume." }
+            continue
+        }
+        $mounted = $false
+        if ($Action -eq 'install') {
+            foreach ($container in $containers) {
+                $labels = Get-DockerMetadata 'container' $container '{{json .Config.Labels}}'
+                if ($labels.'com.docker.compose.service' -cne $expected[$logicalName].Service) { continue }
+                $mounts = @(Get-DockerMetadata 'container' $container '{{json .Mounts}}')
+                $mounted = [bool]($mounts | Where-Object {
+                    $_.Type -ceq 'volume' -and $_.Name -ceq $volume -and $_.Destination -ceq $expected[$logicalName].Path
+                })
+                if ($mounted) { break }
+            }
+        }
+        if (-not $mounted) { throw "Volume $volume has no verified Windows package ownership." }
+        $recorded[$volume] = $identity
+        $changed = $true
+    }
+    if ($changed) {
+        [IO.File]::WriteAllText($volumeHistory, ($recorded | ConvertTo-Json -Compress))
+    }
+}
+
+function Get-InstalledVersion([string[]]$containers) {
+    $observed = @()
+    foreach ($container in $containers) {
+        $labels = Get-DockerMetadata 'container' $container '{{json .Config.Labels}}'
+        $service = $labels.'com.docker.compose.service'
+        if ($service -notin @('backend', 'web', 'db-setup')) { continue }
+        $repository = if ($service -eq 'web') { 'web' } else { 'backend' }
+        $image = Get-DockerMetadata 'container' $container '{{json .Config.Image}}'
+        if ($image -notmatch "^ghcr\.io/canteenx/nventra-pos-${repository}:(\d+\.\d+\.\d+)$") {
+            throw 'The installed app image has an unrecognized release version.'
+        }
+        $observed += [version]$Matches[1]
+    }
+    if (Test-Path -LiteralPath $versionFile) {
+        $saved = [IO.File]::ReadAllText($versionFile).Trim()
+        if ($saved -notmatch '^\d+\.\d+\.\d+$') { throw 'The stored app release version is invalid.' }
+        $observed += [version]$saved
+    }
+    if ($observed.Count -gt 0) {
+        return $observed | Sort-Object -Descending | Select-Object -First 1
+    }
+}
+
+function Get-TargetVersion([version]$installed, [string]$project) {
+    if ($Action -eq 'install') {
+        if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Installation requires a published numeric release.' }
+        $target = [version]$Version
+        if ($installed -and $target -lt $installed) {
+            throw "This installer would downgrade the installed release from $installed to $target."
+        }
+        if (-not $installed) {
+            $existing = @(docker volume ls --quiet)
+            if ($LASTEXITCODE -ne 0) { throw 'Could not list Docker volumes.' }
+            if ($existing -contains "${project}_pg_data") {
+                throw 'The release for the existing database volume cannot be verified.'
+            }
+        }
+        return $target
+    }
+
+    if (-not (Test-Path -LiteralPath $versionFile)) { throw 'Run Setup to verify the installed release.' }
+    $target = [version]([IO.File]::ReadAllText($versionFile).Trim())
+    if ($installed -gt $target) { throw "An app container uses a newer release ($installed). Run that release's Setup before continuing." }
+    return $target
+}
+
 function Invoke-Compose([string[]]$command) {
     docker compose @compose @command
     if ($LASTEXITCODE -ne 0) { throw "Docker Compose failed running $($command[0]). See Docker Desktop diagnostics." }
@@ -181,6 +296,18 @@ try {
     if ($Action -eq 'install' -or $Action -eq 'start') { Assert-Prerequisites }
     $project = Get-ComposeProject
     Assert-PackageContainerNames $project
+    $ownedContainers = @(Get-OwnedContainers $project)
+    if (-not (Test-Path -LiteralPath $ownerPath)) {
+        if ($Action -ne 'install') { throw 'Run Setup to verify this installation before controlling services.' }
+        [IO.File]::WriteAllText($ownerPath, [guid]::NewGuid().ToString())
+    }
+    $ownerId = [IO.File]::ReadAllText($ownerPath).Trim()
+    if ($ownerId -notmatch '^[0-9a-f-]{36}$') { throw 'The saved installation identity is invalid.' }
+    Assert-OwnedVolumes $project $ownerId $ownedContainers
+    $env:NVENTRA_WINDOWS_INSTALLATION_ID = $ownerId
+
+    $target = Get-TargetVersion (Get-InstalledVersion $ownedContainers) $project
+    $env:APP_VERSION = $target.ToString()
     $compose = @('--project-name', $project, '--project-directory', $AppDir, '--env-file', $envPath,
         '-f', $baseCompose, '-f', (Join-Path $AppDir 'compose.windows.yml'))
     switch ($Action) {
@@ -188,7 +315,16 @@ try {
             Write-EnvFile
             Invoke-Compose @('config', '--quiet')
             Invoke-Compose @('pull', 'postgres', 'backend', 'web')
-            Invoke-Compose @('build', 'updater')
+            # Once an upgrade may change the database, old installers must
+            # never start an older app, even if the first health check fails.
+            [IO.File]::WriteAllText($versionFile, $target.ToString())
+            foreach ($container in $ownedContainers) {
+                $info = Get-DockerMetadata 'container' $container '{{json .Config.Labels}}'
+                if ($info.'com.docker.compose.service' -ceq 'updater') {
+                    docker container rm -f $container *> $null
+                    if ($LASTEXITCODE -ne 0) { throw 'Could not remove the retired updater container.' }
+                }
+            }
             if (-not (Test-Path -LiteralPath $marker)) {
                 [IO.File]::WriteAllText($marker, $project)
             }
@@ -203,12 +339,12 @@ try {
                     }
                 }
             }
-            Invoke-Compose @('up', '-d', '--no-build')
+            Invoke-Compose @('up', '-d', '--no-build', '--pull', 'never')
             Wait-Healthy
         }
         'start' {
             if (-not (Test-Path -LiteralPath $envPath)) { throw 'Run the installer before starting services.' }
-            Invoke-Compose @('up', '-d', '--no-build')
+            Invoke-Compose @('up', '-d', '--no-build', '--pull', 'never')
             Wait-Healthy
         }
         'stop' { Invoke-Compose @('stop') }

@@ -1,5 +1,7 @@
-# Keep package container names separate from the source distribution.
-# Docker Desktop does not expose Linux host USB devices.
+# Setup owns version changes on Windows. Do not give an updater access to the Docker socket.
+x-package-volume-labels: &package-volume-labels
+  io.nventra.windows.installation: ${NVENTRA_WINDOWS_INSTALLATION_ID:?missing installer ownership ID}
+
 services:
   postgres:
     container_name: nventra-pos-windows-postgres
@@ -11,11 +13,17 @@ services:
       - db_runtime_auth:/run/nventra-db:ro
       - uploads_data:/data/uploads
     device_cgroup_rules: !reset []
+    environment:
+      UPDATER_URL: ""
+      UPDATER_TOKEN: ""
   web:
     container_name: nventra-pos-windows-web
-  updater:
-    container_name: nventra-pos-windows-updater
-    image: nventra-pos-windows-updater:${APP_VERSION:?missing APP_VERSION}
-    environment:
-      TARGET_CONTAINERS: nventra-pos-windows-backend,nventra-pos-windows-web
-      DB_SETUP_CONTAINER: nventra-pos-windows-db-setup
+  updater: !reset null
+
+volumes:
+  pg_data:
+    labels: *package-volume-labels
+  db_runtime_auth:
+    labels: *package-volume-labels
+  uploads_data:
+    labels: *package-volume-labels
