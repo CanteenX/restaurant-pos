@@ -1,21 +1,23 @@
 # Installing Nventra POS on Windows
 
-## For restaurant owners
-1. Install Docker Desktop (or enable WSL2 with `wsl --install`) and restart if asked.
-2. Run `NventraPOS-Setup-<version>.exe` and accept the admin prompt.
-3. The installer checks WSL2 and Docker, generates secrets into `.env`, and starts the services.
-4. Open **Nventra POS** from the Start menu (http://localhost:1995).
+## Installation
 
-If a prerequisite is missing, setup explains what to install; run the installer again afterwards.
-Start/Stop shortcuts are in the Start menu. Log: `%ProgramData%\NventraPOS\setup.log`.
+1. Enable WSL2, install Docker Desktop, and start it in Linux container mode. Use Docker Compose 2.24.4 or newer.
+2. Run the signed `NventraPOS-Setup-<version>.exe` for the version you want and accept the administrator prompt.
+3. Setup pulls the matching published backend and web images, builds the bundled updater, and waits for the application health check. Setup fails if the application does not respond within three minutes.
+4. Open **Nventra POS** from the Start menu. The default URL is http://localhost:1995. Use the URL from the setup log if you changed the port.
 
-## Uninstall
-Settings > Apps > Nventra POS. This stops the containers; the database volume is kept
-(`docker volume rm` to delete data deliberately).
+Start and Stop shortcuts request administrator access. Setup logs are in `%ProgramData%\NventraPOS\setup.log`.
+The Windows package omits Linux USB device mounts. Use a supported network printer.
 
-## For maintainers
-- Sources: `windows/installer/` (`nventra.iss`, `setup-nventra.ps1`, `build-installer.ps1`).
-- Build on Windows with Inno Setup 6: `./build-installer.ps1 -Version 1.0.0`.
-- Static checks (any OS): `windows/installer/validate-installer.sh`.
-- Code signing is out of scope (blocked on a certificate). Unsigned builds show SmartScreen warnings.
-- Not yet verified in a Windows VM: install/uninstall screenshots are a pending human step.
+## Reinstall and uninstall
+
+The machine configuration lives in `%ProgramData%\NventraPOS\.env`, with access restricted to administrators and SYSTEM.
+Setup migrates an existing installation-directory dotenv when there is no saved machine configuration and preserves database and session secrets.
+Uninstall stops and removes the containers while retaining the dotenv and named Compose volumes. Reinstall uses the same Compose project and volumes.
+
+## Maintainer verification
+
+- Build on Windows with Inno Setup 6 using `./build-installer.ps1 -Version <published-version>`. This version must have public backend and web images. The updater source is bundled from the same checkout.
+- Run `windows/installer/validate-installer.sh` on any OS for source checks.
+- Sign the executable with the release certificate. Verify a clean install, app login, health failure reporting, stop/start, and uninstall/reinstall with a created record on a clean Windows machine. Record the signing and install evidence before publishing.

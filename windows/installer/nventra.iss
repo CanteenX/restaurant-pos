@@ -2,7 +2,7 @@
 #define AppName "Nventra POS"
 #define AppVersion GetEnv("NVENTRA_VERSION")
 #if AppVersion == ""
-  #define AppVersion "0.0.0-dev"
+  #error "Use build-installer.ps1 with a published image version."
 #endif
 
 [Setup]
@@ -25,22 +25,42 @@ WizardStyle=modern
 Source: "..\..\docker-compose.yml"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\.env.example"; DestDir: "{app}"; Flags: ignoreversion
 Source: "setup-nventra.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "compose.windows.yml"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\updater\Dockerfile"; DestDir: "{app}\updater"; Flags: ignoreversion
+Source: "..\..\updater\server.js"; DestDir: "{app}\updater"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\..\NOTICE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "http://localhost:1995"
-Name: "{group}\Start services"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\setup-nventra.ps1"" -AppDir ""{app}"" -Action start"
-Name: "{group}\Stop services"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\setup-nventra.ps1"" -AppDir ""{app}"" -Action stop"
+Name: "{group}\Start services"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\setup-nventra.ps1"" -AppDir ""{app}"" -Version ""{#AppVersion}"" -Action start"
+Name: "{group}\Stop services"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\setup-nventra.ps1"" -AppDir ""{app}"" -Version ""{#AppVersion}"" -Action stop"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "http://localhost:1995"; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"
 
-[Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\setup-nventra.ps1"" -AppDir ""{app}"" -Action install"; StatusMsg: "Checking Docker/WSL2 and starting services..."; Flags: runhidden waituntilterminated; Check: not WizardSilent
-
 [UninstallRun]
 ; Stops containers only; the database volume is kept so data survives a reinstall.
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\setup-nventra.ps1"" -AppDir ""{app}"" -Action down"; Flags: runhidden; RunOnceId: "StopNventra"
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\setup-nventra.ps1"" -AppDir ""{app}"" -Version ""{#AppVersion}"" -Action down"; Flags: runhidden; RunOnceId: "StopNventra"
+
+[Code]
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Parameters: String;
+  ResultCode: Integer;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    WizardForm.StatusLabel.Caption := 'Starting Docker services and checking application health...';
+    Parameters := '-NoProfile -ExecutionPolicy Bypass -File "' +
+      ExpandConstant('{app}\setup-nventra.ps1') + '" -AppDir "' +
+      ExpandConstant('{app}') + '" -Version "{#AppVersion}" -Action install';
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      RaiseException('Could not start Windows PowerShell.');
+    if ResultCode <> 0 then
+      RaiseException('Nventra POS setup failed. See %ProgramData%\NventraPOS\setup.log.');
+  end;
+end;

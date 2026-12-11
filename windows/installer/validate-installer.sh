@@ -16,4 +16,9 @@ check "setup generates secrets (none committed)" 'grep -q "New-Secret" setup-nve
 check "no .env or secrets committed here" '! ls .env* >/dev/null 2>&1'
 check "no workflow files touched" '[ -z "$(git status --porcelain ../../.github 2>/dev/null)" ]'
 check "docs exist" '[ -f ../../docs/WINDOWS-INSTALL.md ]'
+check "installer bundles the updater build context" 'grep -Fq "updater\Dockerfile" nventra.iss && grep -Fq "updater\server.js" nventra.iss'
+check "installer pins a release and pulls app images without a source build" 'grep -Fq "[string]\$Version" setup-nventra.ps1 && grep -Fq "APP_VERSION = " setup-nventra.ps1 && grep -q "pull.*postgres.*backend.*web" setup-nventra.ps1 && grep -Fq -- "--no-build" setup-nventra.ps1'
+check "setup migrates and preserves the durable env" 'grep -Fq "ProgramData" setup-nventra.ps1 && grep -Fq "legacyEnv" setup-nventra.ps1 && grep -Fq -- "--env-file" setup-nventra.ps1'
+check "setup generates a real updater token" 'grep -Fq "UPDATER_TOKEN=\$(New-Secret" setup-nventra.ps1'
+check "installer waits for health and propagates setup failure" 'grep -Fq "/api/health" setup-nventra.ps1 && grep -Fq "ewWaitUntilTerminated" nventra.iss && grep -Fq "ResultCode <> 0" nventra.iss'
 exit $fail

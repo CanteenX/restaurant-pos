@@ -1,0 +1,7 @@
+# Windows Docker Desktop does not expose Linux host USB device paths.
+# Keep the upload volume and omit the Linux-only printer device rules.
+services:
+  backend:
+    volumes: !override
+      - uploads_data:/data/uploads
+    device_cgroup_rules: !reset []
