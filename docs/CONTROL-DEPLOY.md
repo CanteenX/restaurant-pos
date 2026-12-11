@@ -390,9 +390,14 @@ for a non-superuser admin the script now grants the admin `SET` membership of
 Do not skip handing over ownership: the API refuses runtime logins that are
 members of the database owner.
 
-Checked against PostgreSQL 16 with a CREATEROLE/CREATEDB non-superuser admin:
-bootstrap and an immediate re-run both succeed, and the API starts against the
-result (staff and portal identity checks pass). Not checked against Neon itself
+Checked against PostgreSQL 16 with a CREATEROLE/CREATEDB non-superuser admin
+(the role SQL of `bootstrap.sh`): the first run and an immediate re-run both
+succeed, the database ends up owned by `control_owner`, every login has
+SUPERUSER, CREATEDB, CREATEROLE, REPLICATION and BYPASSRLS off, and the admin
+keeps only the ADMIN OPTION PostgreSQL gave it on creation (no inherited owner
+privileges; the temporary `control_owner` membership is revoked on every run).
+Attribute drift is repaired by a superuser admin and makes a non-superuser
+admin fail loudly. PostgreSQL 16 or newer is required (`WITH SET TRUE`). Not checked against Neon itself
 (no cloud call was made): watch the first run for a Neon-specific refusal and
 report it instead of working around it with a superuser role.
 
@@ -455,6 +460,9 @@ chat, tickets or the repo.
      hex values from step 1.
    - `CONTROL_DATABASE_URL` / `CONTROL_PORTAL_DATABASE_URL`: the runtime URLs above.
    - `CONTROL_PORTAL_SUPPORT_EMAIL`: optional.
+   - `CONTROL_REQUIRE_PROXY_SECRET` is preset to `true` by the blueprint (the
+     lockdown, below). Leave it on: from now on only the Vercel proxy with the
+     same `CONTROL_PROXY_SECRET`, and the exact health URL, get past a 404.
    Run **Manual Deploy**. Healthy when
    `https://<service>.onrender.com/api/control/v1/health` returns `{"status":"ok"}`
    (the first request after idle takes 30-60 s). Copy the final `onrender.com` URL.
@@ -486,8 +494,9 @@ chat, tickets or the repo.
    "First owner provisioning" above, including `rotate`).
 8. **Keep-alive.** In GitHub: Settings, Secrets and variables, Actions, **Variables**
    (a variable, not a secret) `CONTROL_HEALTH_URL` =
-   `https://<service>.onrender.com/api/control/v1/health`. Until it is set the
-   workflow skips.
+   `https://<service>.onrender.com/api/control/v1/health`, exactly (no trailing
+   slash or query string: with the lockdown on, any other form gets a 404).
+   Until it is set the workflow skips.
 
 ### Client address and the proxy secret
 
@@ -504,10 +513,13 @@ Instead the web proxy vouches for the client with a shared secret:
   `x-control-proxy-secret`, and rewrites to `CONTROL_API_UPSTREAM`. The secret
   is a request header to the API only: it is never in the build output, the
   page or a response.
-- **Vercel only.** The proxy trusts `x-real-ip`/`x-forwarded-for` because
-  Vercel overwrites them. A self-hosted `next start` (the compose stack) passes
-  a client's own `x-real-ip` through, so **never set `CONTROL_PROXY_SECRET` on
-  the compose stack**; there, Caddy and `CONTROL_TRUSTED_PROXIES` do this job.
+- **Vercel only, enforced.** The proxy trusts `x-real-ip`/`x-forwarded-for`
+  because Vercel overwrites them. A self-hosted `next start` (the compose
+  stack) passes a client's own `x-real-ip` through, so the web **refuses to
+  build or start** with `CONTROL_PROXY_SECRET` set unless `VERCEL` is set
+  (Vercel sets it on every build and runtime). On the compose stack, Caddy and
+  `CONTROL_TRUSTED_PROXIES` do this job. Without a secret the proxy still
+  strips client-sent `x-control-proxy-secret` and `x-control-client-ip`.
 - The API (`apps/control-api/src/client-address.ts`) uses `x-control-client-ip`
   **only** when `x-control-proxy-secret` equals its own `CONTROL_PROXY_SECRET`
   (constant-time compare over SHA-256 digests) and the value is one bare IP
@@ -516,22 +528,46 @@ Instead the web proxy vouches for the client with a shared secret:
   `x-forwarded-for` for this, because Render's edge may append to it.
 - Both sides refuse to start (or build) with a `CONTROL_PROXY_SECRET` shorter
   than 32 printable characters; use `openssl rand -hex 32`. Errors never print
-  the value. Set the **same** value on Render and Vercel. To rotate: set the new
-  value on Render, redeploy, then on Vercel, redeploy; until both match,
-  sign-ins share the peer quota (they still work).
+  the value. Set the **same** value on Render and Vercel.
 
-Direct calls to the public `onrender.com` URL (which skip the web) carry no
-secret, so they are all keyed on Render's edge address and share one quota
-**among themselves**; staff and portal users coming through Vercel each get
-their own. The API does not reject secret-less requests (the health route must
-stay open for Render's health check and the keep-alive); refusing them outright
-is a possible follow-up for the owner to decide.
+**Lockdown (`CONTROL_REQUIRE_PROXY_SECRET`).** Off by default, so the compose
+and self-host stacks are unchanged; `render.yaml` sets it to `true`. Accepted
+values are exactly `true`/`1` and `false`/`0`; anything else, or `true` without
+a valid `CONTROL_PROXY_SECRET`, refuses to start. When on, the API answers
+**every** request that does not carry a matching `x-control-proxy-secret` with
+a fixed `404 {"statusCode":404,"message":"Not Found"}` before routing, body
+parsing or any database work: staff, portal and paths outside
+`/api/control/v1` alike. The one exception is `GET /api/control/v1/health`
+written exactly (Render's health check and the keep-alive); a trailing slash,
+other case, encoded or dot-segment form, or any query string is refused too.
+The comparison is the same constant-time check the client address uses.
+
+So only the Vercel proxy can reach the API: direct calls to the public
+`onrender.com` URL get a 404, and **the shared `onrender.com` rate-limit quota
+no longer applies** (no one can reach it to use it up). Every sign-in arrives
+through Vercel with its own client address.
+
+**Rotating the secret (two-secret window).** The API also accepts the optional
+`CONTROL_PROXY_SECRET_PREVIOUS` (same 32+ character rule; it needs a current
+secret), compared in constant time like the current one. Rotate without a
+lockout or a shared quota:
+
+1. Render: set `CONTROL_PROXY_SECRET_PREVIOUS` to the **old** value and
+   `CONTROL_PROXY_SECRET` to the **new** value, then Manual Deploy. Vercel still
+   sends the old one, which is accepted.
+2. Vercel: set `CONTROL_PROXY_SECRET` to the new value and redeploy.
+3. Render: delete `CONTROL_PROXY_SECRET_PREVIOUS` and Manual Deploy.
+
+Keep the window between steps 1 and 3 short. Skipping step 1 locks everyone
+out (404) until both sides match.
 
 Not verified on a live deployment: that Vercel forwards the overridden request
 headers on a rewrite to an external host, and which address Render presents as
-the peer. Check both on the first deploy: trip the per-address sign-in limit
-from one network with a test account, then confirm a different account can
-still sign in from another network.
+the peer. If the headers are not forwarded, the lockdown turns every request
+into a 404 (fails closed) and the first deploy shows it at once. Also check on
+the first deploy: trip the per-address sign-in limit from one network with a
+test account, then confirm a different account can still sign in from another
+network.
 
 ### Free-tier limits
 
@@ -573,11 +609,14 @@ Neon's own point-in-time restore window on the free plan is short; do not rely
 on it alone. Schedule (cron or launchd) a dump from your machine as
 `control_owner` over the direct host, to storage off Neon, Render and Vercel.
 Keep the password in `~/.pgpass` (mode 600), not on the command line, where
-other local users and process listings could see it:
+other local users and process listings could see it, and not in shell history:
+read it without echo, then write the file once (or edit `~/.pgpass` in an editor):
 
 ```sh
 umask 077
-printf '%s:5432:control:control_owner:%s\n' '<direct-host>' '<OWNER_PW>' >> ~/.pgpass   # once; printf is a builtin
+read -rs OWNER_PW                      # type the password; nothing is echoed or saved in history
+printf '%s:5432:control:control_owner:%s\n' '<direct-host>' "$OWNER_PW" >> ~/.pgpass   # printf is a builtin
+unset OWNER_PW
 pg_dump -Fc "host=<direct-host> dbname=control user=control_owner sslmode=require" \
   > control-$(date -u +%Y%m%dT%H%M%SZ).dump
 ```
