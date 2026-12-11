@@ -39,6 +39,9 @@ services:
         sync: false # Neon DIRECT url for login control_portal
       - key: CONTROL_PROXY_SECRET
         sync: false # 32+ chars, SAME value as on Vercel; lets the API trust the client address the web proxy sends
+      - key: CONTROL_REQUIRE_PROXY_SECRET
+        value: "true" # lockdown: only the Vercel proxy (and GET /api/control/v1/health) can reach the API
+      # Rotation only (runbook): CONTROL_PROXY_SECRET_PREVIOUS, added by hand in the dashboard, then removed.
       - key: CONTROL_PORTAL_SUPPORT_EMAIL
         sync: false
       - key: CONTROL_STAFF_INVITE_MAIL_ENABLED

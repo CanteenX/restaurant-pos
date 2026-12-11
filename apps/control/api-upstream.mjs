@@ -40,14 +40,32 @@ export const PROXY_SECRET_HEADER = 'x-control-proxy-secret';
 export const PROXY_CLIENT_HEADER = 'x-control-client-ip';
 const MIN_PROXY_SECRET_LENGTH = 32;
 
-/** The secret the web proxy presents to the API, or undefined when unset. Throws if too weak to be one. */
+/**
+ * The secret the web proxy presents to the API, or undefined when unset.
+ * Throws if too weak, or if set anywhere but Vercel: the proxy takes the client
+ * address from x-real-ip / x-forwarded-for, which only Vercel overwrites. A
+ * self-hosted `next start` passes a client's own x-real-ip through, so there a
+ * secret would let any caller choose its rate-limit key. Refusing to start is
+ * clearer than silently ignoring it. Errors never contain the value.
+ */
 export function readProxySecret(env) {
   const secret = env.CONTROL_PROXY_SECRET;
   if (!secret) return undefined;
+  if (!env.VERCEL) {
+    throw new Error('CONTROL_PROXY_SECRET is supported only on Vercel (VERCEL is not set); unset it for self-hosted web');
+  }
   if (secret.length < MIN_PROXY_SECRET_LENGTH || !/^[\x21-\x7e]+$/.test(secret)) {
     throw new Error('Invalid CONTROL_PROXY_SECRET (use 32+ printable characters, e.g. openssl rand -hex 32)');
   }
   return secret;
+}
+
+/** A copy of the request headers without any client-sent proxy secret or client address. */
+export function stripProxyHeaders(incoming) {
+  const headers = new Headers(incoming);
+  headers.delete(PROXY_SECRET_HEADER);
+  headers.delete(PROXY_CLIENT_HEADER);
+  return headers;
 }
 
 /**
@@ -64,9 +82,7 @@ export function readProxySecret(env) {
  * @returns {Headers}
  */
 export function buildUpstreamHeaders(incoming, secret) {
-  const headers = new Headers(incoming);
-  headers.delete(PROXY_SECRET_HEADER);
-  headers.delete(PROXY_CLIENT_HEADER);
+  const headers = stripProxyHeaders(incoming);
   const client = incoming.get('x-real-ip')?.trim() || incoming.get('x-forwarded-for')?.split(',')[0]?.trim();
   if (client) {
     headers.set(PROXY_CLIENT_HEADER, client);

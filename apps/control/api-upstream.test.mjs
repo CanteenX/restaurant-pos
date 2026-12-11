@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   apiRewrites, buildUpstreamHeaders, PROXY_CLIENT_HEADER, PROXY_SECRET_HEADER, readProxySecret, resolveApiUpstream,
+  stripProxyHeaders,
 } from './api-upstream.mjs';
 
 const REJECTED = 'Invalid Control API origin';
@@ -71,9 +72,25 @@ test('builds the rewrite only for the Control API prefix', () => {
 
 test('proxy secret is optional but must be strong when set', () => {
   assert.equal(readProxySecret({}), undefined);
-  assert.equal(readProxySecret({ CONTROL_PROXY_SECRET: 'a'.repeat(64) }), 'a'.repeat(64));
-  assert.throws(() => readProxySecret({ CONTROL_PROXY_SECRET: 'short' }), /CONTROL_PROXY_SECRET/);
-  assert.throws(() => readProxySecret({ CONTROL_PROXY_SECRET: 'a b'.repeat(20) }), /CONTROL_PROXY_SECRET/);
+  assert.equal(readProxySecret({ VERCEL: '1', CONTROL_PROXY_SECRET: 'a'.repeat(64) }), 'a'.repeat(64));
+  assert.throws(() => readProxySecret({ VERCEL: '1', CONTROL_PROXY_SECRET: 'short' }), /CONTROL_PROXY_SECRET/);
+  assert.throws(() => readProxySecret({ VERCEL: '1', CONTROL_PROXY_SECRET: 'a b'.repeat(20) }), /CONTROL_PROXY_SECRET/);
+});
+
+test('proxy secret is refused off Vercel, where x-real-ip is client-controlled, without echoing it', () => {
+  const secret = 'do-not-echo-'.repeat(4);
+  for (const env of [{ CONTROL_PROXY_SECRET: secret }, { CONTROL_PROXY_SECRET: secret, VERCEL: '' }]) {
+    assert.throws(() => readProxySecret(env), (error) => /only on Vercel/.test(error.message) && !error.message.includes(secret));
+  }
+});
+
+test('no-secret branch still strips client-sent proxy headers and keeps the rest', () => {
+  const incoming = new Headers({ [PROXY_SECRET_HEADER]: 'forged', [PROXY_CLIENT_HEADER]: '9.9.9.9', cookie: 'a=1' });
+  const out = stripProxyHeaders(incoming);
+  assert.equal(out.get(PROXY_SECRET_HEADER), null);
+  assert.equal(out.get(PROXY_CLIENT_HEADER), null);
+  assert.equal(out.get('cookie'), 'a=1');
+  assert.equal(incoming.get(PROXY_SECRET_HEADER), 'forged');
 });
 
 test('upstream headers carry the secret and drop a forged one', () => {

@@ -130,3 +130,21 @@ void test('proxy secret must be 32+ printable characters when set, and errors ne
     assert.throws(() => createClientAddress({ CONTROL_PROXY_SECRET: bad }), /CONTROL_PROXY_SECRET/);
   }
 });
+
+// Rotation window: CONTROL_PROXY_SECRET_PREVIOUS is accepted alongside the current secret.
+const NEXT_SECRET = 'd4'.repeat(32);
+const rotating = createClientAddress({ CONTROL_PROXY_SECRET: NEXT_SECRET, CONTROL_PROXY_SECRET_PREVIOUS: SECRET });
+
+void test('during rotation both the current and the previous secret vouch for the client', () => {
+  for (const secret of [NEXT_SECRET, SECRET]) {
+    assert.equal(rotating(cloudRequest('10.20.0.1', { 'x-control-proxy-secret': secret, 'x-control-client-ip': '203.0.113.9' })), '203.0.113.9');
+  }
+  assert.equal(rotating(cloudRequest('10.20.0.1', { 'x-control-proxy-secret': 'e5'.repeat(32), 'x-control-client-ip': '9.9.9.9' })), '10.20.0.1');
+});
+
+void test('the previous secret is validated like the current one and needs a current secret', () => {
+  assert.throws(() => readProxySecret({ CONTROL_PROXY_SECRET: NEXT_SECRET, CONTROL_PROXY_SECRET_PREVIOUS: 'do-not-echo-prev' }),
+    (error: Error) => /CONTROL_PROXY_SECRET_PREVIOUS/.test(error.message) && !error.message.includes('do-not-echo-prev'));
+  assert.throws(() => readProxySecret({ CONTROL_PROXY_SECRET_PREVIOUS: SECRET }), /CONTROL_PROXY_SECRET_PREVIOUS/);
+  assert.equal(readProxySecret({ CONTROL_PROXY_SECRET: NEXT_SECRET, CONTROL_PROXY_SECRET_PREVIOUS: '' }), NEXT_SECRET);
+});

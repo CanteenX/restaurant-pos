@@ -53,34 +53,61 @@ export const PROXY_CLIENT_HEADER = 'x-control-client-ip';
 const MIN_PROXY_SECRET_LENGTH = 32;
 const PRINTABLE_ASCII = /^[\x21-\x7e]+$/;
 
+function validSecret(value: string | undefined, name: string): string | undefined {
+  if (!value) return undefined;
+  if (value.length < MIN_PROXY_SECRET_LENGTH || !PRINTABLE_ASCII.test(value)) {
+    throw new Error(`Invalid ${name} (use 32+ printable characters, e.g. openssl rand -hex 32)`);
+  }
+  return value;
+}
+
 /**
  * CONTROL_PROXY_SECRET, shared with the cloud web proxy (apps/control/proxy.ts),
- * or undefined when unset. Throws at startup when set but too weak. The error
- * never contains the value.
+ * or undefined when unset. Also validates the optional rotation-window value
+ * CONTROL_PROXY_SECRET_PREVIOUS, which needs a current secret. Throws at
+ * startup when either is set but too weak. Errors never contain a value.
  */
 export function readProxySecret(env: NodeJS.ProcessEnv): string | undefined {
-  const secret = env.CONTROL_PROXY_SECRET;
-  if (!secret) return undefined;
-  if (secret.length < MIN_PROXY_SECRET_LENGTH || !PRINTABLE_ASCII.test(secret)) {
-    throw new Error('Invalid CONTROL_PROXY_SECRET (use 32+ printable characters, e.g. openssl rand -hex 32)');
+  const current = validSecret(env.CONTROL_PROXY_SECRET, 'CONTROL_PROXY_SECRET');
+  const previous = validSecret(env.CONTROL_PROXY_SECRET_PREVIOUS, 'CONTROL_PROXY_SECRET_PREVIOUS');
+  if (previous !== undefined && current === undefined) {
+    throw new Error('Invalid CONTROL_PROXY_SECRET_PREVIOUS (needs CONTROL_PROXY_SECRET)');
   }
-  return secret;
+  return current;
 }
 
 const digest = (value: string): Buffer => createHash('sha256').update(value).digest();
 
 /**
- * The client address the web proxy vouches for, or undefined. Only when the
- * request presents the shared secret (compared in constant time over digests,
- * so neither content nor length leaks) and x-control-client-ip is one bare IP.
+ * The one secret comparison, shared by the client-address vouch and the
+ * lockdown gate (proxy-gate.ts). True when x-control-proxy-secret equals the
+ * current or, during a rotation window, the previous secret. Constant time:
+ * SHA-256 digests are compared with timingSafeEqual against every accepted
+ * secret (no short-circuit), so neither content nor length leaks. Undefined
+ * when no secret is configured.
  */
-function createProxyVouch(env: NodeJS.ProcessEnv): (req: IncomingMessage) => string | undefined {
-  const secret = readProxySecret(env);
-  if (secret === undefined) return () => undefined;
-  const expected = digest(secret);
+export function createProxySecretCheck(env: NodeJS.ProcessEnv): ((req: IncomingMessage) => boolean) | undefined {
+  const current = readProxySecret(env);
+  if (current === undefined) return undefined;
+  const previous = env.CONTROL_PROXY_SECRET_PREVIOUS;
+  const accepted = [current, ...(previous ? [previous] : [])].map(digest);
   return (req) => {
     const presented = req.headers[PROXY_SECRET_HEADER];
-    if (typeof presented !== 'string' || !timingSafeEqual(digest(presented), expected)) return undefined;
+    if (typeof presented !== 'string') return false;
+    const given = digest(presented);
+    return accepted.reduce((match, expected) => timingSafeEqual(given, expected) || match, false);
+  };
+}
+
+/**
+ * The client address the web proxy vouches for, or undefined: only with a
+ * matching secret and when x-control-client-ip is one bare IP.
+ */
+function createProxyVouch(env: NodeJS.ProcessEnv): (req: IncomingMessage) => string | undefined {
+  const secretMatches = createProxySecretCheck(env);
+  if (secretMatches === undefined) return () => undefined;
+  return (req) => {
+    if (!secretMatches(req)) return undefined;
     const client = req.headers[PROXY_CLIENT_HEADER];
     if (typeof client !== 'string') return undefined;
     const address = normalize(client);

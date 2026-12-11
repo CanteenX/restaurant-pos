@@ -78,3 +78,54 @@ void test('redacts malformed JSON on a mistyped API route before routing', async
   assert.equal(res.status, 400);
   assert.equal((await res.text()).includes(marker), false);
 });
+
+const GATE_SECRET = 'e5'.repeat(32);
+const gatedEnv = { CONTROL_API_PORT: '4002', CONTROL_REQUIRE_PROXY_SECRET: 'true', CONTROL_PROXY_SECRET: GATE_SECRET,
+  CONTROL_DATABASE_URL: 'postgresql://localhost:1/unused', CONTROL_AUTH_KEY: 'a5'.repeat(32),
+  CONTROL_ORIGIN: 'https://control.example.test' };
+
+void test('with the lockdown on, requests without the proxy secret are refused before routing', async (t) => {
+  const { app } = await createControlApi(gatedEnv);
+  t.after(() => app.close());
+  await app.listen(0, '127.0.0.1');
+  const base = await app.getUrl();
+  for (const [method, path] of [['GET', '/api/control/v1/staff/session'], ['POST', '/api/control/v1/staff/session/challenge'],
+    ['GET', '/api/control/v1/portal/session'], ['GET', '/api/health'], ['GET', '/api/control/v1/health/'],
+    ['GET', '/api/control/v1/HEALTH'], ['GET', '/api/control/v1/health?x=1'], ['GET', '/api/control/v1%2Fhealth']]) {
+    for (const secret of [undefined, 'f6'.repeat(32)]) {
+      const res = await fetch(new URL(path, base), { method, headers: secret ? { 'x-control-proxy-secret': secret } : {},
+        ...(method === 'POST' ? { body: '{"email":"synthetic"}' } : {}) });
+      assert.equal(res.status, 404, `${method} ${path}`);
+      assert.equal(await res.text(), '{"statusCode":404,"message":"Not Found"}');
+    }
+  }
+  const health = await fetch(new URL('/api/control/v1/health', base));
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { status: 'ok' });
+});
+
+void test('with the lockdown on, the right proxy secret reaches the staff routes', async (t) => {
+  const { app } = await createControlApi(gatedEnv);
+  t.after(() => app.close());
+  await app.listen(0, '127.0.0.1');
+  const res = await fetch(new URL('/api/control/v1/staff/session', await app.getUrl()),
+    { headers: { 'x-control-proxy-secret': GATE_SECRET } });
+  assert.notEqual(res.status, 404);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+});
+
+void test('with the lockdown off (default), requests without a secret are routed as before', async (t) => {
+  const { app } = await createControlApi({ ...gatedEnv, CONTROL_REQUIRE_PROXY_SECRET: undefined });
+  t.after(() => app.close());
+  await app.listen(0, '127.0.0.1');
+  const res = await fetch(new URL('/api/control/v1/staff/session', await app.getUrl()));
+  assert.notEqual(res.status, 404);
+});
+
+void test('the lockdown refuses to start with a bad flag or without a valid secret', async () => {
+  for (const env of [{ CONTROL_REQUIRE_PROXY_SECRET: 'yes' }, { CONTROL_REQUIRE_PROXY_SECRET: 'true' },
+    { CONTROL_REQUIRE_PROXY_SECRET: 'true', CONTROL_PROXY_SECRET: 'do-not-echo-short' }]) {
+    await assert.rejects(createControlApi({ CONTROL_API_PORT: '4002', ...env }), (error: Error) =>
+      /CONTROL_(REQUIRE_)?PROXY_SECRET/.test(error.message) && !error.message.includes('do-not-echo-short'));
+  }
+});
