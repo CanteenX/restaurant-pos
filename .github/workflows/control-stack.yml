@@ -144,12 +144,12 @@ jobs:
             echo "::error::published ports differ. expected [$expected] got [$published]"
             exit 1
           fi
-          pg="$(docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
-            --env-file "$CONTROL_ENV_FILE" port postgres 5432 2>/dev/null || true)"
-          if [ -n "$pg" ]; then
-            echo "::error::postgres is published at $pg"
-            exit 1
-          fi
+          pg_ports="$(docker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
+            --filter "label=com.docker.compose.service=postgres" --format '{{.Ports}}')"
+          case "$pg_ports" in
+            *'->'*) echo "::error::postgres is published: $pg_ports"; exit 1 ;;
+          esac
+          echo "postgres ports: $pg_ports (not published)"
 
       - name: Provision a throwaway owner once, refuse the repeat
         run: |
