@@ -31,6 +31,7 @@ const SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  transpilePackages: ["@nventra/ui"],
   images: {
     // The backend's upload folder (proxied through /api) plus the app's own
     // static images. Deliberately not "/**": that would let the optimizer fetch
