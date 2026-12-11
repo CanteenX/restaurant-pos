@@ -236,7 +236,7 @@ export function OverdueInvoices(props: QueueProps) {
     {failed && <LoadError what="overdue invoices" />}
     {page?.items.length === 0 && <EmptyState title="No overdue invoices." description="Every recorded invoice is paid or not yet due." />}
     {!!page?.items.length && <ul className={plainList}>{page.items.map((invoice) => <li key={invoice.id} className={rowCard}>
-      <Button variant="link" className="h-auto min-w-0 justify-start p-0 font-semibold" onClick={() => props.openBusiness(invoice.businessId)}>{invoice.reference}</Button>
+      <Button variant="link" className="h-auto min-w-0 max-w-full justify-start p-0 text-left font-semibold whitespace-normal wrap-anywhere" onClick={() => props.openBusiness(invoice.businessId)}>{invoice.reference}</Button>
       <span className="flex items-center gap-3 text-sm text-muted-foreground">
         <span className="tabular-nums">{invoice.dueOn}</span>
         <span className="font-medium text-destructive tabular-nums">{formatInr(invoice.balancePaise)}</span>

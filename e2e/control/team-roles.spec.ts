@@ -73,7 +73,7 @@ test('Admin creates a role, invites and enrolls a member, then edits their live 
     await enroll(colleague);
     await expect(colleague.getByRole('heading', { name: 'Helpdesk', exact: true })).toBeVisible();
     await expect(colleague.getByRole('navigation', { name: 'Staff workspace' })).toHaveCount(0);
-    await expect(colleague.getByRole('region', { name: 'Ticket queue' }).getByRole('list').getByRole('button').first()).toBeVisible();
+    await expect(colleague.getByRole('region', { name: 'Ticket queue' }).getByRole('table').getByRole('button').first()).toBeVisible();
     await captureStaffScreen(colleague, '07-helpdesk');
     const current = await colleague.request.get(prefix + 'session');
     expect((await current.json()).grants).toEqual(['cc.ticket.read']);

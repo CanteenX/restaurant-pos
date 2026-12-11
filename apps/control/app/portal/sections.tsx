@@ -136,7 +136,7 @@ export function Invoices({ onError }: { onError: Failure }) {
   return <SectionCard ref={region} tabIndex={-1} title="Invoices" aria-label="Invoices" className={focusRing} contentClassName="space-y-4">
     {!data && !failed && <p className="text-sm text-muted-foreground">Loading invoices…</p>}
     {data?.items.length === 0 && <EmptyState title="No invoices." />}
-    {!!data?.items.length && <TableRegion label="Invoices table" className="[&_[data-slot=table-container]]:overflow-visible"><Table className="min-w-max">
+    {!!data?.items.length && <TableRegion label="Invoices table"><Table className="min-w-[32rem]">
       <TableHeader><TableRow><TableHead scope="col">Reference</TableHead><TableHead scope="col">Due date</TableHead><TableHead scope="col">Invoice amount</TableHead>
         <TableHead scope="col">Balance</TableHead><TableHead scope="col">Payments</TableHead></TableRow></TableHeader>
       <TableBody>{data.items.map((row) => <TableRow key={row.id}>
@@ -290,7 +290,7 @@ export function PortalTickets({ onError }: { onError: Failure }) {
           <FormField label="Subject"><Input className="border-muted-foreground focus-visible:ring-ring" name="subject" required maxLength={160} /></FormField>
           <FormField label="Message"><Textarea className="border-muted-foreground focus-visible:ring-ring" name="text" required maxLength={4000} rows={4} /></FormField>
           <div>
-            <Button type="submit" aria-busy={busy}>
+            <Button type="submit">
               {busy && <Loader2Icon aria-hidden="true" className="motion-safe:animate-spin" />}Raise ticket
             </Button>
           </div>

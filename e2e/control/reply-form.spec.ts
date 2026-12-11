@@ -19,6 +19,7 @@ async function openFixtureTicket(page: Page, email: string) {
 test('confirms an unverified target and reuses a queued reply key after a lost response', async ({ page }) => {
   const submissions: { text: string; requestKey: string; acknowledgeUnverified?: true }[] = [];
   let deliveryState = '';
+  let failRefresh = false;
   await page.route('**/api/control/v1/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -32,6 +33,7 @@ test('confirms an unverified target and reuses a queued reply key after a lost r
       return;
     }
     if (request.method() === 'GET' && /\/tickets\/[^/]+$/.test(url.pathname)) {
+      if (failRefresh) { await route.fulfill({ status: 502 }); return; }
       const result = await route.fetch({ headers });
       const ticket = await result.json();
       const outgoing = deliveryState ? [{ id: 'outgoing-browser-fixture',
@@ -70,6 +72,14 @@ test('confirms an unverified target and reuses a queued reply key after a lost r
   deliveryState = 'sent';
   await page.getByRole('button', { name: 'Refresh conversation' }).click();
   await expect(reply.getByText('Sent', { exact: true })).toBeVisible();
+  await expect(page.getByText('Could not complete the reply.', { exact: true })).toHaveCount(0);
+  await draft.fill('The replacement is on its way.');
+  await page.getByRole('checkbox', { name: /unverified recipient/i }).check();
+  failRefresh = true;
+  await queue.click();
+  await expect(page.getByText('Reply accepted, but the conversation could not refresh.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Could not complete the reply.', { exact: true })).toHaveCount(0);
+  expect(submissions).toHaveLength(3);
 });
 
 for (const action of ['pagination', 'refresh', 'reply', 'queue'] as const) {
@@ -132,12 +142,12 @@ for (const action of ['pagination', 'refresh', 'reply', 'queue'] as const) {
       await expect(page.getByText(address, { exact: true })).toHaveCount(0);
     }
     if (action === 'reply') {
-      await expect(page.getByText('Could not complete the reply.', { exact: true })).toHaveCount(0, { timeout: 500 });
       await expect(page.getByRole('button', { name: /Printer support/ })).toBeVisible();
       await page.getByRole('button', { name: 'Retry ticket' }).click();
       await expect(threadText).toBeVisible();
       await expect(page.getByText(address, { exact: true })).toHaveCount(0);
       await expect(page.getByLabel('Email reply', { exact: true })).toHaveCount(0);
+      await expect(page.getByText(/Could not complete the reply|Reply accepted, but the conversation could not refresh/)).toHaveCount(0);
     }
   });
 }

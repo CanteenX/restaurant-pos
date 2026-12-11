@@ -93,15 +93,14 @@ export function OutletPlans({ outletId, verifiedAt, allowManage, onError, onSave
   </div>;
   const changeLabel = operation === 'assign' ? 'Assign service plan' : 'Renew service plan';
   return <>
-    {ending && Date.parse(ending) > clock && <Notice className={sectionSpacing}>
+    {ending && Date.parse(ending) > clock && <aside aria-label="Upcoming renewal" className={sectionSpacing}><Notice>
       <h3 className="m-0 mb-1 text-sm font-semibold">Upcoming renewal</h3>
       <p className="m-0 text-sm">Term ends <time dateTime={ending} className="font-medium">{dateLabel(ending)} UTC</time>.</p>
-    </Notice>}
+    </Notice></aside>}
     {allowManage && (clock - Date.parse(verifiedAt) <= 600_000 ?
-      <SectionCard className={sectionSpacing} title={changeLabel} headingLevel={3} aria-label={changeLabel}
+      <SectionCard className={sectionSpacing} title={changeLabel} headingLevel={3}
         description={operation === 'assign' ? 'Choose a plan and the dates its service term runs.' : 'Extend this outlet with a new service term.'}>
         <form key={latest?.id ?? 'initial'} onSubmit={save}><fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0">
-          <legend className="sr-only">{changeLabel}</legend>
           <FormField label="Plan"><NativeSelect name="plan" required defaultValue={latest?.planCode ? latest.planCode + ':' + latest.planVersion : ''}>
             <option value="" disabled>Choose a plan</option>
             {catalog.map((plan) => <option key={plan.code + ':' + plan.version} value={plan.code + ':' + plan.version}>{plan.label} · v{plan.version}</option>)}
