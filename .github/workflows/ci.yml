@@ -133,6 +133,17 @@ jobs:
         working-directory: apps/backend
         run: pnpm exec prisma migrate deploy && pnpm test:e2e
 
+      # Checkout/bill concurrency fences (#391): opt-in suites that need the
+      # seeded demo branch and must run alone (in band, no other app's cron
+      # on the database), so they are a separate step after the main run.
+      - name: Backend order-flow and lock race e2e (only when backend changed)
+        if: steps.changes.outputs.backend == 'true'
+        working-directory: apps/backend
+        env:
+          ORDER_FLOW_E2E: "1"
+          CHECKOUT_RACE_E2E: "1"
+        run: pnpm exec ts-node prisma/seed.ts && pnpm test:e2e --runInBand order-flow order-lock-race
+
       - name: Control Playwright (only when Control changed)
         if: steps.changes.outputs.control == 'true' || github.event_name == 'workflow_dispatch'
         env:

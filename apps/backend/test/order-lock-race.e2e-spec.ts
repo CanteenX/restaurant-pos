@@ -137,7 +137,7 @@ run('Order lock writer races (e2e)', () => {
         },
       })
     ).id;
-  });
+  }, 60_000);
 
   afterAll(async () => {
     await app?.close();

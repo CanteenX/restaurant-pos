@@ -313,7 +313,9 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
       ).body.id as string;
     menuItemId = await mk('Paneer', 100, 18);
     item2Id = await mk('Naan', 50, 0);
-  });
+    // App bootstrap (permission sync) slows down on a database that other
+    // e2e suites have already filled, as in CI's lock-race step.
+  }, 60_000);
 
   afterAll(async () => {
     jest.restoreAllMocks();
