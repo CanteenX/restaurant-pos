@@ -31,12 +31,14 @@ export default function ControlCenter() {
   const [invitation, setInvitation] = useState<string>();
   // Email typed at sign-in; only labels the authenticator entry in the enrolment QR code.
   const [account, setAccount] = useState('');
+  const [proofOpen, setProofOpen] = useState(false);
   const available = visibleSections(session?.grants ?? []);
   const active = available.find(([name]) => name === workspace)?.[0] ?? available[0]?.[0];
 
   const billingAttempts = useRef(new Map<string, string>());
   const expire = useCallback(() => {
     billingAttempts.current.clear();
+    setAccount('');
     setSession(null);
   }, []);
 
@@ -59,6 +61,11 @@ export default function ControlCenter() {
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
+    // Never send an enrollment proof the user cannot see: reveal it instead.
+    if (!challenge && !invitation && values.get('proof') && !proofOpen) {
+      setProofOpen(true);
+      return;
+    }
     setError('');
     setBusy(true);
     try {
@@ -82,6 +89,7 @@ export default function ControlCenter() {
         { challenge: challenge.challenge, code: values.get('code') },
       );
       setChallenge(undefined);
+      setAccount('');
       setCodes(result.recoveryCodes);
       setSession(await call<Session>('staff/session'));
     } catch {
@@ -148,7 +156,7 @@ export default function ControlCenter() {
         {challenge ? <>
           {challenge.enrollmentSecret && <EnrolmentKey secret={challenge.enrollmentSecret} account={account} />}
           <FactorFields enrolling={Boolean(challenge.enrollmentSecret)} />
-        </> : <CredentialFields invitation={Boolean(invitation)} />}
+        </> : <CredentialFields invitation={Boolean(invitation)} proofOpen={proofOpen} onProofOpenChange={setProofOpen} />}
         <div className="grid gap-2">
           <Button type="submit" size="lg" className="w-full">
             {busy && <Loader2Icon aria-hidden="true" className="animate-spin" />}{challenge ? 'Verify' : 'Continue'}

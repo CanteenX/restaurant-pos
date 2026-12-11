@@ -62,3 +62,17 @@ test('recovery codes are listed and dismissed with Done', () => {
   assert.match(html, /<code[^>]*>BBBB-2222<\/code>/);
   assert.match(html, /<button[^>]*>.*Done<\/button>/);
 });
+
+test('first-time setup is controlled by its parent and opens with the panel visible', () => {
+  const { FirstTimeSetup } = require('./staff-sign-in.tsx');
+  const html = render(h(FirstTimeSetup, { open: true, onOpenChange() {} }));
+  assert.match(html, /aria-expanded="true"/);
+  const panel = html.match(/aria-controls="([^"]+)"/)[1];
+  assert.doesNotMatch(html, new RegExp(`<div[^>]*id="${panel}"[^>]*hidden`));
+});
+
+test('the proof field is watched for browser autofill', () => {
+  const { FirstTimeSetup } = require('./staff-sign-in.tsx');
+  const html = render(h(FirstTimeSetup, { open: false, onOpenChange() {} }));
+  assert.match(html, /<input[^>]*name="proof"[^>]*data-autofill-watch|<input[^>]*data-autofill-watch[^>]*name="proof"/);
+});

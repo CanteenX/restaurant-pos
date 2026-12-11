@@ -97,3 +97,12 @@ test('ConfirmDialog closed renders nothing into the page', () => {
   assert.equal(html, '');
   // Open state, focus return, Escape and busy are covered in the browser by e2e/control/ui-components.spec.ts.
 });
+
+test('SimpleShell keeps its notice slot as the first child of main in both layouts', () => {
+  const { SimpleShell } = require('./simple-shell.tsx');
+  for (const centered of [true, false]) {
+    const html = render(h(SimpleShell, { product: 'Customer portal', centered, notice: h('span', { id: 'notice' }) }, 'Body'));
+    assert.match(html, /<main[^>]*><div[^>]*><span id="notice"><\/span><\/div>/, String(centered));
+    assert.equal((html.match(/<main/g) ?? []).length, 1);
+  }
+});
