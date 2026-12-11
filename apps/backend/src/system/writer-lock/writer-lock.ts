@@ -143,10 +143,12 @@ export class WriterLock {
     this.currentState = 'acquiring';
     const deadline = this.now() + this.opts.timeoutMs;
     let delay = INITIAL_BACKOFF_MS;
+    let last: Exclude<Attempt, { kind: 'acquired' }> | null = null;
     for (;;) {
       const attempt = await this.tryOnce();
       if (!this.isAcquiring()) break; // released meanwhile
       if (attempt.kind === 'acquired') return this.startHolding();
+      last = attempt;
       this.opts.logger.warn(describeAttempt(attempt));
       const remaining = deadline - this.now();
       if (remaining <= 0) break;
@@ -161,7 +163,9 @@ export class WriterLock {
       cancelled
         ? 'single-writer lock acquisition was cancelled by shutdown'
         : `could not take the single-writer database lock within ${this.opts.timeoutMs} ms: ` +
-            'another backend is using this database',
+            (last?.kind === 'error'
+              ? `database unreachable (${last.message})`
+              : 'another backend is using this database'),
     );
   }
 

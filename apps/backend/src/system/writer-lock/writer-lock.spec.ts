@@ -185,6 +185,24 @@ describe('WriterLock.acquire', () => {
     expect(conn.ended).toBe(true);
   });
 
+  it('names another backend when the lock stayed busy until the timeout', async () => {
+    const conn = new FakeConnection(sessionResponder([]).respond);
+    const { lock } = build([conn], { timeoutMs: 3_000 });
+
+    await expect(lock.acquire()).rejects.toThrow(/another backend/);
+  });
+
+  it('says the database is unreachable when every attempt failed to connect', async () => {
+    const down = new FakeConnection(sessionResponder([]).respond);
+    down.connectError = new Error('ECONNREFUSED');
+    const { lock } = build([down], { timeoutMs: 3_000 });
+
+    const failure = lock.acquire();
+    await expect(failure).rejects.toBeInstanceOf(WriterLockUnavailableError);
+    await expect(failure).rejects.toThrow(/database unreachable.*ECONNREFUSED/);
+    await expect(failure).rejects.not.toThrow(/another backend/);
+  });
+
   it('tries exactly once when the timeout is zero', async () => {
     const { respond, state } = sessionResponder([]);
     const conn = new FakeConnection(respond);
