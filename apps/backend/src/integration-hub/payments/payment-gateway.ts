@@ -100,6 +100,11 @@ export interface PaymentGateway {
     ctx: ProviderContext,
     input: CreatePaymentInput,
   ): Promise<CreatedPayment>;
+  recoverPayment?(
+    ctx: ProviderContext,
+    externalId: string,
+    expected: Pick<CreatePaymentInput, 'attemptId' | 'idempotencyKey' | 'amountMinor'>,
+  ): Promise<PaymentStatusResult>;
   fetchStatus(
     ctx: ProviderContext,
     externalId: string,

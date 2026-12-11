@@ -247,6 +247,33 @@ describe('RazorpayGateway.fetchStatus', () => {
     });
   });
 
+  it('recovers a QR only when the provider confirms its original attempt and amount', async () => {
+    const gw = new RazorpayGateway({
+      http: fakeHttp(json(200, qr({
+        notes: { attempt_id: 'attempt-1', idempotency_key: 'request-1' },
+        status: 'closed',
+        payments_amount_received: 25_050,
+      }))).client,
+    });
+    const ref = { attemptId: 'attempt-1', idempotencyKey: 'request-1', amountMinor: 25_050 };
+    await expect(gw.recoverPayment(ctx, 'qr_HMsVL8HOpbMcjU', ref)).resolves.toEqual({
+      externalId: 'qr_HMsVL8HOpbMcjU',
+      status: 'SUCCEEDED',
+      amountMinor: 25_050,
+    });
+  });
+
+  it.each([
+    { attempt_id: 'another-attempt', idempotency_key: 'request-1' },
+    { attempt_id: 'attempt-1', idempotency_key: 'another-request' },
+    {},
+  ])('rejects a QR with unrelated or missing provider notes', async (notes) => {
+    const gw = new RazorpayGateway({ http: fakeHttp(json(200, qr({ notes }))).client });
+    await expect(gw.recoverPayment(ctx, 'qr_HMsVL8HOpbMcjU', {
+      attemptId: 'attempt-1', idempotencyKey: 'request-1', amountMinor: 25_050,
+    })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
   it('is SUCCEEDED with the amount actually received once paid', async () => {
     const gw = new RazorpayGateway({
       http: fakeHttp(

@@ -413,6 +413,73 @@ export class PaymentGatewayService {
     return this.view(await this.applyReport(attempt, report));
   }
 
+  async reconcileCreate(
+    user: { id: string; restaurantId: string },
+    branchId: string,
+    id: string,
+    externalId: string,
+  ) {
+    const attempt = await this.prisma.gatewayPayment.findFirst({
+      where: { id, branchId, restaurantId: user.restaurantId },
+    });
+    if (!attempt) throw new NotFoundException('Payment attempt not found');
+    if (attempt.externalId === externalId) return this.refresh(user.restaurantId, id);
+    if (attempt.externalId || attempt.status !== 'CREATED' || attempt.paymentId) {
+      throw new ConflictException('Payment attempt is no longer awaiting reconciliation');
+    }
+    const gateway = this.gateway(attempt.provider);
+    const ctx = await this.context(user.restaurantId, attempt.provider);
+    if (!ctx || !gateway.recoverPayment) {
+      throw new BadRequestException('Payment recovery is unavailable for this gateway');
+    }
+    const amountMinor = toMinorUnits(attempt.amount);
+    let report: PaymentStatusResult;
+    try {
+      report = await gateway.recoverPayment(ctx, externalId, {
+        attemptId: attempt.id,
+        idempotencyKey: attempt.idempotencyKey,
+        amountMinor,
+      });
+    } catch (error) {
+      if (mapGatewayError(error).code === 'NOT_FOUND') {
+        throw new NotFoundException('No matching provider payment');
+      }
+      throw new BadRequestException('Could not verify the payment at the provider');
+    }
+    if (
+      report.externalId !== externalId ||
+      report.amountMinor !== amountMinor ||
+      (report.status !== 'SUCCEEDED' && report.status !== 'EXPIRED')
+    ) {
+      throw new ConflictException('Provider must confirm the exact payment or an unpaid closed QR');
+    }
+
+    const linked = await this.prisma.$transaction(async (tx) => {
+      await lockOrders(tx, branchId, attempt.orderId);
+      const updated = await tx.gatewayPayment.updateMany({
+        where: { id, status: 'CREATED', externalId: null, paymentId: null },
+        data: { externalId, status: report.status, failureCode: null, failureMessage: null },
+      });
+      const current = await tx.gatewayPayment.findUniqueOrThrow({ where: { id } });
+      if (current.externalId !== externalId) {
+        throw new ConflictException('Payment attempt changed during reconciliation');
+      }
+      if (updated.count) {
+        await tx.auditLog.create({
+          data: {
+            userId: user.id,
+            action: 'payment.gateway_create_reconciled',
+            entity: 'Order',
+            entityId: attempt.orderId,
+            metadata: { attemptId: id, externalId, providerStatus: report.status },
+          },
+        });
+      }
+      return current;
+    });
+    return this.view(await this.applyReport(linked, report));
+  }
+
   /** Public webhook: any failure to verify is a plain 401. */
   async receiveWebhook(
     restaurantId: string,
