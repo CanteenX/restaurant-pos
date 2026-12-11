@@ -16,6 +16,7 @@ import { AppModule } from './../src/app.module';
 import { OrdersService } from './../src/modules/orders/orders.service';
 import { PrismaService } from './../src/prisma/prisma.service';
 import { RealtimeGateway } from './../src/realtime/realtime.gateway';
+import { listenOnLoopback } from './loopback-server';
 
 const run = process.env.ORDER_FLOW_E2E ? describe : describe.skip;
 const BRANCH = 'demo-branch';
@@ -238,6 +239,7 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     orders = app.get(OrdersService);
 

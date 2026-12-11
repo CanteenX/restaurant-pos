@@ -20,6 +20,7 @@ import {
 import { getProvider } from './../src/integration-hub/providers/registry';
 import { PermissionsSyncService } from './../src/permissions/permissions-sync.service';
 import { PrismaService } from './../src/prisma/prisma.service';
+import { listenOnLoopback } from './loopback-server';
 
 const tag = randomUUID().slice(0, 6);
 const PASSWORD = 'Password123!';
@@ -121,6 +122,7 @@ describe('Payment gateway (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
 
     const a = await registerRestaurant('a');

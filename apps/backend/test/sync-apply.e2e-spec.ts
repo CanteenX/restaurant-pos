@@ -18,6 +18,7 @@ import { SyncChange } from './../src/sync/outbox';
 import { SyncPeersService } from './../src/sync/peers.service';
 import { SyncService } from './../src/sync/sync.service';
 import { lockSyncState } from './sync-e2e-lock';
+import { listenOnLoopback } from './loopback-server';
 
 const tag = randomUUID().slice(0, 6);
 const BOOT = `bootstrap-${tag}-0123456789`;
@@ -127,6 +128,7 @@ describe('Sync apply at HQ (e2e)', () => {
     app = mod.createNestApplication();
     app.setGlobalPrefix('api');
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     sync = app.get(SyncService);
     schema = await sync.schemaVersion();

@@ -18,6 +18,7 @@ import {
   startRazorpayMock,
   type RazorpayMock,
 } from './razorpay-mock-server';
+import { listenOnLoopback } from './loopback-server';
 
 const tag = randomUUID().slice(0, 6);
 const PASSWORD = 'Password123!';
@@ -91,6 +92,7 @@ describe('Razorpay UPI QR (e2e, mock server)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
 
     const email = `rzp-${tag}@example.com`;
