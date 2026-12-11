@@ -504,7 +504,8 @@ chat, tickets or the repo.
   `control_portal` in `control_portal_runtime`, `control_operator` in
   `control_staff_operator`, `control_mail` in `control_mail_worker`) and, for the
   admin, only the `ADMIN` option on the roles it created: **no** `INHERIT` or
-  `SET` membership of `control_owner`. Anything else: stop and report it.
+  `SET` membership of `control_owner`. Then run the same command with `-c '\du'`:
+  **no** role may show `Superuser`. Anything else: stop and report it.
 - [ ] `https://<service>.onrender.com/api/control/v1/health` returns 200.
 - [ ] The owner signed in, enrolled 2FA and saved the recovery codes.
 - [ ] **HARD GATE: client address.** Render does not document its forwarding
@@ -516,14 +517,20 @@ chat, tickets or the repo.
   For staff and portal sign-in it makes 25 failed attempts, each with a
   **different non-existent** `.test` email (so the per-account limit of 8 never
   trips) and a **different forged** `X-Forwarded-For`. The per-address limit is
-  24 per 10 minutes, so a safe edge returns **429 by attempt 25**. It prints
-  only status codes and a verdict per sign-in, and exits 0 only when both are
-  `safe`. `spoofable` (exit 1, all 401) means Render passes the client's hop
-  through: **do not go live**; report it. `inconclusive` (exit 2) means a
-  404/403/5xx or network error: fix that and run it again. Running it locks
-  your own address out of sign-in for 10 minutes.
-- [ ] Then confirm a real account can still sign in **from another network**
-  (the check above must not have affected other addresses).
+  24 per 10 minutes, so a safe edge returns **429 by attempt 25**. Only the
+  app's own limiter answer counts: a 429 whose body is exactly
+  `Too many attempts`. A 429 from anything else (for example Render's edge)
+  proves nothing and gives `inconclusive`. It prints only status codes and a
+  verdict per sign-in, and exits 0 only when both are `safe`. `spoofable`
+  (exit 1, all 401) means Render passes the client's hop through: **do not go
+  live**; report it. `inconclusive` (exit 2) means a 404/403/5xx, a network
+  error or a 429 that is not the app's: fix that and run it again. Running it
+  locks your own address out of sign-in for 10 minutes.
+- [ ] Then, **within 10 minutes of the check above** (while its lockout is
+  still active; the limit window is 10 minutes), confirm a real account can
+  still sign in **from another network**, for example a phone on mobile data
+  with Wi-Fi off. Success shows the lockout hit only your address. After 10
+  minutes this proves nothing: run the check again first.
 - [ ] `CONTROL_HEALTH_URL` is set and the keep-alive run shows `status=200`.
 
 ### Client address and the proxy secret
@@ -545,7 +552,12 @@ for the client with the shared secret, as on Vercel:
   can: `render` needs `RENDER=true` (Render sets it on every service),
   `vercel` needs `VERCEL`. Anywhere else (for example a self-hosted
   `next start`, which passes any client-written header through) it is ignored,
-  so a client-chosen header is never trusted:
+  so a client-chosen header is never trusted.
+  **Never set `RENDER` or `VERCEL` yourself on a self-hosted install** (compose,
+  `next start`, any other host). They are the platform markers: with
+  `CONTROL_EDGE` set (for example copied from a blueprint) either one switches
+  on that platform's edge, and the web then trusts a header any client can
+  write, so one person can dodge the sign-in limit or lock others out.
   - `render`: only the **right-most** `X-Forwarded-For` hop, the one added by
     the proxy in front of the web. Render's documentation does not describe its
     forwarding headers (checked: render.com/docs/web-services says its load
