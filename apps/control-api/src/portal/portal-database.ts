@@ -1,5 +1,14 @@
 import { PrismaClient } from '../../node_modules/.prisma/control-client/index.js';
 
+/** The only routines the portal login may execute; keep in step with operator/portal-runtime-grants.sql. */
+const PORTAL_ROUTINES = [
+  'control.portal_activate(text,text,text)', 'control.portal_login_verifier(text)',
+  'control.portal_open_session(uuid,text,text)', 'control.portal_lock_session(text)', 'control.portal_logout(text)',
+  'control.portal_business_snapshot()', 'control.portal_owns_ticket(uuid)',
+  'control.portal_open_ticket(uuid,uuid,text,text)', 'control.portal_record_ticket_rejection(uuid,text)',
+];
+const REJECTION_RECORDER = 'control.portal_record_ticket_rejection(uuid,text)';
+
 export async function openPortalDatabase(url: string) {
   let db: PrismaClient | undefined;
   try {
@@ -27,17 +36,25 @@ export async function openPortalDatabase(url: string) {
         AND NOT EXISTS (SELECT FROM pg_catalog.pg_proc f
           WHERE f.pronamespace = pg_catalog.to_regnamespace('control')
             AND f.prorettype <> 'pg_catalog.trigger'::pg_catalog.regtype
-            AND f.proname NOT IN ('portal_activate', 'portal_login_verifier', 'portal_open_session', 'portal_lock_session',
-              'portal_logout', 'portal_business_snapshot', 'portal_owns_ticket', 'portal_open_ticket',
-              'portal_record_ticket_rejection')
+            AND NOT EXISTS (SELECT FROM unnest(${PORTAL_ROUTINES}::text[]) AS allowed(signature)
+              WHERE pg_catalog.to_regprocedure(allowed.signature)::pg_catalog.oid = f.oid)
             AND pg_catalog.has_function_privilege(r.oid, f.oid, 'EXECUTE'))
         AND pg_catalog.has_schema_privilege(r.oid, pg_catalog.to_regnamespace('control'), 'USAGE')
         AND NOT pg_catalog.has_schema_privilege(r.oid, pg_catalog.to_regnamespace('control'), 'CREATE') AS dedicated
       FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_database d ON d.datname = pg_catalog.current_database()
       JOIN pg_catalog.pg_stat_activity a ON a.pid = pg_catalog.pg_backend_pid() AND a.usesysid = r.oid
       WHERE r.rolname = session_user`;
-    if (login?.dedicated === true) return db;
-  } catch { /* Keep driver diagnostics out of startup output. */ }
+    if (login?.dedicated === true) {
+      const [recorder] = await db.$queryRaw<{ allowed: boolean }[]>`
+        SELECT COALESCE(pg_catalog.has_function_privilege(current_user, pg_catalog.to_regprocedure(${REJECTION_RECORDER}), 'EXECUTE'), false) AS allowed`;
+      if (recorder?.allowed === true) return db;
+      await db.$disconnect().catch(() => undefined);
+      throw new Error('Control portal login cannot execute the ticket rejection recorder; re-apply operator/portal-runtime-grants.sql');
+    }
+  } catch (error) {
+    // Keep driver diagnostics out of startup output; only the fixed grant message above is forwarded.
+    if (error instanceof Error && error.message.startsWith('Control portal login cannot execute')) throw error;
+  }
   await db?.$disconnect().catch(() => undefined);
   throw new Error('Invalid Control portal database identity');
 }

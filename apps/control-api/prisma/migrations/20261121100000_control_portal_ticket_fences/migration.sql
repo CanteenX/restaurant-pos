@@ -54,8 +54,9 @@ BEGIN
 END $$;
 
 -- 2. Outlet scope of a portal ticket is immutable in the database.
+-- Invoker rights suffice: control_runtime, the only role that can update outlet_id, may read portal_ticket(ticket_id).
 CREATE FUNCTION control.guard_portal_ticket_outlet() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
   IF TG_TABLE_NAME='ticket' THEN
     IF EXISTS (SELECT FROM control.portal_ticket WHERE ticket_id=OLD.id) THEN
@@ -67,9 +68,9 @@ BEGIN
   RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION control.guard_portal_ticket_outlet() FROM PUBLIC;
-CREATE TRIGGER ticket_portal_outlet_immutable BEFORE UPDATE OF outlet_id ON control.ticket
+CREATE TRIGGER ticket_portal_outlet_immutable BEFORE UPDATE ON control.ticket
   FOR EACH ROW WHEN (OLD.outlet_id IS DISTINCT FROM NEW.outlet_id) EXECUTE FUNCTION control.guard_portal_ticket_outlet();
-CREATE TRIGGER portal_ticket_outlet_immutable BEFORE UPDATE OF request_outlet_id ON control.portal_ticket
+CREATE TRIGGER portal_ticket_outlet_immutable BEFORE UPDATE ON control.portal_ticket
   FOR EACH ROW WHEN (OLD.request_outlet_id IS DISTINCT FROM NEW.request_outlet_id) EXECUTE FUNCTION control.guard_portal_ticket_outlet();
 
 -- 3. Rejected intake is recorded after the failed transaction rolls back, in its own transaction.
@@ -82,6 +83,10 @@ DECLARE
   event_action text;
   window_start bigint := floor(extract(epoch FROM clock_timestamp())*1000)::bigint - 3600000;
 BEGIN
+  -- The caps below rely on a fresh snapshot after the advisory lock, as in portal_open_ticket.
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'Portal rejection requires read committed isolation' USING ERRCODE='NV500';
+  END IF;
   IF p_request IS NULL OR p_outcome IS NULL OR p_outcome NOT IN ('denied','conflict','rate_limited') THEN
     RAISE EXCEPTION 'Invalid portal rejection' USING ERRCODE='NV400';
   END IF;
@@ -101,4 +106,11 @@ BEGIN
   RETURN control.append_audit_event_core('customer',account,tenant,event_action,'ticket',NULL,p_request,'denied',ARRAY[]::text[]);
 END $$;
 REVOKE ALL ON FUNCTION control.portal_record_ticket_rejection(uuid,text) FROM PUBLIC,control_runtime;
+-- Deploy order: when the portal group already exists, grant now so rejected requests keep their normal status.
+-- Otherwise the operator applies operator/portal-runtime-grants.sql, which carries the same grant.
+DO $$ BEGIN
+  IF to_regrole('control_portal_runtime') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION control.portal_record_ticket_rejection(uuid,text) TO control_portal_runtime;
+  END IF;
+END $$;
 COMMIT;

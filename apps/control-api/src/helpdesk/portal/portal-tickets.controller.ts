@@ -1,5 +1,5 @@
 import type { IncomingMessage } from 'node:http';
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpException, Inject, NotFoundException,
+import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpException, Inject, Logger, NotFoundException,
   Param, Post, Query, Req, ServiceUnavailableException, UseFilters } from '@nestjs/common';
 import { controlCursorPage, controlResourceId, ticketMessagePage } from '@nventra/types';
 import { portalTicketOpen, portalTicketStaffReply } from '@nventra/types/dist/control-portal-ticket';
@@ -23,9 +23,18 @@ function rejectionOutcome(error: unknown): string | undefined {
   return error instanceof HttpException ? REJECTION_OUTCOMES[error.getStatus()] : undefined;
 }
 
+function describeFailure(cause: unknown): string {
+  if (!(cause instanceof Error)) return 'unknown';
+  const meta = (cause as { meta?: { code?: unknown; message?: unknown } }).meta;
+  const dbCode = typeof meta?.code === 'string' ? ' ' + meta.code : '';
+  const dbMessage = typeof meta?.message === 'string' ? ': ' + meta.message.slice(0, 120) : '';
+  return cause.name + dbCode + dbMessage;
+}
+
 @Controller('portal/tickets')
 @UseFilters(StaffExceptionFilter)
 export class PortalTicketsController {
+  private readonly logger = new Logger(PortalTicketsController.name);
   constructor(@Inject(PortalAuth) private readonly auth: PortalAuth) {}
 
   @Get()
@@ -67,7 +76,11 @@ export class PortalTicketsController {
       if (!principal || !outcome) throw error;
       // The request transaction rolled back; keep the audit trail in a separate one and fail closed.
       await this.auth.recordTicketRejection(principal, draft.requestKey, outcome)
-        .catch(() => { throw new ServiceUnavailableException(); });
+        .catch((cause: unknown) => {
+          // Cause only (error class and database code): never the request body, key or account.
+          this.logger.error('Portal ticket rejection could not be recorded (' + describeFailure(cause) + ')');
+          throw new ServiceUnavailableException();
+        });
       throw error;
     }
   }
