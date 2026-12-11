@@ -787,7 +787,9 @@ export class OrdersService {
         include: { items: true, payments: true },
       });
       if (orders.length !== ids.length) {
-        throw new NotFoundException('Some selected transactions no longer exist');
+        throw new NotFoundException(
+          'Some selected transactions no longer exist',
+        );
       }
       const live = orders.filter(
         (o) => !['PAID', 'CANCELLED'].includes(o.status),
@@ -2088,12 +2090,21 @@ export class OrdersService {
         orderId,
         ...unsettledGatewayReservation(),
       },
-      select: { id: true, externalId: true, status: true, amount: true, settlementError: true },
+      select: {
+        id: true,
+        externalId: true,
+        status: true,
+        amount: true,
+        settlementError: true,
+      },
     });
     if (live.length === 0) return null;
     if (
       live.some(
-        (attempt) => !attempt.externalId || attempt.status === 'SUCCEEDED' || !!attempt.settlementError,
+        (attempt) =>
+          !attempt.externalId ||
+          attempt.status === 'SUCCEEDED' ||
+          !!attempt.settlementError,
       )
     ) {
       throw new ConflictException(
@@ -2150,109 +2161,111 @@ export class OrdersService {
     userId: string,
     dto: RefundDto,
   ) {
-    const { refund, orderNumber } = await this.prisma.$transaction(async (tx) => {
-      await lockOrders(tx, branchId, orderId);
-      const order = await tx.order.findFirst({
-        where: { id: orderId, branchId },
-      });
-      if (!order) throw new NotFoundException('Order not found');
-      if (order.status !== 'PAID') {
-        throw new BadRequestException('Only a paid order can be refunded');
-      }
-      // Rank: the store-credit customer right after the order, before stock.
-      if (dto.method === 'STORE_CREDIT') {
-        await lockCustomers(tx, [order.customerId]);
-      }
-
-      await tx.order.update({
-        where: { id: orderId },
-        data: { updatedAt: new Date() },
-      });
-      const refunds = await tx.refund.findMany({ where: { orderId } });
-      const alreadyRefunded = round2(
-        refunds.reduce((sum, r) => sum + Number(r.amount), 0),
-      );
-      const refundable = round2(Number(order.totalAmount) - alreadyRefunded);
-      if (dto.amount > refundable) {
-        throw new BadRequestException(
-          `Cannot refund ${dto.amount} — only ${refundable} remains refundable on this order`,
-        );
-      }
-
-      const created = await tx.refund.create({
-        data: {
-          orderId,
-          amount: dto.amount,
-          reason: dto.reason,
-          method: dto.method,
-          createdById: userId,
-        },
-      });
-
-      if (dto.method === 'STORE_CREDIT' && order.customerId) {
-        // Ledger entry + rounded set under the customer row lock (two
-        // concurrent STORE_CREDIT refunds serialise on it), so the balance
-        // always equals its ledger and sync can recompute it (#82).
-        await addWalletEntry(tx, {
-          customerId: order.customerId,
-          delta: dto.amount,
-          reason: 'REFUND_CREDIT',
-          refundId: created.id,
-          orderId,
-          idempotencyKey: `refund:${created.id}`,
+    const { refund, orderNumber } = await this.prisma.$transaction(
+      async (tx) => {
+        await lockOrders(tx, branchId, orderId);
+        const order = await tx.order.findFirst({
+          where: { id: orderId, branchId },
         });
-      }
-
-      // Money-only refunds never touch stock. Stock comes back only for the
-      // units the staff member says were physically returned, capped at what
-      // was sold minus what earlier refunds already returned, as compensating
-      // REVERSAL movements (the original consumption rows stay untouched).
-      if (dto.returnedItems?.length) {
-        const items = await tx.orderItem.findMany({
-          where: { orderId },
-          include: { stockReturns: true },
-        });
-        const byId = new Map(items.map((i) => [i.id, i]));
-        const lines: { menuItemId: string; quantity: number }[] = [];
-        for (const ret of dto.returnedItems) {
-          const item = byId.get(ret.orderItemId);
-          if (!item) {
-            throw new BadRequestException(
-              'Returned item does not belong to this order',
-            );
-          }
-          const alreadyReturned = item.stockReturns.reduce(
-            (sum, r) => sum + r.quantity,
-            0,
-          );
-          if (ret.quantity > item.quantity - alreadyReturned) {
-            throw new BadRequestException(
-              `Cannot return ${ret.quantity} x ${item.nameSnapshot} — only ${item.quantity - alreadyReturned} left to return`,
-            );
-          }
-          await tx.orderItemStockReturn.create({
-            data: {
-              orderItemId: item.id,
-              refundId: created.id,
-              quantity: ret.quantity,
-            },
-          });
-          item.stockReturns.push({ quantity: ret.quantity } as never);
-          lines.push({ menuItemId: item.menuItemId, quantity: ret.quantity });
+        if (!order) throw new NotFoundException('Order not found');
+        if (order.status !== 'PAID') {
+          throw new BadRequestException('Only a paid order can be refunded');
         }
-        await this.inventory.restoreForReturn(
-          tx,
-          branchId,
-          userId,
-          orderId,
-          lines,
+        // Rank: the store-credit customer right after the order, before stock.
+        if (dto.method === 'STORE_CREDIT') {
+          await lockCustomers(tx, [order.customerId]);
+        }
+
+        await tx.order.update({
+          where: { id: orderId },
+          data: { updatedAt: new Date() },
+        });
+        const refunds = await tx.refund.findMany({ where: { orderId } });
+        const alreadyRefunded = round2(
+          refunds.reduce((sum, r) => sum + Number(r.amount), 0),
         );
-      }
+        const refundable = round2(Number(order.totalAmount) - alreadyRefunded);
+        if (dto.amount > refundable) {
+          throw new BadRequestException(
+            `Cannot refund ${dto.amount} — only ${refundable} remains refundable on this order`,
+          );
+        }
 
-      await this.verifactu.recordRefund(tx, orderId, created.id, dto.amount);
+        const created = await tx.refund.create({
+          data: {
+            orderId,
+            amount: dto.amount,
+            reason: dto.reason,
+            method: dto.method,
+            createdById: userId,
+          },
+        });
 
-      return { refund: created, orderNumber: order.orderNumber };
-    });
+        if (dto.method === 'STORE_CREDIT' && order.customerId) {
+          // Ledger entry + rounded set under the customer row lock (two
+          // concurrent STORE_CREDIT refunds serialise on it), so the balance
+          // always equals its ledger and sync can recompute it (#82).
+          await addWalletEntry(tx, {
+            customerId: order.customerId,
+            delta: dto.amount,
+            reason: 'REFUND_CREDIT',
+            refundId: created.id,
+            orderId,
+            idempotencyKey: `refund:${created.id}`,
+          });
+        }
+
+        // Money-only refunds never touch stock. Stock comes back only for the
+        // units the staff member says were physically returned, capped at what
+        // was sold minus what earlier refunds already returned, as compensating
+        // REVERSAL movements (the original consumption rows stay untouched).
+        if (dto.returnedItems?.length) {
+          const items = await tx.orderItem.findMany({
+            where: { orderId },
+            include: { stockReturns: true },
+          });
+          const byId = new Map(items.map((i) => [i.id, i]));
+          const lines: { menuItemId: string; quantity: number }[] = [];
+          for (const ret of dto.returnedItems) {
+            const item = byId.get(ret.orderItemId);
+            if (!item) {
+              throw new BadRequestException(
+                'Returned item does not belong to this order',
+              );
+            }
+            const alreadyReturned = item.stockReturns.reduce(
+              (sum, r) => sum + r.quantity,
+              0,
+            );
+            if (ret.quantity > item.quantity - alreadyReturned) {
+              throw new BadRequestException(
+                `Cannot return ${ret.quantity} x ${item.nameSnapshot} — only ${item.quantity - alreadyReturned} left to return`,
+              );
+            }
+            await tx.orderItemStockReturn.create({
+              data: {
+                orderItemId: item.id,
+                refundId: created.id,
+                quantity: ret.quantity,
+              },
+            });
+            item.stockReturns.push({ quantity: ret.quantity } as never);
+            lines.push({ menuItemId: item.menuItemId, quantity: ret.quantity });
+          }
+          await this.inventory.restoreForReturn(
+            tx,
+            branchId,
+            userId,
+            orderId,
+            lines,
+          );
+        }
+
+        await this.verifactu.recordRefund(tx, orderId, created.id, dto.amount);
+
+        return { refund: created, orderNumber: order.orderNumber };
+      },
+    );
 
     this.realtime.emitToBranch(branchId, 'order.updated', { id: orderId });
 
