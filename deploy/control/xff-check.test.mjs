@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import http from 'node:http';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { checkXff, runChecks } from './xff-check.mjs';
+
+const SCRIPT = fileURLToPath(new URL('./xff-check.mjs', import.meta.url));
+const STAFF = '/api/control/v1/staff/session/challenge';
+const PORTAL = '/api/control/v1/portal/session';
+const PER_ADDRESS = 24;
+const PER_IDENTITY = 8;
+
+/**
+ * A mock Control API with the real limiter order: per address (24), then per
+ * identity (8), then 401. `keyOn` decides what "address" means:
+ *   'peer'  - the socket (Render appends/overwrites XFF: safe)
+ *   'xff'   - the right-most X-Forwarded-For hop as the client sent it (spoofable)
+ */
+async function mockApi(t, { keyOn, status }) {
+  const seen = { bodies: [], origins: [], counts: new Map() };
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      seen.bodies.push(body);
+      seen.origins.push(req.headers.origin);
+      if (status) { res.statusCode = status; res.end(); return; }
+      if (req.method !== 'POST' || ![STAFF, PORTAL].includes(req.url)) { res.statusCode = 404; res.end(); return; }
+      const { email } = JSON.parse(body);
+      const address = keyOn === 'peer' ? req.socket.remoteAddress : req.headers['x-forwarded-for'].split(',').at(-1).trim();
+      const bump = (key) => { const n = (seen.counts.get(key) ?? 0) + 1; seen.counts.set(key, n); return n; };
+      if (bump(req.url + ':peer:' + address) > PER_ADDRESS) { res.statusCode = 429; res.end(); return; }
+      if (bump(req.url + ':id:' + email) > PER_IDENTITY) { res.statusCode = 429; res.end(); return; }
+      res.statusCode = 401;
+      res.end();
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  return { base: `http://127.0.0.1:${server.address().port}`, seen };
+}
+
+for (const kind of ['staff', 'portal']) {
+  test(`${kind}: detects a safe edge (the shared address bucket trips at attempt 25)`, async (t) => {
+    const { base } = await mockApi(t, { keyOn: 'peer' });
+    const lines = [];
+    const result = await checkXff({ baseUrl: base, kind, log: (l) => lines.push(l) });
+    assert.equal(result.verdict, 'safe');
+    assert.deepEqual(result.statuses, [...Array(24).fill(401), 429]);
+  });
+
+  test(`${kind}: detects a spoofable edge (forged hops dodge the address limit)`, async (t) => {
+    const { base } = await mockApi(t, { keyOn: 'xff' });
+    const result = await checkXff({ baseUrl: base, kind, log: () => {} });
+    assert.equal(result.verdict, 'spoofable');
+    assert.deepEqual(result.statuses, Array(25).fill(401));
+  });
+}
+
+test('every attempt uses a different .test email and a different forged X-Forwarded-For, with the site Origin', async (t) => {
+  const { base, seen } = await mockApi(t, { keyOn: 'xff' });
+  await checkXff({ baseUrl: base, kind: 'staff', log: () => {} });
+  const emails = seen.bodies.map((b) => JSON.parse(b).email);
+  assert.equal(new Set(emails).size, 25);
+  assert.ok(emails.every((e) => /^[a-z0-9-]+@[a-z0-9-]+\.test$/.test(e)));
+  assert.deepEqual(Object.keys(JSON.parse(seen.bodies[0])).sort(), ['email', 'password']);
+  assert.equal(new Set([...seen.counts.keys()].filter((k) => k.includes(':peer:'))).size, 25);
+  assert.ok(seen.origins.every((o) => o === base));
+});
+
+test('anything but 401/429 is inconclusive, and it stops at the first unexpected status', async (t) => {
+  for (const status of [404, 403, 500]) {
+    const { base, seen } = await mockApi(t, { status });
+    const result = await checkXff({ baseUrl: base, kind: 'portal', log: () => {} });
+    assert.equal(result.verdict, 'inconclusive');
+    assert.equal(seen.bodies.length, 1);
+  }
+});
+
+test('output carries only status codes and verdicts, never emails or passwords', async (t) => {
+  const { base, seen } = await mockApi(t, { keyOn: 'peer' });
+  const lines = [];
+  await runChecks({ baseUrl: base, kinds: ['staff', 'portal'], log: (l) => lines.push(l) });
+  const secrets = seen.bodies.flatMap((b) => Object.values(JSON.parse(b)));
+  assert.ok(lines.length > 0);
+  for (const line of lines) {
+    assert.ok(secrets.every((v) => !line.includes(v)), line);
+    assert.match(line, /^(staff|portal) (attempt [0-9]+: [0-9]{3}|verdict: (safe|spoofable|inconclusive)[^@]*)$/);
+  }
+});
+
+function cli(args) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [SCRIPT, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { out += d; });
+    child.on('exit', (code) => resolve({ code, out }));
+  });
+}
+
+test('the CLI exits 0 when both sign-ins are safe, 1 when spoofable, 2 when inconclusive', async (t) => {
+  assert.equal((await cli([(await mockApi(t, { keyOn: 'peer' })).base])).code, 0);
+  assert.equal((await cli([(await mockApi(t, { keyOn: 'xff' })).base])).code, 1);
+  assert.equal((await cli([(await mockApi(t, { status: 404 })).base])).code, 2);
+});
+
+test('the CLI refuses a missing or unsafe base URL without sending anything', async () => {
+  for (const args of [[], ['ftp://x.example'], ['http://control.example.com'], ['https://x.example/path'], ['not a url']]) {
+    const { code, out } = await cli(args);
+    assert.equal(code, 2, args.join(' '));
+    assert.match(out, /usage|base URL/i);
+  }
+});

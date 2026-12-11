@@ -41,23 +41,83 @@ export const PROXY_CLIENT_HEADER = 'x-control-client-ip';
 const MIN_PROXY_SECRET_LENGTH = 32;
 
 /**
+ * Which platform edge sits in front of the web, from CONTROL_EDGE. It decides
+ * only which request header carries the real client address (see
+ * clientAddress). An edge is honoured only on its own platform, which sets a
+ * marker the client cannot: `vercel` needs VERCEL (set by Vercel), `render`
+ * needs RENDER=true (set by Render on every service). Anywhere else (a
+ * self-hosted `next start`, where any client-written header is passed through),
+ * and when unset or unknown, the web trusts no client-address header.
+ *
+ * @param {Record<string, string | undefined>} env
+ * @returns {'vercel' | 'render' | undefined}
+ */
+export function readEdge(env) {
+  if (env.CONTROL_EDGE === 'vercel' && env.VERCEL) return 'vercel';
+  if (env.CONTROL_EDGE === 'render' && env.RENDER === 'true') return 'render';
+  return undefined;
+}
+
+/**
  * The secret the web proxy presents to the API, or undefined when unset.
- * Throws if too weak, or if set anywhere but Vercel: the proxy takes the client
- * address from x-real-ip / x-forwarded-for, which only Vercel overwrites. A
- * self-hosted `next start` passes a client's own x-real-ip through, so there a
- * secret would let any caller choose its rate-limit key. Refusing to start is
- * clearer than silently ignoring it. Errors never contain the value.
+ * Always sent when set: without an honoured edge the web simply forwards no
+ * client address, so the secret never makes a client-chosen header trusted.
+ * Throws if set but too weak. Errors never contain the value.
  */
 export function readProxySecret(env) {
   const secret = env.CONTROL_PROXY_SECRET;
   if (!secret) return undefined;
-  if (!env.VERCEL) {
-    throw new Error('CONTROL_PROXY_SECRET is supported only on Vercel (VERCEL is not set); unset it for self-hosted web');
-  }
   if (secret.length < MIN_PROXY_SECRET_LENGTH || !/^[\x21-\x7e]+$/.test(secret)) {
     throw new Error('Invalid CONTROL_PROXY_SECRET (use 32+ printable characters, e.g. openssl rand -hex 32)');
   }
   return secret;
+}
+
+const MAX_DECODE_PASSES = 3;
+
+/**
+ * False for a proxied path that could step outside its prefix once decoded:
+ * a `.` or `..` segment, a backslash, or an encoded slash/backslash, checked
+ * on the raw path and after each of up to three decoding passes (so `%2e%2e`
+ * and `%252e%252e` are caught). Undecodable paths are refused too.
+ *
+ * @param {string} pathname
+ */
+export function isSafeProxyPath(pathname) {
+  let current = pathname;
+  for (let pass = 0; pass <= MAX_DECODE_PASSES; pass += 1) {
+    if (current.includes('\\') || /%2f|%5c/i.test(current)) return false;
+    if (current.split('/').some((segment) => segment === '.' || segment === '..')) return false;
+    let decoded;
+    try {
+      decoded = decodeURIComponent(current);
+    } catch {
+      return false;
+    }
+    if (decoded === current) return true;
+    current = decoded;
+  }
+  return false;
+}
+
+/**
+ * The client address the configured edge vouches for, or undefined.
+ * - vercel: x-real-ip, else the first x-forwarded-for entry. Vercel overwrites
+ *   both, so a client cannot choose them.
+ * - render: only the RIGHT-MOST x-forwarded-for hop, the one added by the
+ *   proxy in front of the web. Render does not document its forwarding
+ *   headers, so nothing a client can write further left (or in x-real-ip,
+ *   true-client-ip, cf-connecting-ip) is trusted. Verify on the first deploy.
+ * - none: undefined.
+ *
+ * @param {'vercel' | 'render' | undefined} edge
+ * @param {Headers} incoming
+ */
+function clientAddress(edge, incoming) {
+  const forwarded = incoming.get('x-forwarded-for');
+  if (edge === 'vercel') return incoming.get('x-real-ip')?.trim() || forwarded?.split(',')[0]?.trim() || undefined;
+  if (edge === 'render') return forwarded?.split(',').at(-1)?.trim() || undefined;
+  return undefined;
 }
 
 /** A copy of the request headers without any client-sent proxy secret or client address. */
@@ -71,19 +131,19 @@ export function stripProxyHeaders(incoming) {
 /**
  * Request headers for the upstream call. Always drops any client-supplied
  * proxy-secret and client-address headers (so they cannot be forged or
- * replayed), sets the client address to a single value taken from the platform
- * (x-real-ip, else the first x-forwarded-for entry; Vercel overwrites both),
- * and adds the shared secret when configured. Every value is SET, never
- * appended. The API trusts x-control-client-ip only next to the right secret;
- * Render's edge may append to x-forwarded-for, so the API does not read that.
+ * replayed), sets the client address to the single value the edge vouches
+ * for (see clientAddress), and adds the shared secret when configured. Every
+ * value is SET, never appended. The API trusts x-control-client-ip only next
+ * to the right secret.
  *
  * @param {Headers} incoming
  * @param {string | undefined} secret
+ * @param {'vercel' | 'render' | undefined} edge
  * @returns {Headers}
  */
-export function buildUpstreamHeaders(incoming, secret) {
+export function buildUpstreamHeaders(incoming, secret, edge) {
   const headers = stripProxyHeaders(incoming);
-  const client = incoming.get('x-real-ip')?.trim() || incoming.get('x-forwarded-for')?.split(',')[0]?.trim();
+  const client = clientAddress(edge, incoming);
   if (client) {
     headers.set(PROXY_CLIENT_HEADER, client);
     headers.set('x-forwarded-for', client);
@@ -91,4 +151,20 @@ export function buildUpstreamHeaders(incoming, secret) {
   }
   if (secret) headers.set(PROXY_SECRET_HEADER, secret);
   return headers;
+}
+
+/**
+ * The upstream URL for a proxied request: the upstream origin with the
+ * request's raw path and query set on it (never resolved as a relative URL, so
+ * a `//host` path cannot change the origin). GET /api/control/v1/health
+ * arrives at the API as exactly that raw URL.
+ *
+ * @param {{ pathname: string, search: string }} requestUrl
+ * @param {string} upstream validated origin from resolveApiUpstream
+ */
+export function upstreamTarget(requestUrl, upstream) {
+  const target = new URL(upstream);
+  target.pathname = requestUrl.pathname;
+  target.search = requestUrl.search;
+  return target;
 }

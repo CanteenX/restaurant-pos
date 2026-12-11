@@ -22,8 +22,9 @@ export function readRequireProxySecret(env: NodeJS.ProcessEnv): boolean {
 /**
  * Cloud lockdown. With CONTROL_REQUIRE_PROXY_SECRET on, every request that does
  * not carry the proxy secret is answered with a fixed 404 before routing, body
- * parsing or any database work, so only the web proxy can use the API and a
- * direct caller cannot tell that a secret exists. The single exception is GET
+ * parsing or any database work, so only the web proxy can use the API. The
+ * reply looks like an ordinary not-found and never names the secret (a
+ * determined caller may still infer a gate from its fixed body). The single exception is GET
  * on the exact raw liveness URL: no prefix match, no trailing slash, no case
  * folding, no query string, no encoded or dot-segment forms (those are all
  * refused, since Express would otherwise route some of them to /health).

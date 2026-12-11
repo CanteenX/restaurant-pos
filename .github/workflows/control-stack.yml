@@ -247,3 +247,122 @@ jobs:
             docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
               --env-file "$CONTROL_ENV_FILE" --profile ops --profile tls down -v --remove-orphans || true
           fi
+
+  render:
+    name: control-render
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMAGE: nventra-control-render:ci
+      NAME: control-render-ci
+      NET: control-render-ci
+      GATE_BODY: '{"statusCode":404,"message":"Not Found"}'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build the combined render stage
+        run: docker build -f deploy/control/render.Dockerfile -t "$IMAGE" .
+
+      - name: Start web + API in one container (no database; throwaway secret)
+        run: |
+          set -eu
+          umask 077
+          env_file="$RUNNER_TEMP/render.env"
+          secret="$(openssl rand -base64 32)"
+          echo "::add-mask::$secret"
+          printf 'PORT=10000\nCONTROL_EDGE=render\nCONTROL_REQUIRE_PROXY_SECRET=true\nCONTROL_PROXY_SECRET=%s\n' "$secret" > "$env_file"
+          printf '%s' "$secret" > "$RUNNER_TEMP/render.secret"
+          docker network create "$NET" >/dev/null
+          docker run -d --name "$NAME" --network "$NET" --env-file "$env_file" -p 127.0.0.1:10000:10000 "$IMAGE" >/dev/null
+
+      - name: Health returns 200 through the single public port
+        run: |
+          set -u
+          deadline=$((SECONDS + 180))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:10000/api/control/v1/health || true)"
+            [ "$status" = "200" ] && { echo "health 200"; exit 0; }
+            sleep 3
+          done
+          echo "::error::health never returned 200 (last status: ${status:-none})"
+          exit 1
+
+      - name: The API port is not reachable from outside the container
+        run: |
+          set -eu
+          probe() { # $1 port; prints the HTTP status or "refused"
+            docker run --rm --network "$NET" --entrypoint node "$IMAGE" -e \
+              "fetch('http://$NAME:$1/api/control/v1/health',{signal:AbortSignal.timeout(5000)}).then(r=>console.log(r.status),()=>console.log('refused'))"
+          }
+          web="$(probe 10000)"; api="$(probe 4002)"
+          echo "from a sibling container: web=$web api=$api"
+          [ "$web" = "200" ] || { echo "::error::web port not reachable from the network ($web)"; exit 1; }
+          [ "$api" = "refused" ] || { echo "::error::API port 4002 is reachable from outside the container ($api)"; exit 1; }
+          published="$(docker port "$NAME")"
+          [ "$published" = "10000/tcp -> 127.0.0.1:10000" ] || { echo "::error::unexpected published ports: $published"; exit 1; }
+
+      - name: The loopback API refuses requests without the secret; the web always attaches it
+        run: |
+          set -eu
+          inside() { # $1 url; prints "status body" from inside the container, no secret sent
+            docker exec "$NAME" node -e \
+              "fetch('$1').then(async r=>console.log(r.status+' '+await r.text()),()=>console.log('error'))"
+          }
+          [ "$(inside http://127.0.0.1:4002/api/control/v1/staff/session)" = "404 $GATE_BODY" ] \
+            || { echo "::error::API answered a secret-less request with something other than the gate 404"; exit 1; }
+          [ "$(inside 'http://127.0.0.1:4002/api/control/v1/health?x=1')" = "404 $GATE_BODY" ] \
+            || { echo "::error::a query string slipped past the health exemption"; exit 1; }
+          [ "$(inside http://127.0.0.1:4002/api/control/v1/health)" = '200 {"status":"ok"}' ] \
+            || { echo "::error::exact health is not exempt at the API"; exit 1; }
+          # Through the web the request carries the secret, so it reaches Nest's
+          # router (no staff config here, so Nest's own 404), never the gate body.
+          for forged in "" "x-control-proxy-secret: forged-forged-forged-forged-forged-forged"; do
+            body="$(curl -s --max-time 10 ${forged:+-H "$forged"} http://127.0.0.1:10000/api/control/v1/staff/session)"
+            [ "$body" != "$GATE_BODY" ] || { echo "::error::the web did not attach the proxy secret (forged='$forged')"; exit 1; }
+            case "$body" in *'Cannot GET'*) ;; *) echo "::error::unexpected body through the web: $body"; exit 1 ;; esac
+          done
+          [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:10000/)" = "200" ] \
+            || { echo "::error::the web UI did not answer on /"; exit 1; }
+          # Traversal never reaches the API: the proxy refuses an encoded slash
+          # (400); Next normalises dot-segments first, so those leave the
+          # /api/control/v1 prefix and get Next's own HTML 404, not a JSON reply.
+          status="$(curl -s --path-as-is -o /dev/null -w '%{http_code}' --max-time 10 'http://127.0.0.1:10000/api/control/v1%2fhealth')"
+          [ "$status" = "400" ] || { echo "::error::encoded slash through the web returned $status, expected 400"; exit 1; }
+          for path in '/api/control/v1/%2e%2e/health' '/api/control/v1/%2E%2E/%2E%2E/x' '/api/control/v1/../health'; do
+            got="$(curl -s --path-as-is -o /dev/null -w '%{http_code} %{content_type}' --max-time 10 "http://127.0.0.1:10000$path")"
+            case "$got" in
+              400\ *|404\ text/html*) ;;
+              *) echo "::error::$path through the web returned [$got], expected 400 or Next's HTML 404"; exit 1 ;;
+            esac
+          done
+
+      - name: Runs as non-root under tini, never logs the secret, and stops cleanly
+        run: |
+          set -eu
+          uid="$(docker exec "$NAME" id -u)"
+          [ "$uid" != "0" ] || { echo "::error::container runs as root"; exit 1; }
+          pid1="$(docker exec "$NAME" cat /proc/1/comm)"
+          [ "$pid1" = "tini" ] || { echo "::error::PID 1 is $pid1, expected tini"; exit 1; }
+          sup_parent="$(docker exec "$NAME" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = node ] && grep -q supervisor.mjs "$p/cmdline" 2>/dev/null && awk "/^PPid:/{print \$2}" "$p/status" && break; done')"
+          [ "$sup_parent" = "1" ] || { echo "::error::the supervisor is not a direct child of tini (ppid=$sup_parent)"; exit 1; }
+          if docker logs "$NAME" 2>&1 | grep -qF "$(cat "$RUNNER_TEMP/render.secret")"; then
+            echo "::error::the proxy secret appears in the container logs"
+            exit 1
+          fi
+          docker stop -t 20 "$NAME" >/dev/null
+          code="$(docker inspect -f '{{.State.ExitCode}}' "$NAME")"
+          [ "$code" = "0" ] || { echo "::error::supervisor exited $code on SIGTERM"; exit 1; }
+          docker logs "$NAME" 2>&1 | grep 'supervisor:' || true
+
+      - name: Dump logs on failure
+        if: failure()
+        run: docker logs "$NAME" 2>&1 | tail -n 200 || true
+
+      - name: Tear down
+        if: always()
+        run: |
+          docker rm -f "$NAME" >/dev/null 2>&1 || true
+          docker network rm "$NET" >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/render.env" "$RUNNER_TEMP/render.secret"
