@@ -1,9 +1,10 @@
 import Link from 'next/link';
+import { AuthLayout } from '@/components/auth-layout';
+import { buttonVariants } from '@/components/ui/button';
 
 export default function PortalNotFound() {
-  return <main><section className="signin">
-    <h1>Portal page not found</h1>
-    <p>Check the address or return to your customer portal.</p>
-    <Link href="/portal">Back to customer portal</Link>
-  </section></main>;
+  return <AuthLayout product="Customer portal" title="Portal page not found"
+    description="Check the address or return to your customer portal.">
+    <Link href="/portal" className={buttonVariants({ size: 'lg', className: 'w-full' })}>Back to customer portal</Link>
+  </AuthLayout>;
 }

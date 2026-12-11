@@ -1,14 +1,25 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { visibleSections } from './team-permissions';
 import { Team } from './team';
 import { Dashboard } from './dashboard';
 import { AuditLog } from './audit-log';
 import { Helpdesk } from './helpdesk';
 import { call, ApiError, type Session } from './api';
+import { Building2Icon, LifeBuoyIcon, Loader2Icon, LogOutIcon, ScrollTextIcon, ShieldCheckIcon, UserRoundIcon, UsersIcon } from 'lucide-react';
+import { AppShell, NavButton } from '@/components/app-shell';
+import { AuthLayout, AuthMessage } from '@/components/auth-layout';
+import { EmptyState } from '@/components/empty-state';
+import { Button } from '@/components/ui/button';
+import { CredentialFields, EnrolmentKey, FactorFields, RecoveryCodeList } from './staff-sign-in';
 
 type Challenge = { challenge: string; enrollmentSecret?: string; invited?: boolean };
+const PRODUCT = 'Control Center';
+const sectionIcons: Record<string, ReactNode> = {
+  'Client operations': <Building2Icon aria-hidden="true" />, Helpdesk: <LifeBuoyIcon aria-hidden="true" />,
+  'Audit log': <ScrollTextIcon aria-hidden="true" />, Team: <UsersIcon aria-hidden="true" />, Roles: <ShieldCheckIcon aria-hidden="true" />,
+};
 
 export default function ControlCenter() {
   const [session, setSession] = useState<Session | null>();
@@ -18,6 +29,8 @@ export default function ControlCenter() {
   const [error, setError] = useState('');
   const [workspace, setWorkspace] = useState('Client operations');
   const [invitation, setInvitation] = useState<string>();
+  // Email typed at sign-in; only labels the authenticator entry in the enrolment QR code.
+  const [account, setAccount] = useState('');
   const available = visibleSections(session?.grants ?? []);
   const active = available.find(([name]) => name === workspace)?.[0] ?? available[0]?.[0];
 
@@ -58,6 +71,7 @@ export default function ControlCenter() {
           return;
         }
         const proof = values.get('proof');
+        setAccount(String(values.get('email') ?? ''));
         setChallenge(await call<Challenge>('staff/session/challenge', {
           email: values.get('email'), password: values.get('password'), ...(proof ? { enrollmentProof: proof } : {}),
         }));
@@ -88,44 +102,61 @@ export default function ControlCenter() {
     }
   }
 
-  return <>
-    <header className="masthead"><div className="brand"><b aria-hidden="true">N</b><span>Nventra <small>Control Center</small></span></div>
-      {session && !codes && <button type="button" onClick={signOut}>Sign out</button>}
-    </header>
-    <main>
-      {error && <p role="alert">{error}</p>}
-      {codes ? <section className="signin">
-        <h1>Recovery codes</h1><p>Save these codes securely. Each can be used once in place of an authenticator code.</p>
-        <ul className="codes">{codes.map((code) => <li key={code}><code>{code}</code></li>)}</ul>
-        <button className="primary" onClick={() => setCodes(undefined)}>Done</button>
-      </section> : session ? <>
-        {available.length > 1 && <nav className="actions staff-workspace-nav" aria-label="Staff workspace">
-          {available.map(([name]) => <button key={name} type="button" aria-pressed={active === name}
-            onClick={() => setWorkspace(name)}>{name}</button>)}
-        </nav>}
-        {active === 'Audit log' ? <AuditLog onExpired={expire} /> : active === 'Helpdesk'
-          ? <Helpdesk session={session} onExpired={expire} /> : active === 'Team' || active === 'Roles'
-            ? <Team key={active} session={session} rolesOnly={active === 'Roles'} onExpired={expire} /> : active === 'Client operations'
-              ? <Dashboard session={session} onExpired={expire} billingAttempts={billingAttempts} /> : <p>No sections are available for your current permissions.</p>}
-      </> : session === null ?
-        <section className="signin"><h1>{challenge ? 'Two-factor verification' : invitation ? 'Accept invitation' : 'Staff sign-in'}</h1>
-          <form method="post" key={challenge ? 'factor' : 'credentials'} onSubmit={signIn}>
-            <fieldset disabled={busy}>
-              {challenge ? <>
-                {challenge.enrollmentSecret && <p>Enter this key in your authenticator app. <code data-testid="authenticator-key">{challenge.enrollmentSecret}</code></p>}
-                <label>Verification code<input name="code" autoComplete="one-time-code" maxLength={14} required /></label>
-              </> : <>
-                {invitation ? <label>Your name<input name="name" maxLength={120} autoComplete="name" /></label> : <label>Email<input name="email" type="email" autoComplete="username" required /></label>}
-                <label>Password<input name="password" type="password" minLength={invitation ? 12 : undefined} autoComplete={invitation ? 'new-password' : 'current-password'} required /></label>
-                {!invitation && <label>Enrollment proof <small>for first-time setup</small><input name="proof" type="password" autoComplete="off" /></label>}
-              </>}
-              <div className="actions">
-                <button className="primary" type="submit">{challenge ? 'Verify' : 'Continue'}</button>
-                {challenge && !challenge.invited && <button type="button" onClick={() => { setChallenge(undefined); setError(''); }}>Back</button>}
-              </div>
-            </fieldset>
-          </form>
-        </section> : <p role="status">Checking session…</p>}
-    </main>
-  </>;
+  if (codes) return <AuthLayout product={PRODUCT} title="Recovery codes" wide
+    description="Save these codes securely. Each can be used once in place of an authenticator code.">
+    {error && <AuthMessage>{error}</AuthMessage>}
+    <RecoveryCodeList codes={codes} onDone={() => setCodes(undefined)} />
+  </AuthLayout>;
+
+  if (session) return <AppShell product={PRODUCT}
+    navigation={available.length > 1 && <nav aria-label="Staff workspace"
+      className="flex gap-1 overflow-x-auto px-3 py-2 lg:flex-col lg:overflow-visible lg:px-3 lg:py-4">
+      {available.map(([name]) => <NavButton key={name} active={active === name} icon={sectionIcons[name]}
+        onClick={() => setWorkspace(name)}>{name}</NavButton>)}
+    </nav>}
+    account={<>
+      <span className="hidden items-center gap-2 text-sm text-muted-foreground sm:flex">
+        <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-full bg-accent text-accent-foreground">
+          <UserRoundIcon className="size-4" />
+        </span>
+        Signed in
+      </span>
+      <Button variant="outline" onClick={signOut}><LogOutIcon aria-hidden="true" />Sign out</Button>
+    </>}>
+    {error && <p role="alert" className="m-0 mb-6 rounded-lg border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm font-medium text-destructive">{error}</p>}
+    {active === 'Audit log' ? <AuditLog onExpired={expire} /> : active === 'Helpdesk'
+      ? <Helpdesk session={session} onExpired={expire} /> : active === 'Team' || active === 'Roles'
+        ? <Team key={active} session={session} rolesOnly={active === 'Roles'} onExpired={expire} /> : active === 'Client operations'
+          ? <Dashboard session={session} onExpired={expire} billingAttempts={billingAttempts} />
+          : <EmptyState title="No sections are available for your current permissions." />}
+  </AppShell>;
+
+  if (session === undefined) return <main className="m-0 grid min-h-dvh max-w-none place-items-center p-6">
+    <p role="status" className="m-0 flex items-center gap-2 text-sm text-muted-foreground">
+      <Loader2Icon aria-hidden="true" className="size-4 animate-spin" />Checking session…
+    </p>
+  </main>;
+
+  return <AuthLayout product={PRODUCT}
+    title={challenge ? 'Two-factor verification' : invitation ? 'Accept invitation' : 'Staff sign-in'}
+    description={challenge ? (challenge.enrollmentSecret ? 'Add Nventra Control Center to your authenticator app, then enter the code it shows.'
+      : 'Enter the code from your authenticator app to finish signing in.')
+      : invitation ? 'Choose a password to activate your staff account.' : 'Sign in to manage clients, billing and support.'}>
+    {error && <AuthMessage>{error}</AuthMessage>}
+    <form method="post" key={challenge ? 'factor' : 'credentials'} onSubmit={signIn} className="m-0">
+      <fieldset disabled={busy} className="m-0 grid min-w-0 gap-5 border-0 p-0">
+        {challenge ? <>
+          {challenge.enrollmentSecret && <EnrolmentKey secret={challenge.enrollmentSecret} account={account} />}
+          <FactorFields enrolling={Boolean(challenge.enrollmentSecret)} />
+        </> : <CredentialFields invitation={Boolean(invitation)} />}
+        <div className="grid gap-2">
+          <Button type="submit" size="lg" className="w-full">
+            {busy && <Loader2Icon aria-hidden="true" className="animate-spin" />}{challenge ? 'Verify' : 'Continue'}
+          </Button>
+          {challenge && !challenge.invited && <Button variant="ghost" className="w-full"
+            onClick={() => { setChallenge(undefined); setError(''); }}>Back</Button>}
+        </div>
+      </fieldset>
+    </form>
+  </AuthLayout>;
 }
