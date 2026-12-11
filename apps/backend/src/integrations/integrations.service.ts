@@ -17,6 +17,7 @@ import { DeliveryService } from '../modules/delivery/delivery.service';
 import { OrdersService } from '../modules/orders/orders.service';
 import { ReferralsService } from '../modules/referrals/referrals.service';
 import { ReservationsService } from '../modules/reservations/reservations.service';
+import { lockOrders } from '../modules/orders/order-lock';
 
 type OrderMoney = Pick<
   Prisma.OrderGetPayload<object>,
@@ -394,41 +395,63 @@ export class IntegrationsService {
       }
     }
     if (dto.redeemPoints) {
+      const redeem = await this.requestRedeem(
+        ctx.restaurantId,
+        branchId,
+        orderId,
+        customerId,
+        dto.redeemPoints,
+      );
+      if (redeem) out.redeem = redeem;
+    }
+    return out;
+  }
+
+  /**
+   * Records how many points the guest asked to redeem. Written under the
+   * shared order lock and only while the bill is still open and unpaid: the
+   * first payment fixes the bill, so a late request must not change it.
+   */
+  private async requestRedeem(
+    restaurantId: string,
+    branchId: string,
+    orderId: string,
+    customerId: string,
+    requested: number,
+  ): Promise<{ points: number; discount: number } | null> {
+    return this.prisma.$transaction(async (tx) => {
+      await lockOrders(tx, branchId, orderId);
       const [cust, rest, order] = await Promise.all([
-        this.prisma.customer.findUniqueOrThrow({
+        tx.customer.findUniqueOrThrow({
           where: { id: customerId },
           select: { loyaltyPoints: true },
         }),
-        this.prisma.restaurant.findUniqueOrThrow({
-          where: { id: ctx.restaurantId },
+        tx.restaurant.findUniqueOrThrow({
+          where: { id: restaurantId },
           select: { loyaltyPointValue: true },
         }),
-        this.prisma.order.findUniqueOrThrow({
-          where: { id: orderId },
-          select: { subtotal: true },
+        tx.order.findFirstOrThrow({
+          where: { id: orderId, branchId },
+          select: {
+            subtotal: true,
+            status: true,
+            _count: { select: { payments: true } },
+          },
         }),
       ]);
+      if (order.status !== 'OPEN' || order._count.payments > 0) return null;
       const value = Number(rest.loyaltyPointValue);
-      if (value > 0) {
-        // Never more than the balance, never more than the bill is worth.
-        const cap = Math.floor(Number(order.subtotal) / value);
-        const points = Math.max(
-          0,
-          Math.min(dto.redeemPoints, cust.loyaltyPoints, cap),
-        );
-        if (points > 0) {
-          await this.prisma.order.update({
-            where: { id: orderId },
-            data: { requestedRedeemPoints: points },
-          });
-          out.redeem = {
-            points,
-            discount: Math.round(points * value * 100) / 100,
-          };
-        }
-      }
-    }
-    return out;
+      if (!(value > 0)) return null;
+      // Never more than the balance, never more than the bill is worth.
+      const cap = Math.floor(Number(order.subtotal) / value);
+      const points = Math.max(0, Math.min(requested, cust.loyaltyPoints, cap));
+      if (points === 0) return null;
+      await tx.order.update({
+        where: { id: orderId },
+        data: { requestedRedeemPoints: points },
+      });
+      return { points, discount: Math.round(points * value * 100) / 100 };
+    });
   }
 
   /** Balance, rewards and referral link data for a website customer. */
