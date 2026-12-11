@@ -1898,6 +1898,8 @@
   "session.idle.signOutNow": "Sign out now",
   "session.idle.stay": "Stay signed in",
   "session.revokeAll": "Log out of all devices",
+  "account.menu": "Account menu",
+  "account.menuFor": "Account menu for {name}",
   "theme.toggle": "Toggle theme",
   "session.revokeAllConfirm": "Sign out on every device, including this one? Each device will need to sign in again.",
   "session.revokeAllFailed": "Could not sign out other devices",
