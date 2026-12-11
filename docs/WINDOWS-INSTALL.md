@@ -19,5 +19,5 @@ Uninstall stops and removes the containers while retaining the dotenv and named 
 ## Maintainer verification
 
 - Build on Windows with Inno Setup 6 using `./build-installer.ps1 -Version <published-version>`. This version must have public backend and web images. The updater source is bundled from the same checkout.
-- Run `windows/installer/validate-installer.sh` on any OS for source checks.
+- Run `windows/installer/validate-installer.sh` on any OS for source checks. The Windows guided installer workflow parses the PowerShell with Windows PowerShell 5.1 and compiles the unsigned installer with Inno Setup on GitHub Actions. Its `0.0.0-ci` artifact is for compile validation only.
 - Sign the executable with the release certificate. Verify a clean install, app login, health failure reporting, stop/start, and uninstall/reinstall with a created record on a clean Windows machine. Record the signing and install evidence before publishing.

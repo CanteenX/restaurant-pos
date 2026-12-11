@@ -14,7 +14,6 @@ check "uninstall stops services" 'grep -q "UninstallRun" nventra.iss && grep -q 
 check "setup checks Docker and WSL2" 'grep -q "docker" setup-nventra.ps1 && grep -qi "wsl" setup-nventra.ps1'
 check "setup generates secrets (none committed)" 'grep -q "New-Secret" setup-nventra.ps1'
 check "no .env or secrets committed here" '! ls .env* >/dev/null 2>&1'
-check "no workflow files touched" '[ -z "$(git status --porcelain ../../.github 2>/dev/null)" ]'
 check "docs exist" '[ -f ../../docs/WINDOWS-INSTALL.md ]'
 check "installer bundles the updater build context" 'grep -Fq "updater\Dockerfile" nventra.iss && grep -Fq "updater\server.js" nventra.iss'
 check "installer pins a release and pulls app images without a source build" 'grep -Fq "[string]\$Version" setup-nventra.ps1 && grep -Fq "APP_VERSION = " setup-nventra.ps1 && grep -q "pull.*postgres.*backend.*web" setup-nventra.ps1 && grep -Fq -- "--no-build" setup-nventra.ps1'
