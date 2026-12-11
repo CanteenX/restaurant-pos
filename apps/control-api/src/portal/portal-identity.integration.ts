@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { portalReadCases } from './portal-read.integration.js';
 import { portalTicketCases } from '../helpdesk/portal/portal-tickets.integration.js';
+import { portalTicketFenceCases } from '../helpdesk/portal/portal-ticket-fences.integration.js';
 import { roleRouteMatrixCases } from '../staff/role-route-matrix.integration.js';
 import { execFileSync } from 'node:child_process';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
@@ -24,6 +25,8 @@ export async function portalIdentityCases(t: TestContext, db: PrismaClient, fixt
   const portalUrl = new URL(fixtureUrl), staffUrl = new URL(fixtureUrl);
   portalUrl.username = 'cc325_portal_fixture';
   portalUrl.password = 'public_loopback_fixture';
+  // The API pool must hold every queued request of the barrier races, whatever the runner's CPU count.
+  portalUrl.searchParams.set('connection_limit', process.env.PORTAL_FIXTURE_POOL ?? '40');
   staffUrl.searchParams.set('options', '-c role=control_runtime');
 
   await t.test('requires the actual dedicated portal login and keeps auth storage isolated', async () => {
@@ -203,5 +206,6 @@ export async function portalIdentityCases(t: TestContext, db: PrismaClient, fixt
   });
   await portalReadCases(t, db, root, 'a6'.repeat(32));
   await portalTicketCases(t, db, root, origin, 'a6'.repeat(32));
+  await portalTicketFenceCases(t, db, { fixture: fixtureUrl, portal: portalUrl.toString() }, root, origin, 'a6'.repeat(32));
   await roleRouteMatrixCases(t, db, root, origin);
 }

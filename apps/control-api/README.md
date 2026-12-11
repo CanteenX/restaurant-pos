@@ -33,8 +33,11 @@ those exports after a restore. A checkpoint vouches for the prefix it covers.
 
 Audit integration tests require a disposable local PostgreSQL instance with a database named
 `control_audit_test`, passed through `CONTROL_AUDIT_TEST_DATABASE_URL`. The
-ci-gate uses its existing disposable PostgreSQL service and creates a separate
-database for these tests; it keeps the POS schema and migration history separate.
+ci-gate runs them as part of its "Unit tests" step (`pnpm -r test` globs `dist/**/*.test.js`,
+which includes `dist/audit/audit.integration.test.js`). When `GITHUB_ACTIONS=true` the test uses the
+job's disposable PostgreSQL service through `DATABASE_URL` and creates the separate
+`control_audit_test` database itself; it keeps the POS schema and migration history separate. Outside CI
+the suite is skipped unless `CONTROL_AUDIT_TEST_DATABASE_URL` is set.
 
 ## Staff authentication
 
