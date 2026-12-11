@@ -12,6 +12,7 @@ services:
     volumes: !override
       - db_runtime_auth:/run/nventra-db:ro
       - uploads_data:/data/uploads
+      - state:/data/state
     device_cgroup_rules: !reset []
     environment:
       UPDATER_URL: ""
@@ -26,6 +27,8 @@ volumes:
   db_runtime_auth:
     labels: *package-resource-labels
   uploads_data:
+    labels: *package-resource-labels
+  state:
     labels: *package-resource-labels
 
 networks:

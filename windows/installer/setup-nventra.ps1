@@ -171,6 +171,7 @@ function Assert-OwnedVolumes([string]$project, [string]$ownerId, [string[]]$cont
         pg_data = @{ Service = 'postgres'; Path = '/var/lib/postgresql/data' }
         db_runtime_auth = @{ Service = 'db-setup'; Path = '/run/nventra-db' }
         uploads_data = @{ Service = 'backend'; Path = '/data/uploads' }
+        state = @{ Service = 'backend'; Path = '/data/state' }
     }
     $existing = @(docker volume ls --quiet)
     if ($LASTEXITCODE -ne 0) { throw 'Could not list Docker volumes.' }
@@ -223,6 +224,86 @@ function Assert-OwnedVolumes([string]$project, [string]$ownerId, [string[]]$cont
     }
     if ($changed) {
         [IO.File]::WriteAllText($volumeHistory, ($recorded | ConvertTo-Json -Compress))
+    }
+}
+
+function Get-JwtConfigMode([string]$contents) {
+    $entries = [regex]::Matches($contents, '(?m)^[ \t]*(?:export[ \t]+)?JWT_SECRET[ \t]*(?:=[ \t]*([^\r\n]*))?\r?$')
+    if (-not $entries.Count) { return 'fallback' }
+    $literal = $entries[$entries.Count - 1].Groups[1].Value.Trim()
+    if ($literal.StartsWith("'")) {
+        if ($literal -notmatch "^'([^']*)'(?:[ \t]+#.*)?$") { return 'unverified' }
+        $literal = $Matches[1]
+    } elseif ($literal.StartsWith('"')) {
+        if ($literal -notmatch '^"([^"\\$]*)"(?:[ \t]+#.*)?$') { return 'unverified' }
+        $literal = $Matches[1]
+    } else {
+        $literal = ($literal -split '[ \t]+#', 2)[0].Trim()
+        if ($literal.StartsWith('#')) { return 'fallback' }
+        if ($literal -match '[$"''\\]') { return 'unverified' }
+    }
+    # Match the backend's minimum length and known public placeholders.
+    if ($literal.Trim().Length -lt 32 -or $literal.Trim() -in @(
+        'please-change-this-to-a-long-random-string', 'change-me-to-a-long-random-string'
+    )) { return 'fallback' }
+    return 'configured'
+}
+
+function Assert-PersistedJwtState([string]$project, [string[]]$containers) {
+    $stateVolume = "${project}_state"
+    foreach ($container in $containers) {
+        $labels = Get-DockerMetadata 'container' $container '{{json .Config.Labels}}'
+        if ($labels.'com.docker.compose.service' -cne 'backend') { continue }
+        $mounts = @(Get-DockerMetadata 'container' $container '{{json .Mounts}}')
+        if (-not ($mounts | Where-Object {
+            $_.Type -ceq 'volume' -and $_.Name -ceq $stateVolume -and $_.Destination -ceq '/data/state'
+        })) {
+            throw 'The old backend may keep its JWT key in its writable layer or another mount. Setup left it intact. Back up the original installation and have its administrator recover the key into the protected dotenv before retrying.'
+        }
+    }
+
+    $existing = @(docker volume ls --quiet)
+    if ($LASTEXITCODE -ne 0 -or $stateVolume -cnotin $existing) {
+        throw 'The old JWT state volume is unavailable. Setup left the original containers intact. Recover the existing JWT configuration before retrying.'
+    }
+    # Ownership has already been verified. Check only metadata of the key file,
+    # with no network and a read-only mount. Never read or copy its contents.
+    docker run --rm --network none --pull never --read-only --mount "type=volume,source=$stateVolume,target=/state,readonly,volume-nocopy" --entrypoint sh postgres:16-alpine -c 'test -f /state/jwt-secret && test ! -L /state/jwt-secret && test -s /state/jwt-secret' *> $null
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Persisted JWT state cannot be verified without reading the key. Setup left the original containers intact. Verify the state volume and local postgres:16-alpine image before retrying, or have its administrator recover the original JWT configuration.'
+    }
+}
+
+function Set-ComposeJwtMode([string]$project, [string[]]$containers) {
+    # Compose interpolates JWT_SECRET even for stop/down. A public placeholder
+    # on these read/stop-only paths never changes an existing container.
+    if ($Action -in @('stop', 'down')) {
+        $env:JWT_SECRET = 'change-me-to-a-long-random-string'
+        return
+    }
+    if (Test-Path Env:JWT_SECRET) {
+        throw 'Remove the process JWT_SECRET override and rerun Setup with the intended protected dotenv.'
+    }
+    $settings = if (Test-Path -LiteralPath $envPath) { $envPath }
+                elseif (Test-Path -LiteralPath $legacyEnv) { $legacyEnv }
+    if (-not $settings) {
+        $volumes = @(docker volume ls --quiet)
+        if ($LASTEXITCODE -ne 0) { throw 'Could not list Docker volumes.' }
+        if ($Action -ne 'install' -or $containers.Count -gt 0 -or
+            "${project}_pg_data" -cin $volumes -or "${project}_state" -cin $volumes) {
+            throw 'The protected dotenv is missing for an existing package. Restore its original settings before rerunning Setup.'
+        }
+        return # Fresh Setup generates the credential in its dotenv.
+    }
+    $mode = Get-JwtConfigMode ([IO.File]::ReadAllText($settings))
+    if ($mode -eq 'unverified') {
+        throw 'The saved JWT configuration is ambiguous. Have its administrator verify it before rerunning Setup.'
+    }
+    if ($mode -eq 'fallback') {
+        Assert-PersistedJwtState $project $containers
+        # The base Compose file requires a nonempty placeholder. The backend
+        # recognizes it as public and reuses its already persisted key.
+        $env:JWT_SECRET = 'change-me-to-a-long-random-string'
     }
 }
 
@@ -342,6 +423,7 @@ try {
     if ($ownerId -notmatch '^[0-9a-f-]{36}$') { throw 'The saved installation identity is invalid.' }
     Assert-OwnedNetwork $project $ownerId $ownedContainers
     Assert-OwnedVolumes $project $ownerId $ownedContainers
+    Set-ComposeJwtMode $project $ownedContainers
     $env:NVENTRA_WINDOWS_INSTALLATION_ID = $ownerId
 
     $target = Get-TargetVersion (Get-InstalledVersion $ownedContainers) $project

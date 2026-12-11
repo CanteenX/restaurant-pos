@@ -22,6 +22,7 @@ check "installer waits for health and propagates setup failure" 'grep -Fq "/api/
 check "installer disables the in-app updater" 'grep -Fq "updater: !reset null" compose.windows.yml'
 check "installer retains an installed release and checks volume provenance" 'grep -Fq "installed-version" setup-nventra.ps1 && grep -Fq "Assert-OwnedVolumes" setup-nventra.ps1'
 check "installer checks exact default network ownership" 'grep -Fq "Assert-OwnedNetwork" setup-nventra.ps1'
+check "installer checks legacy JWT persistence before recreating containers" 'grep -Fq "Assert-PersistedJwtState" setup-nventra.ps1'
 if command -v python3 >/dev/null && docker compose version >/dev/null 2>&1; then
   check_rendered_stack() {
     (
@@ -41,8 +42,8 @@ assert services["db-setup"]["image"] == services["backend"]["image"]
 assert not services["backend"].get("device_cgroup_rules")
 assert config["networks"]["default"]["name"] == sys.argv[1] + "_default"
 assert config["networks"]["default"]["labels"]["io.nventra.windows.installation"] == "fixture-id"
-assert {mount["target"] for mount in services["backend"]["volumes"]} == {"/data/uploads", "/run/nventra-db"}
-for name in ("pg_data", "db_runtime_auth", "uploads_data"):
+assert {mount["target"] for mount in services["backend"]["volumes"]} == {"/data/uploads", "/run/nventra-db", "/data/state"}
+for name in ("pg_data", "db_runtime_auth", "uploads_data", "state"):
     assert config["volumes"][name]["name"] == sys.argv[1] + "_" + name
     assert config["volumes"][name]["labels"]["io.nventra.windows.installation"] == "fixture-id"
 ' "$1"

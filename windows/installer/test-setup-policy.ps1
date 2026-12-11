@@ -110,6 +110,49 @@ try {
     Assert-OwnedNetwork $project $ownerId @()
     $global:fixtureEndpoints = [pscustomobject]@{'foreign-container' = [pscustomobject]@{}}
     Assert-Refused { Assert-OwnedNetwork $project $ownerId @() } 'foreign endpoint'
+    if ((Get-JwtConfigMode 'JWT_SECRET=change-me-to-a-long-random-string') -ne 'fallback') {
+        throw 'A known placeholder must not be mistaken for an explicit JWT configuration.'
+    }
+    if ((Get-JwtConfigMode 'JWT_SECRET=${HOST_SECRET}') -ne 'unverified') {
+        throw 'Unexpanded references cannot prove legacy JWT configuration.'
+    }
+    if ((Get-JwtConfigMode "JWT_SECRET='fixture-value-with-enough-test-characters'") -ne 'configured') {
+        throw 'A quoted, explicit fixture configuration should remain intact.'
+    }
+
+    $global:fixtureStateMount = $false
+    $global:fixtureStateFile = $true
+    $global:readOnlyStateChecks = 0
+    function docker {
+        $global:LASTEXITCODE = 0
+        if (($args -join ' ') -ceq 'volume ls --quiet') { return "${project}_state" }
+        if ($args[0] -ceq 'run') {
+            if ($args -notcontains "type=volume,source=${project}_state,target=/state,readonly,volume-nocopy") {
+                throw 'State verification must mount the exact volume read-only.'
+            }
+            $global:readOnlyStateChecks++
+            if (-not $global:fixtureStateFile) { $global:LASTEXITCODE = 1 }
+            return
+        }
+        throw 'Unexpected Docker command in JWT fixture.'
+    }
+    function Get-DockerMetadata([string]$command, [string]$id, [string]$format) {
+        if ($id -cne 'verified-backend') { throw 'Unexpected JWT fixture container.' }
+        if ($format -ceq '{{json .Config.Labels}}') {
+            return [pscustomobject]@{'com.docker.compose.service' = 'backend'}
+        }
+        if ($format -cne '{{json .Mounts}}') { throw 'Unexpected JWT metadata request.' }
+        if ($global:fixtureStateMount) {
+            return [pscustomobject]@{Type = 'volume'; Name = "${project}_state"; Destination = '/data/state'}
+        }
+    }
+    Assert-Refused { Assert-PersistedJwtState $project @('verified-backend') } 'writable layer'
+    if ($global:readOnlyStateChecks -ne 0) { throw 'Probed state despite the missing original mount.' }
+    $global:fixtureStateMount = $true
+    Assert-PersistedJwtState $project @('verified-backend')
+    if ($global:readOnlyStateChecks -ne 1) { throw 'Did not verify named legacy state read-only.' }
+    $global:fixtureStateFile = $false
+    Assert-Refused { Assert-PersistedJwtState $project @() } 'cannot be verified without reading the key'
     Write-Host 'Windows version and Compose resource ownership policies passed.'
 } finally {
     [IO.Directory]::Delete($scratch, $true)

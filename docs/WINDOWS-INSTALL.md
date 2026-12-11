@@ -19,6 +19,12 @@ Upgrades retain the original `nventrapos` project when Setup can match the old i
 Uninstall removes the package containers and retains the dotenv, project ownership records, installed release, and named volumes. Reinstall uses the saved project and volumes.
 Use a newer signed installer to update. Start uses the saved release, and Setup rejects downgrades. The Windows package does not run the in-app updater. A volume or default network must carry this installer’s label or match the identity confirmed from an old package container. Setup rejects unverified resources and networks with foreign endpoints.
 
+### Legacy JWT configuration
+
+Setup keeps an explicit JWT secret in the protected dotenv. An older backend with an absent or placeholder setting may instead use its persisted key from the named state volume. Setup checks that the verified old backend actually mounted that volume and that the state file exists, without reading or copying its contents. The state volume is retained on uninstall.
+
+If Setup reports unverified state, keep the old container and volumes intact. Back up the old installation and have its administrator recover the original JWT settings securely before retrying. A key saved only in the container's writable layer is lost if that container is recreated; rotating the key can also make stored integration credentials unreadable.
+
 ## Maintainer verification
 
 - Build on Windows with Inno Setup 6 using `./build-installer.ps1 -Version <published-version>`. This version must have public backend and web images. The updater is disabled for this package.
