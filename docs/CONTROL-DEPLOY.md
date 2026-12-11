@@ -221,24 +221,28 @@ Into a fresh or the same host. Roles and grants come from `control-migrate`, the
 data from the dump. **`CONTROL_VERSION` in `.env` must name the version that
 wrote the dump** (the one running when you took it): `control-migrate` applies
 that version's migrations and `operator/*.sql`, and a newer one here would move
-the restored data forward again. `--no-build` on the commands below makes
-Compose fail instead of silently building a missing old tag from the current
-(new) checkout. If the old image was pruned, `git checkout` the matching old
-revision and `docker compose build` there first. On an existing host migrate
+the restored data forward again. The first command tells you to stop if any
+image for that version is missing locally, because `docker compose run` would
+otherwise build the old tag from the current (new) checkout. If the old image
+was pruned, `git checkout` the matching old revision and `docker compose build`
+there first. On an existing host migrate
 runs only AFTER the restore, so the old version's grants never touch the newer
 schema.
 
 ```sh
+# Continue only if this prints nothing (every image of the old version exists):
+docker compose config --images | xargs -n1 docker image inspect >/dev/null \
+  || echo 'STOP: old images missing; build them from the old checkout first'
 docker compose down                          # keep volumes
 docker compose up -d postgres
 # FRESH HOST ONLY (the roles do not exist yet; pg_restore --role needs them):
-# docker compose run --rm --no-build control-migrate
+# docker compose run --rm control-migrate
 docker compose exec -T postgres sh -c \
   'psql -U "$POSTGRES_USER" -d control -v ON_ERROR_STOP=1 -c "DROP SCHEMA control CASCADE"'
 docker compose exec -T postgres sh -c \
   'pg_restore -U "$POSTGRES_USER" -d control --no-owner --role=control_owner --single-transaction --exit-on-error' \
   < backups/control-<stamp>.dump
-docker compose run --rm --no-build control-migrate   # re-assert grants after restore
+docker compose run --rm control-migrate             # re-assert grants after restore
 docker compose up -d --no-build
 ./audit-checkpoint.sh verify <saved checkpoint>
 ```
