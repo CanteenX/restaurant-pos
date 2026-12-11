@@ -25,6 +25,8 @@ export async function portalIdentityCases(t: TestContext, db: PrismaClient, fixt
   const portalUrl = new URL(fixtureUrl), staffUrl = new URL(fixtureUrl);
   portalUrl.username = 'cc325_portal_fixture';
   portalUrl.password = 'public_loopback_fixture';
+  // The API pool must hold every queued request of the barrier races, whatever the runner's CPU count.
+  portalUrl.searchParams.set('connection_limit', process.env.PORTAL_FIXTURE_POOL ?? '40');
   staffUrl.searchParams.set('options', '-c role=control_runtime');
 
   await t.test('requires the actual dedicated portal login and keeps auth storage isolated', async () => {
