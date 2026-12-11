@@ -44,9 +44,10 @@ export function GatewayReview({ branchId, orderId }: { branchId: string | null; 
       <p className="text-xs font-medium">{t("pos.gatewayReview.title")}</p>
       {attempts.map((a) => (
         <div key={a.id} className="space-y-1 text-xs">
-          <p>
-            {t("pos.gatewayReview.captured", { amount: formatCurrency(Number(a.amount)), provider: a.provider })}
-          </p>
+          <p>{t("pos.gatewayReview.expected", { amount: formatCurrency(Number(a.amount)), provider: a.provider })}</p>
+          {a.capturedAmount && (
+            <p>{t("pos.gatewayReview.providerCaptured", { amount: formatCurrency(Number(a.capturedAmount)) })}</p>
+          )}
           {a.settlementError && <p className="text-muted-foreground">{a.settlementError}</p>}
           <div className="flex gap-2">
             <Button size="sm" variant="outline" onClick={() => setTarget({ attempt: a, action: "record" })}>
@@ -149,7 +150,10 @@ function ResolveDialog({
                 <Input
                   id="gateway-review-reference"
                   value={reference}
+                  required
+                  minLength={3}
                   maxLength={100}
+                  placeholder={t("pos.gatewayReview.referenceHint")}
                   onChange={(e) => setReference(e.target.value)}
                 />
               </div>

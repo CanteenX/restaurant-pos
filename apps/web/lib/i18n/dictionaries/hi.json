@@ -2743,7 +2743,6 @@
   "orders.detail.billed": "बिल बना",
   "orders.detail.settled": "भुगतान हुआ",
   "pos.gatewayReview.title": "ऑनलाइन भुगतान प्राप्त हुआ, पर इस बिल में दर्ज नहीं",
-  "pos.gatewayReview.captured": "{provider} ने {amount} प्राप्त किए",
   "pos.gatewayReview.record": "बिल में दर्ज करें",
   "pos.gatewayReview.refunded": "रिफ़ंड किया गया चिह्नित करें",
   "pos.gatewayReview.recordTitle": "ऑनलाइन भुगतान इस बिल में दर्ज करें",
@@ -2753,10 +2752,13 @@
   "pos.gatewayReview.reason": "कारण",
   "pos.gatewayReview.reasonHint": "5 से 300 अक्षर, ऑडिट लॉग में सहेजा जाता है",
   "pos.gatewayReview.providerChecked": "मैंने यह भुगतान प्रदाता डैशबोर्ड में रिफ़ंड कर दिया है",
-  "pos.gatewayReview.reference": "प्रदाता रिफ़ंड संदर्भ (वैकल्पिक)",
+  "pos.gatewayReview.reference": "प्रदाता रिफ़ंड संदर्भ",
   "pos.gatewayReview.recordConfirm": "भुगतान दर्ज करें",
   "pos.gatewayReview.refundedConfirm": "रिफ़ंड किया गया चिह्नित करें",
   "pos.gatewayReview.recordedDone": "भुगतान बिल में दर्ज हुआ",
   "pos.gatewayReview.refundedDone": "रिफ़ंड किया गया चिह्नित; बिल मुक्त है",
-  "pos.gatewayReview.failed": "भुगतान का समाधान नहीं हो सका"
+  "pos.gatewayReview.failed": "भुगतान का समाधान नहीं हो सका",
+  "pos.gatewayReview.expected": "{provider} QR: अपेक्षित {amount}",
+  "pos.gatewayReview.providerCaptured": "प्रदाता ने {amount} प्राप्त किए",
+  "pos.gatewayReview.referenceHint": "प्रदाता डैशबोर्ड से रिफ़ंड ID (3 से 100 अक्षर)"
 }

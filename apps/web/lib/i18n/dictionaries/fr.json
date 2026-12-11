@@ -2743,7 +2743,6 @@
   "orders.detail.billed": "Facturée",
   "orders.detail.settled": "Payée",
   "pos.gatewayReview.title": "Paiement en ligne encaissé mais absent de cette addition",
-  "pos.gatewayReview.captured": "{provider} a encaissé {amount}",
   "pos.gatewayReview.record": "Enregistrer sur l'addition",
   "pos.gatewayReview.refunded": "Marquer remboursé",
   "pos.gatewayReview.recordTitle": "Enregistrer le paiement en ligne sur cette addition",
@@ -2753,10 +2752,13 @@
   "pos.gatewayReview.reason": "Motif",
   "pos.gatewayReview.reasonHint": "5 à 300 caractères, enregistré dans le journal d'audit",
   "pos.gatewayReview.providerChecked": "J'ai remboursé ce paiement dans le tableau de bord du prestataire",
-  "pos.gatewayReview.reference": "Référence du remboursement (facultatif)",
+  "pos.gatewayReview.reference": "Référence du remboursement du prestataire",
   "pos.gatewayReview.recordConfirm": "Enregistrer le paiement",
   "pos.gatewayReview.refundedConfirm": "Marquer remboursé",
   "pos.gatewayReview.recordedDone": "Paiement enregistré sur l'addition",
   "pos.gatewayReview.refundedDone": "Marqué remboursé ; l'addition est libérée",
-  "pos.gatewayReview.failed": "Impossible de résoudre le paiement"
+  "pos.gatewayReview.failed": "Impossible de résoudre le paiement",
+  "pos.gatewayReview.expected": "QR {provider} : {amount} attendus",
+  "pos.gatewayReview.providerCaptured": "Le prestataire a encaissé {amount}",
+  "pos.gatewayReview.referenceHint": "Identifiant du remboursement dans le tableau de bord du prestataire (3 à 100 caractères)"
 }

@@ -2743,7 +2743,6 @@
   "orders.detail.billed": "Facturado",
   "orders.detail.settled": "Pagado",
   "pos.gatewayReview.title": "Pago en línea cobrado pero no registrado en esta cuenta",
-  "pos.gatewayReview.captured": "{provider} cobró {amount}",
   "pos.gatewayReview.record": "Registrar en la cuenta",
   "pos.gatewayReview.refunded": "Marcar reembolsado",
   "pos.gatewayReview.recordTitle": "Registrar el pago en línea en esta cuenta",
@@ -2753,10 +2752,13 @@
   "pos.gatewayReview.reason": "Motivo",
   "pos.gatewayReview.reasonHint": "De 5 a 300 caracteres, se guarda en el registro de auditoría",
   "pos.gatewayReview.providerChecked": "He reembolsado este pago en el panel del proveedor",
-  "pos.gatewayReview.reference": "Referencia del reembolso del proveedor (opcional)",
+  "pos.gatewayReview.reference": "Referencia del reembolso del proveedor",
   "pos.gatewayReview.recordConfirm": "Registrar pago",
   "pos.gatewayReview.refundedConfirm": "Marcar reembolsado",
   "pos.gatewayReview.recordedDone": "Pago registrado en la cuenta",
   "pos.gatewayReview.refundedDone": "Marcado como reembolsado; la cuenta queda libre",
-  "pos.gatewayReview.failed": "No se pudo resolver el pago"
+  "pos.gatewayReview.failed": "No se pudo resolver el pago",
+  "pos.gatewayReview.expected": "QR de {provider}: se esperaban {amount}",
+  "pos.gatewayReview.providerCaptured": "El proveedor cobró {amount}",
+  "pos.gatewayReview.referenceHint": "ID del reembolso en el panel del proveedor (de 3 a 100 caracteres)"
 }
