@@ -29,7 +29,7 @@ Every transaction that holds an order lock takes the rows below in this order, e
 | 4 | customers (`FOR UPDATE`) | `lockCustomers`: checkout locks buyer and pending referrer right after the order and re-reads loyalty under the lock; store-credit refund locks its customer before stock; `addWalletEntry` re-locks the same row (no upgrade) |
 | 5 | coupons | `MarketingService.redeemCoupon` guarded update |
 | 6 | gift cards | `GiftCardsService.debit` guarded update |
-| 7 | ingredients / stock batches (`FOR UPDATE`, sorted) | `deductForOrder`, `restoreForReturn`, purchase returns, transfers (source and destination sorted up front) |
+| 7 | ingredients / stock batches (`FOR UPDATE`, sorted, `lockIngredients`) taken BEFORE any balance, batch or cost read | `deductForOrder`, `restoreForReturn`, waste logs, stock adjustments, goods receipts (PO row first, then ingredients, then a re-read), purchase returns, transfers (source and destination sorted up front) |
 | 8 | fiscal ledger | VERI*FACTU advisory lock, always last |
 
 Fence tests: `apps/backend/test/order-lock-race.e2e-spec.ts` (refund vs checkout deadlock, scheduled release vs cancel and double tick, integration redeem vs first payment, waitlist double seat, delivery transitions, gateway link/flag vs staff checkout, bill edits vs partial payment, opposite merges, opposite stock transfers).

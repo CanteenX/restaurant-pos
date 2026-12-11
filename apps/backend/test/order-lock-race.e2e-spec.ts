@@ -12,7 +12,10 @@ import { AppModule } from './../src/app.module';
 import { PaymentGatewayService } from './../src/integration-hub/payments/payment-gateway.service';
 import { IntegrationsService } from './../src/integrations/integrations.service';
 import { DeliveryService } from './../src/modules/delivery/delivery.service';
+import { GoodsReceiptsService } from './../src/modules/inventory/goods-receipts.service';
+import { StockService } from './../src/modules/inventory/stock.service';
 import { TransfersService } from './../src/modules/inventory/transfers.service';
+import { WasteService } from './../src/modules/inventory/waste.service';
 import { OrdersService } from './../src/modules/orders/orders.service';
 import { ScheduledOrdersService } from './../src/modules/orders/scheduled-orders.service';
 import { WaitlistService } from './../src/modules/waitlist/waitlist.service';
@@ -682,4 +685,92 @@ run('Order lock writer races (e2e)', () => {
     },
     TEST_MS,
   );
+  describe('same-ingredient stock writers', () => {
+    const stocked = (currentStock: number) =>
+      prisma.ingredient.create({
+        data: {
+          branchId: BRANCH,
+          name: `Race rice ${tag} ${randomUUID().slice(0, 4)}`,
+          unit: 'KG',
+          currentStock,
+        },
+      });
+    const stockOf = async (id: string) =>
+      Number(
+        (await prisma.ingredient.findUniqueOrThrow({ where: { id } }))
+          .currentStock,
+      );
+
+    it(
+      'two waste logs on one ingredient both land: neither reads a stale balance',
+      async () => {
+        const waste = app.get(WasteService);
+        const rice = await stocked(10);
+        const log = () =>
+          waste.logWaste(BRANCH, ownerId, {
+            ingredientId: rice.id,
+            quantity: 3,
+            reason: 'SPOILED',
+          } as any);
+        const settled = await raceBehind(lockRows('ingredients', [rice.id]), [
+          log,
+          log,
+        ]);
+        expect(statuses(settled)).toEqual(['fulfilled', 'fulfilled']);
+        expect(await stockOf(rice.id)).toBe(4);
+      },
+      TEST_MS,
+    );
+
+    it(
+      'two stock adjustments on one ingredient both land',
+      async () => {
+        const stock = app.get(StockService);
+        const rice = await stocked(10);
+        const adjust = (quantity: number) => () =>
+          stock.adjustStock(BRANCH, ownerId, rice.id, {
+            quantity,
+            note: 'race count',
+          });
+        const settled = await raceBehind(lockRows('ingredients', [rice.id]), [
+          adjust(2),
+          adjust(-3),
+        ]);
+        expect(statuses(settled)).toEqual(['fulfilled', 'fulfilled']);
+        expect(await stockOf(rice.id)).toBe(9);
+      },
+      TEST_MS,
+    );
+
+    it(
+      'a goods receipt during a sale keeps the sale: stock is old - sold + received',
+      async () => {
+        const receipts = app.get(GoodsReceiptsService);
+        const rice = await stocked(10);
+        const supplier = await prisma.supplier.create({
+          data: { branchId: BRANCH, name: `Race supplier ${tag}` },
+        });
+        // The holder is a sale in flight: it has locked the row and booked 2.
+        const settled = await raceBehind(
+          async (tx) => {
+            await lockRows('ingredients', [rice.id])(tx);
+            await tx.ingredient.update({
+              where: { id: rice.id },
+              data: { currentStock: 8 },
+            });
+          },
+          [
+            () =>
+              receipts.createGoodsReceipt(BRANCH, ownerId, {
+                supplierId: supplier.id,
+                items: [{ ingredientId: rice.id, quantity: 5, unitCost: 10 }],
+              }),
+          ],
+        );
+        expect(statuses(settled)).toEqual(['fulfilled']);
+        expect(await stockOf(rice.id)).toBe(13);
+      },
+      TEST_MS,
+    );
+  });
 });
