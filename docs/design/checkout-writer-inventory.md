@@ -16,3 +16,22 @@ This is the initial #391 mapping. The race harness does not enable a partial loc
 The first test uses an independent PostgreSQL transaction to hold an order lock. It observes both checkouts waiting through PostgreSQL's blocking graph before releasing the lock. Success means one 120-unit card payment is recorded against a 200-unit order and the other checkout is rejected. Use a disposable seeded PostgreSQL database and set both ORDER_FLOW_E2E=1 and CHECKOUT_RACE_E2E=1.
 
 The local follow-up locks the order before checkout calculates the bill and before core staff, KOT and offline repricing writers recalculate or change it. This does not enable the rollout. Checkout stores actor- and origin-bound request fingerprints and exact JSON replay results in the payment transaction. Gateway initiation holds the shared order lock when reserving a QR; provider calls stay outside the transaction. Staff cannot bypass an unknown in-flight or confirmed unsettled gateway reservation. Raw sync writes, verified callback reconciliation after an ambiguous gateway result, global table/stock lock ordering and the mixed-version fence remain open. Keep the branch out of staging until the full fence has been reviewed and tested.
+
+## Global lock rank (implemented)
+
+Every transaction that holds an order lock takes the rows below in this order, each group in ascending id, and never takes a lower-ranked lock after a higher-ranked one. Helpers live in `apps/backend/src/modules/orders/order-lock.ts`.
+
+| Rank | Rows | Helper / where taken |
+| --- | --- | --- |
+| 1 | tables (`FOR NO KEY UPDATE`) | `lockTables`, also first step of `lockOrdersWithTables`; waitlist seat, table status, reservations, order creation |
+| 2 | orders (`FOR UPDATE`) | `lockOrders` / `lockOrdersWithTables`; checkout, refund, item/header edits, cancel, merge, KOT, scheduled release, delivery, integration redeem request, standalone repricing, gateway initiation/report/link/flag |
+| 3 | gateway attempts | written only while the order lock is held (`payment-gateway.service.ts`) |
+| 4 | customers (`FOR UPDATE`) | `lockCustomers`: checkout locks buyer and pending referrer right after the order and re-reads loyalty under the lock; store-credit refund locks its customer before stock; `addWalletEntry` re-locks the same row (no upgrade) |
+| 5 | coupons | `MarketingService.redeemCoupon` guarded update |
+| 6 | gift cards | `GiftCardsService.debit` guarded update |
+| 7 | ingredients / stock batches (`FOR UPDATE`, sorted) | `deductForOrder`, `restoreForReturn`, purchase returns, transfers (source and destination sorted up front) |
+| 8 | fiscal ledger | VERI*FACTU advisory lock, always last |
+
+Fence tests: `apps/backend/test/order-lock-race.e2e-spec.ts` (refund vs checkout deadlock, scheduled release vs cancel and double tick, integration redeem vs first payment, waitlist double seat, delivery transitions, gateway link/flag vs staff checkout, bill edits vs partial payment, opposite merges, opposite stock transfers).
+
+Known exceptions, outside this rank: SQL sync apply locks rows in slice order under a short `lock_timeout` and yields (retries) on contention rather than following the rank; integration API key rotation rewrites `orders.integrationKeyId` for many orders without the order lock (no money fields).
