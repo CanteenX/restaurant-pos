@@ -30,8 +30,10 @@ export function PortalFeedbackProvider({ children }: { children: ReactNode }) {
 export function NoticeRegions({ notice }: { notice: Notice }) {
   const text = (kind: NoticeKind) => notice?.kind === kind ? <span key={notice.nonce}>{notice.text}</span> : null;
   return <>
-    <div role="status" aria-live="polite">{text('status')}</div>
-    <div role="alert" aria-live="assertive">{text('alert')}</div>
+    <div role="status" aria-live="polite"
+      className="rounded-lg text-sm text-success-foreground not-empty:border not-empty:border-success/25 not-empty:bg-success/10 not-empty:px-4 not-empty:py-3">{text('status')}</div>
+    <div role="alert" aria-live="assertive"
+      className="rounded-lg bg-transparent p-0 text-sm text-destructive not-empty:border not-empty:border-destructive/25 not-empty:bg-card not-empty:px-4 not-empty:py-3">{text('alert')}</div>
   </>;
 }
 
