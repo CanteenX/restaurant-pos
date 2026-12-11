@@ -505,7 +505,11 @@ chat, tickets or the repo.
   `control_staff_operator`, `control_mail` in `control_mail_worker`) and, for the
   admin, only the `ADMIN` option on the roles it created: **no** `INHERIT` or
   `SET` membership of `control_owner`. Then run the same command with `-c '\du'`:
-  **no** role may show `Superuser`. Anything else: stop and report it.
+  **no** role may show `Superuser`. Inspect `control_owner`, `control_api`,
+  `control_portal`, `control_operator`, `control_mail` and the Neon owner role
+  (the Control roles come from `deploy/control/bootstrap.sh`). Neon's own
+  internal roles (for example `neon_service`, `cloud_admin`) may also appear;
+  they are expected, so ignore them. Anything else: stop and report it.
 - [ ] `https://<service>.onrender.com/api/control/v1/health` returns 200.
 - [ ] The owner signed in, enrolled 2FA and saved the recovery codes.
 - [ ] **HARD GATE: client address.** Render does not document its forwarding
@@ -519,18 +523,22 @@ chat, tickets or the repo.
   trips) and a **different forged** `X-Forwarded-For`. The per-address limit is
   24 per 10 minutes, so a safe edge returns **429 by attempt 25**. Only the
   app's own limiter answer counts: a 429 whose body is exactly
-  `Too many attempts`. A 429 from anything else (for example Render's edge)
+  `Too many attempts` with `Content-Type: text/plain`. Redirects are not
+  followed: any 3xx is `inconclusive`. A 429 from anything else (for example Render's edge)
   proves nothing and gives `inconclusive`. It prints only status codes and a
   verdict per sign-in, and exits 0 only when both are `safe`. `spoofable`
   (exit 1, all 401) means Render passes the client's hop through: **do not go
   live**; report it. `inconclusive` (exit 2) means a 404/403/5xx, a network
   error or a 429 that is not the app's: fix that and run it again. Running it
   locks your own address out of sign-in for 10 minutes.
-- [ ] Then, **within 10 minutes of the check above** (while its lockout is
-  still active; the limit window is 10 minutes), confirm a real account can
-  still sign in **from another network**, for example a phone on mobile data
-  with Wi-Fi off. Success shows the lockout hit only your address. After 10
-  minutes this proves nothing: run the check again first.
+- [ ] Then, while the lockout is still active, first confirm that signing in
+  from your own network now says `Too many attempts`, and sign in from another
+  network **straight after the check**, for example a phone on mobile data with
+  Wi-Fi off. The limiter bucket expires 10 minutes after its **first** attempt
+  (later attempts do not extend it), so the window is shorter than 10 minutes
+  after the run ends. Success shows the lockout hit only your address. If your
+  own network no longer says `Too many attempts`, this proves nothing: run the
+  check again first.
 - [ ] `CONTROL_HEALTH_URL` is set and the keep-alive run shows `status=200`.
 
 ### Client address and the proxy secret
