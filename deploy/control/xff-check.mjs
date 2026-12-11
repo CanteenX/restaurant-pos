@@ -8,10 +8,13 @@
 // each with a different, non-existent .test email (so the per-account limit of
 // 8 never trips) and a different forged X-Forwarded-For. The per-address limit
 // is 24 per 10 minutes, so:
-//   - safe:         attempt 25 (or earlier) returns 429: every attempt landed
-//                   in the same address bucket, whatever the forged header said.
+//   - safe:         attempt 25 (or earlier) returns the app's own limiter 429
+//                   (body exactly "Too many attempts"): every attempt landed in
+//                   the same address bucket, whatever the forged header said.
 //   - spoofable:    all 25 return 401: each forged hop got its own bucket.
-//   - inconclusive: anything else (404 gate, 403 origin, 5xx, network error).
+//   - inconclusive: anything else (404 gate, 403 origin, 5xx, network error,
+//                   or a 429 from something other than the app limiter, such
+//                   as the hosting edge: that says nothing about the app).
 // Output is status codes and verdicts only: never emails or passwords.
 // Running it locks the tester's own address out of sign-in for 10 minutes.
 // Exit code: 0 all safe, 1 any spoofable, 2 otherwise.
@@ -27,6 +30,9 @@ const PATHS = {
 };
 const LOOPBACK = ['127.0.0.1', 'localhost', '[::1]'];
 const EXIT = { safe: 0, spoofable: 1, inconclusive: 2 };
+const MAX_BODY_CHARS = 200;
+/** The body control-api sends with its sign-in limiter 429 (apps/control-api/src/auth-limit.ts). */
+export const LIMITER_MESSAGE = 'Too many attempts';
 
 /** Exact https origin, or http on loopback (tests). Returns undefined when unsafe. */
 export function parseBaseUrl(value) {
@@ -48,10 +54,10 @@ async function attempt(baseUrl, kind, index, runId, fetchImpl) {
       body,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    await res.arrayBuffer().catch(() => undefined);
-    return res.status;
+    const text = await res.text().catch(() => '');
+    return { status: res.status, fromLimiter: res.status === 429 && text.slice(0, MAX_BODY_CHARS).trim() === LIMITER_MESSAGE };
   } catch {
-    return 0;
+    return { status: 0, fromLimiter: false };
   }
 }
 
@@ -63,9 +69,13 @@ export async function checkXff({ baseUrl, kind, log, fetchImpl = fetch }) {
   const runId = randomBytes(4).toString('hex');
   const statuses = [];
   for (let index = 1; index <= ATTEMPTS; index += 1) {
-    const status = await attempt(baseUrl, kind, index, runId, fetchImpl);
+    const { status, fromLimiter } = await attempt(baseUrl, kind, index, runId, fetchImpl);
     statuses.push(status);
     log(`${kind} attempt ${index}: ${String(status).padStart(3, '0')}`);
+    if (status === 429 && !fromLimiter) {
+      log(`${kind} verdict: inconclusive (429 without the app limiter message; it came from something else, such as the hosting edge)`);
+      return { verdict: 'inconclusive', statuses };
+    }
     if (status === 429) {
       log(`${kind} verdict: safe (429 at attempt ${index}; the address limit is ${PER_ADDRESS_LIMIT})`);
       return { verdict: 'safe', statuses };

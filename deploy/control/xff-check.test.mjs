@@ -2,15 +2,17 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { checkXff, runChecks } from './xff-check.mjs';
+import { LIMITER_MESSAGE, checkXff, runChecks } from './xff-check.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./xff-check.mjs', import.meta.url));
 const STAFF = '/api/control/v1/staff/session/challenge';
 const PORTAL = '/api/control/v1/portal/session';
 const PER_ADDRESS = 24;
 const PER_IDENTITY = 8;
+const AUTH_LIMIT_SOURCE = new URL('../../apps/control-api/src/auth-limit.ts', import.meta.url);
 
 /**
  * A mock Control API with the real limiter order: per address (24), then per
@@ -18,7 +20,7 @@ const PER_IDENTITY = 8;
  *   'peer'  - the socket (Render appends/overwrites XFF: safe)
  *   'xff'   - the right-most X-Forwarded-For hop as the client sent it (spoofable)
  */
-async function mockApi(t, { keyOn, status }) {
+async function mockApi(t, { keyOn, status, limitedBody = 'Too many attempts' }) {
   const seen = { bodies: [], origins: [], counts: new Map() };
   const server = http.createServer((req, res) => {
     let body = '';
@@ -31,8 +33,9 @@ async function mockApi(t, { keyOn, status }) {
       const { email } = JSON.parse(body);
       const address = keyOn === 'peer' ? req.socket.remoteAddress : req.headers['x-forwarded-for'].split(',').at(-1).trim();
       const bump = (key) => { const n = (seen.counts.get(key) ?? 0) + 1; seen.counts.set(key, n); return n; };
-      if (bump(req.url + ':peer:' + address) > PER_ADDRESS) { res.statusCode = 429; res.end(); return; }
-      if (bump(req.url + ':id:' + email) > PER_IDENTITY) { res.statusCode = 429; res.end(); return; }
+      const limited = () => { res.statusCode = 429; res.setHeader('content-type', 'text/plain; charset=utf-8'); res.end(limitedBody); };
+      if (bump(req.url + ':peer:' + address) > PER_ADDRESS) { limited(); return; }
+      if (bump(req.url + ':id:' + email) > PER_IDENTITY) { limited(); return; }
       res.statusCode = 401;
       res.end();
     });
@@ -89,6 +92,26 @@ test('output carries only status codes and verdicts, never emails or passwords',
     assert.ok(secrets.every((v) => !line.includes(v)), line);
     assert.match(line, /^(staff|portal) (attempt [0-9]+: [0-9]{3}|verdict: (safe|spoofable|inconclusive)[^@]*)$/);
   }
+});
+
+test('the limiter message matches the one control-api sends with its sign-in 429', () => {
+  assert.equal(LIMITER_MESSAGE, 'Too many attempts');
+  assert.match(readFileSync(AUTH_LIMIT_SOURCE, 'utf8'), new RegExp(`AUTH_LIMIT_MESSAGE = '${LIMITER_MESSAGE}'`));
+});
+
+test('a 429 without the app limiter message (an edge or proxy 429) is inconclusive, never safe', async (t) => {
+  for (const limitedBody of ['', 'Too Many Requests', '<html><body>Too many attempts</body></html>', '{"message":"rate limited"}']) {
+    const { base } = await mockApi(t, { keyOn: 'peer', limitedBody });
+    const lines = [];
+    const result = await checkXff({ baseUrl: base, kind: 'staff', log: (l) => lines.push(l) });
+    assert.equal(result.verdict, 'inconclusive', JSON.stringify(limitedBody));
+    assert.deepEqual(result.statuses, [...Array(24).fill(401), 429]);
+    assert.match(lines.at(-1), /^staff verdict: inconclusive \(429 without the app limiter message/);
+  }
+});
+
+test('the CLI exits 2 when the only 429 seen is not from the app limiter', async (t) => {
+  assert.equal((await cli([(await mockApi(t, { keyOn: 'peer', limitedBody: 'Too Many Requests' })).base])).code, 2);
 });
 
 function cli(args) {

@@ -1,10 +1,11 @@
 import { randomBytes, randomUUID, createHmac } from 'node:crypto';
-import { HttpException, UnauthorizedException } from '@nestjs/common';
+import { UnauthorizedException } from '@nestjs/common';
 import { compare, hash } from 'bcrypt';
 import { effectiveControlGrants } from '@nventra/types';
 import { generateSecret, generateRecoveryCode, openSecret, sealSecret, verifyTotp } from '@nventra/types/dist/node/totp';
 
 import { PrismaClient } from '../../node_modules/.prisma/control-client/index.js';
+import { authLimitExceeded } from '../auth-limit.js';
 import { RoleAccess } from './role-access.js';
 import { StaffAccess } from './staff-access.js';
 import { StaffLifecycle, type readStaffInviteMail } from './staff-lifecycle.js';
@@ -46,7 +47,7 @@ export class StaffAuth {
       WHERE b.expires_at <= now() OR b.attempts < ${maximum}
       RETURNING attempts
     `;
-    if (!rows.length) throw new HttpException('Too many attempts', 429);
+    if (!rows.length) throw authLimitExceeded();
   }
 
   private async limitPeer(stage: string, ip: string) {

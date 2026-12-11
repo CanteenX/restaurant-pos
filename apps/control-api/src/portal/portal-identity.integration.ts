@@ -11,6 +11,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type { TestContext } from 'node:test';
 import type { PrismaClient } from '../../node_modules/.prisma/control-client/index.js';
 import { Prisma } from '../../node_modules/.prisma/control-client/index.js';
+import { AUTH_LIMIT_MESSAGE } from '../auth-limit.js';
 import { createControlApi } from '../bootstrap.js';
 import { openPortalDatabase } from './portal-database.js';
 
@@ -202,7 +203,7 @@ export async function portalIdentityCases(t: TestContext, db: PrismaClient, fixt
     }
     const limited = await request('portal/session', { email: 'unknown@example.test', password });
     assert.equal(limited.status, 429);
-    assert.equal(await limited.text(), '');
+    assert.equal(await limited.text(), AUTH_LIMIT_MESSAGE);
   });
   await portalReadCases(t, db, root, 'a6'.repeat(32));
   await portalTicketCases(t, db, root, origin, 'a6'.repeat(32));

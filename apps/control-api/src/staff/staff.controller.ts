@@ -4,6 +4,7 @@ import { ArgumentsHost, BadRequestException, Body, Catch, Controller, Delete, Ge
 import type { ExceptionFilter } from '@nestjs/common';
 import { controlChallengeSchema, controlFactorSchema, controlStaffPage, controlStaffGrants, controlStaffId, controlEmptyBody,
   controlRoleCreate, controlRoleUpdate, controlStaffInvite, controlStaffInviteAcceptance, controlStaffRoleAssignment } from '@nventra/types';
+import { AUTH_LIMIT_MESSAGE, AuthLimitException } from '../auth-limit.js';
 import { clientAddress } from '../client-address.js';
 import { StaffAuth } from './staff-auth.js';
 
@@ -20,6 +21,11 @@ export class StaffExceptionFilter implements ExceptionFilter {
   catch(err: unknown, host: ArgumentsHost) {
     const res = host.switchToHttp().getResponse<ServerResponse>();
     res.statusCode = err instanceof HttpException ? err.getStatus() : 500;
+    if (err instanceof AuthLimitException) {
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.end(AUTH_LIMIT_MESSAGE);
+      return;
+    }
     res.end();
   }
 }
