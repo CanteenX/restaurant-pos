@@ -5,9 +5,9 @@ import { Copy, ExternalLink, KeyRound } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { useState } from "react";
 import { toast } from "@/lib/toast";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Label } from "@/components/ui/label";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
+import { Label } from "@nventra/ui/components/label";
 import { Switch } from "@/components/ui/switch";
 import {
   useSetKiosk,

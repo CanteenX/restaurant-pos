@@ -2,7 +2,7 @@
 
 import { useI18n } from "@/lib/i18n/context";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import {
   Dialog,
   DialogContent,
@@ -10,9 +10,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+} from "@/components/ui-adapters/dialog";
+import { Input } from "@nventra/ui/components/input";
+import { Label } from "@nventra/ui/components/label";
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
 import { useCancelOrder } from "@/hooks/use-orders";
 import { ApiError } from "@/lib/api";

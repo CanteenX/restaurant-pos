@@ -3,21 +3,21 @@
 import { Minus, Plus, X } from "lucide-react";
 import { useState } from "react";
 import { toast } from "@/lib/toast";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import {
   Dialog,
   DialogContent,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
+} from "@/components/ui-adapters/dialog";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@nventra/ui/components/select";
 import { useComboComponents, useSetComboComponents, type ComboComponent } from "@/hooks/use-combos";
 import type { MenuItem } from "@/hooks/use-menu";
 import { ApiError } from "@/lib/api";

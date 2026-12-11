@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Skeleton } from '@/components/ui/skeleton';
+import { Skeleton } from '@nventra/ui/components/skeleton';
 
 // Small presentation helpers shared by the business, billing and plan panels.
 export const sectionSpacing = 'mt-5';

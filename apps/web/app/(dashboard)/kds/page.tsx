@@ -8,7 +8,7 @@ import { IncomingOrderCard } from "@/components/kds/incoming-order-card";
 import { LiveStatus } from "@/components/kds/live-status";
 import { TicketCard } from "@/components/kds/ticket-card";
 import { QueryError } from "@/components/ui/query-error";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
 import { useBranch } from "@/hooks/use-branch";
 import { useKdsSound } from "@/hooks/use-kds-sound";

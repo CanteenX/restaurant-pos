@@ -3,7 +3,7 @@
 import { CheckCircle2, Loader2, QrCode } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import {
   useGatewayAttempt,
   useStartGatewayAttempt,

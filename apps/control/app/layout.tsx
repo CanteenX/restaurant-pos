@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Toaster } from '@/components/ui/sonner';
+import { Toaster } from '@nventra/ui/components/sonner';
 import { geistSans } from './fonts';
 import './globals.css';
 

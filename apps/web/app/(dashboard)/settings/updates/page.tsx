@@ -5,9 +5,9 @@ import { useState } from "react";
 import { toast } from "@/lib/toast";
 import { NavDot } from "@/components/layout/nav-dot";
 import { SettingsTabs } from "@/components/settings/settings-tabs";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Badge } from "@nventra/ui/components/badge";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
 import {
   Dialog,
   DialogClose,
@@ -16,8 +16,8 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { Skeleton } from "@/components/ui/skeleton";
+} from "@/components/ui-adapters/dialog";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import { useApplyUpdate, useUpdateCheck, useUpdateProgress } from "@/hooks/use-updates";
 import { ApiError } from "@/lib/api";
 import { describeProgress, type UpdateProgress } from "@/lib/update-progress";

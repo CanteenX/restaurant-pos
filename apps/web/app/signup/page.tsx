@@ -8,10 +8,10 @@ import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { StatusNote, useNoteToast } from "@/components/ui/status-note";
 import { Logo } from "@/components/layout/logo";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { PasswordInput } from "@/components/ui/password-input";
-import { Label } from "@/components/ui/label";
+import { Button } from "@nventra/ui/components/button";
+import { Input } from "@nventra/ui/components/input";
+import { PasswordInput } from "@/components/ui-adapters/password-input";
+import { Label } from "@nventra/ui/components/label";
 import { useRegister } from "@/hooks/use-auth";
 import { ApiError } from "@/lib/api";
 

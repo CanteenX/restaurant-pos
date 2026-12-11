@@ -17,7 +17,7 @@ import { ScaleDialog } from "@/components/pos/scale-dialog";
 import { PosTablePicker } from "@/components/pos/pos-table-picker";
 import { ProductGrid } from "@/components/pos/product-grid";
 import { BarcodeScanner } from "@/components/pos/barcode-scanner";
-import { Card } from "@/components/ui/card";
+import { Card } from "@nventra/ui/components/card";
 import { useBranch } from "@/hooks/use-branch";
 import { useMenuItems, type MenuItem } from "@/hooks/use-menu";
 import {

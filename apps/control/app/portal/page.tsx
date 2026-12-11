@@ -8,11 +8,11 @@ import { ChevronDownIcon, Loader2Icon, LogOutIcon } from 'lucide-react';
 import { AuthCard } from '@/components/auth-layout';
 import { SimpleShell } from '@/components/simple-shell';
 import { FormField } from '@/components/form-field';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { PasswordInput } from '@/components/ui/password-input';
+import { ControlButton as Button } from '@nventra/ui/components/button';
+import { ControlInput as Input } from '@nventra/ui/components/input';
+import { ControlPasswordInput as PasswordInput } from '@nventra/ui/components/password-input';
 import { SectionCard } from '@/components/section-card';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@nventra/ui/components/dropdown-menu';
 
 type Principal = { accountId: string; businessId: string; email: string };
 type Summary = {

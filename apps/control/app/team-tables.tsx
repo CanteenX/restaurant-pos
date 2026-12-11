@@ -1,6 +1,6 @@
 import { LockIcon } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { ControlButton as Button } from '@nventra/ui/components/button';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@nventra/ui/components/table';
 import { TableRegion } from '@/components/data-table';
 import { StatusBadge } from '@/components/status-badge';
 import type { Role, Staff } from './team-types';

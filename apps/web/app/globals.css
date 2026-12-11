@@ -4,6 +4,8 @@
 
 @import "@nventra/ui/theme.css";
 
+@source "../../../packages/ui/components";
+
 @theme inline {
   --font-sans: var(--font-geist-sans), var(--font-devanagari);
   --font-mono: var(--font-geist-mono);

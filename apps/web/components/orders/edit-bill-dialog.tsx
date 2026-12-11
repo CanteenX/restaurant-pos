@@ -3,17 +3,17 @@
 import { Minus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { StatusNote, useNoteToast } from "@/components/ui/status-note";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
+} from "@/components/ui-adapters/dialog";
+import { Input } from "@nventra/ui/components/input";
+import { Label } from "@nventra/ui/components/label";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import {
   useOrder,
   useRemoveOrderItem,

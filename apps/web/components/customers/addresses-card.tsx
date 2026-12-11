@@ -4,18 +4,18 @@ import { useI18n } from "@/lib/i18n/context";
 import { formatCustomerAddress } from "@nventra/types";
 import { MapPin, Pencil, Plus, Star, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Badge } from "@nventra/ui/components/badge";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
 import {
   Dialog,
   DialogContent,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+} from "@/components/ui-adapters/dialog";
+import { Input } from "@nventra/ui/components/input";
+import { Label } from "@nventra/ui/components/label";
 import { StatusNote, useNoteToast } from "@/components/ui/status-note";
 import {
   useAddAddress,

@@ -13,7 +13,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+} from "@nventra/ui/components/dropdown-menu";
 import { DeleteAccountDialog } from "@/components/layout/delete-account-dialog";
 import { useLogout, useRevokeMySessions } from "@/hooks/use-auth";
 import { ApiError } from "@/lib/api";

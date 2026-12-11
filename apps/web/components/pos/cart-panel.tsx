@@ -1,16 +1,16 @@
 "use client";
 
 import { Minus, Plus, ShoppingCart, Trash2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
-import { Input } from "@/components/ui/input";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+} from "@nventra/ui/components/select";
+import { Input } from "@nventra/ui/components/input";
+import { Tabs, TabsList, TabsTrigger } from "@nventra/ui/components/tabs";
 import type { CartLine } from "@/components/pos/cart-line";
 import { SavedAddressPicker } from "@/components/pos/saved-address-picker";
 import type { RestaurantTable } from "@/hooks/use-tables";

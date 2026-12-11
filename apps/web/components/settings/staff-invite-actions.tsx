@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import { useRevokeStaffInvite, useSendStaffInvite, type StaffMember } from "@/hooks/use-staff";
 import { ApiError } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/context";

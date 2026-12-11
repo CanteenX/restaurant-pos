@@ -1,6 +1,6 @@
 "use client";
 
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import { QueryError } from "@/components/ui/query-error";
 import { useSupplierPerformance } from "@/hooks/use-inventory";
 import { formatCurrency } from "@/lib/format";

@@ -3,8 +3,8 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { call } from './api';
 import { FormField } from '@/components/form-field';
-import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
+import { ControlButton as Button } from '@nventra/ui/components/button';
+import { ControlTextarea as Textarea } from '@nventra/ui/components/textarea';
 import { LoaderCircle } from 'lucide-react';
 
 export type ReplyTarget = { address: string; verified: boolean };

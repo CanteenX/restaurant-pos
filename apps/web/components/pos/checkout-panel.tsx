@@ -5,9 +5,9 @@ import { ArrowLeft, CheckCircle2, ChefHat, Pencil, Printer } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { StatusNote, useNoteToast } from "@/components/ui/status-note";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Button } from "@nventra/ui/components/button";
+import { Input } from "@nventra/ui/components/input";
+import { Label } from "@nventra/ui/components/label";
 import { QueryError } from "@/components/ui/query-error";
 import { PaymentMethodButtons } from "@/components/pos/payment-method-buttons";
 import { CustomerPicker } from "@/components/pos/customer-picker";

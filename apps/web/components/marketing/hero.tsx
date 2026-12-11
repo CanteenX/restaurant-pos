@@ -3,7 +3,7 @@
 import { ArrowRight, Github } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import { downloadHref } from "@/lib/downloads";
 import { PosMockup } from "@/components/marketing/pos-mockup";
 

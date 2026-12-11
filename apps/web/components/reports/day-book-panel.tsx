@@ -3,10 +3,10 @@
 import type { DayBookEntry, DayBookResult } from "@nventra/types";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui-adapters/dialog";
+import { Input } from "@nventra/ui/components/input";
 import type { OrderDetail } from "@/hooks/use-orders";
 import { api } from "@/lib/api";
 import { useI18n, type TranslationKey } from "@/lib/i18n/context";

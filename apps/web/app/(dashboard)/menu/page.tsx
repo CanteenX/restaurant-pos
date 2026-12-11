@@ -10,13 +10,13 @@ import { AddItemDialog } from "@/components/menu/add-item-dialog";
 import { ComboComponentsDialog } from "@/components/menu/combo-components-dialog";
 import { EditCategoryDialog } from "@/components/menu/edit-category-dialog";
 import { EditItemDialog } from "@/components/menu/edit-item-dialog";
-import { Badge } from "@/components/ui/badge";
+import { Badge } from "@nventra/ui/components/badge";
 import { UploadImage } from "@/components/ui/upload-image";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@nventra/ui/components/button";
 import Link from "next/link";
 import { ResponsiveTabs } from "@/components/ui/nav-picker";
-import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Card } from "@nventra/ui/components/card";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import {
   Table,
   TableBody,
@@ -24,7 +24,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@nventra/ui/components/table";
 import { useI18n } from "@/lib/i18n/context";
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
 import { useBranch } from "@/hooks/use-branch";

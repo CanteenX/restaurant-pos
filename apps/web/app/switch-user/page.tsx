@@ -7,7 +7,7 @@ import { AlertCircle, ArrowLeft } from "lucide-react";
 import { Logo } from "@/components/layout/logo";
 import { PinPad } from "@/components/auth/pin-pad";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import { usePinLogin } from "@/hooks/use-auth";
 import { ApiError } from "@/lib/api";
 import {

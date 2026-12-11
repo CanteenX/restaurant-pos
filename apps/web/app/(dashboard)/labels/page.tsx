@@ -3,10 +3,10 @@
 import { Suspense, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import type { LabelLanguage, LabelSpec } from "@nventra/types";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
+import { Input } from "@nventra/ui/components/input";
+import { Label } from "@nventra/ui/components/label";
 import { useBranch } from "@/hooks/use-branch";
 import { useIngredients } from "@/hooks/use-inventory";
 import { useMenuItems } from "@/hooks/use-menu";

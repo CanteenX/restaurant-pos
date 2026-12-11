@@ -7,7 +7,7 @@ const { h, render } = require('../test-render.cjs');
 
 test('FormField labels its control by exact text and links hint and error outside the label', () => {
   const { FormField } = require('./form-field.tsx');
-  const { Input } = require('./ui/input.tsx');
+  const { ControlInput: Input } = require('@nventra/ui/components/input');
   const html = render(h(FormField, { label: 'Password', hint: 'At least 12 characters', error: 'Too short' },
     h(Input, { name: 'password', type: 'password' })));
   const id = html.match(/<input[^>]*\sid="([^"]+)"/)[1];
@@ -73,20 +73,20 @@ test('EmptyState shows its title and optional action without a live role', () =>
 });
 
 test('Button keeps an explicit submit type, and defaults to a non-submitting button', () => {
-  const { Button } = require('./ui/button.tsx');
+  const { ControlButton: Button } = require('@nventra/ui/components/button');
   assert.match(render(h(Button, { type: 'submit' }, 'Continue')), /type="submit"/);
   assert.match(render(h(Button, null, 'Back')), /type="button"/);
 });
 
 test('PasswordInput keeps the field name and offers a labelled show/hide toggle', () => {
-  const { PasswordInput } = require('./ui/password-input.tsx');
+  const { ControlPasswordInput: PasswordInput } = require('@nventra/ui/components/password-input');
   const html = render(h(PasswordInput, { name: 'password', id: 'pw' }));
   assert.match(html, /<input[^>]*type="password"[^>]*name="password"|<input[^>]*name="password"[^>]*type="password"/);
   assert.match(html, /<button[^>]*type="button"[^>]*aria-label="Show password"[^>]*aria-pressed="false"/);
 });
 
 test('NativeSelect stays a native select so combobox roles and selectOption keep working', () => {
-  const { NativeSelect } = require('./ui/native-select.tsx');
+  const { NativeSelect } = require('@nventra/ui/components/native-select');
   const html = render(h(NativeSelect, { name: 'plan', defaultValue: '' }, h('option', { value: '' }, 'Choose a plan')));
   assert.match(html, /<select[^>]*name="plan"/);
 });

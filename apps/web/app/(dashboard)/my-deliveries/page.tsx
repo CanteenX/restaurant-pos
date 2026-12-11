@@ -2,10 +2,10 @@
 
 import { Bike, CheckCircle2, ChefHat, MapPin, Navigation, Phone, ShoppingBag, XCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Badge } from "@nventra/ui/components/badge";
+import { Button, buttonVariants } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
   playNewDeliveryAlert,

@@ -7,7 +7,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@nventra/ui/components/select";
 import { LOCALES, LOCALE_LABELS, useI18n, type Locale } from "@/lib/i18n/context";
 
 /** Small reusable language picker — used in the staff sidebar and on the

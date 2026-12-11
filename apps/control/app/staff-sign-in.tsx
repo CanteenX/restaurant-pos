@@ -6,9 +6,9 @@ import { useId, useState } from 'react';
 import { ChevronDownIcon, KeyRoundIcon } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { FormField } from '@/components/form-field';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { PasswordInput } from '@/components/ui/password-input';
+import { ControlButton as Button } from '@nventra/ui/components/button';
+import { ControlInput as Input } from '@nventra/ui/components/input';
+import { ControlPasswordInput as PasswordInput } from '@nventra/ui/components/password-input';
 import { otpauthUri } from '@/lib/otpauth';
 import { cn } from '@/lib/utils';
 

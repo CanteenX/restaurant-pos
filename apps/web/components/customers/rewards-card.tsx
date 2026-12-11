@@ -2,8 +2,8 @@
 
 import { useI18n } from "@/lib/i18n/context";
 import { Gift } from "lucide-react";
-import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Card } from "@nventra/ui/components/card";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import { useCustomerRewards } from "@/hooks/use-customers";
 import { formatCurrency } from "@/lib/format";
 

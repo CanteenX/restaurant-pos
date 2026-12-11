@@ -2,10 +2,10 @@
 
 import * as React from "react"
 
-import { Button } from "@/components/ui/button"
+import { ControlButton as Button } from "@nventra/ui/components/button"
 import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-} from "@/components/ui/dialog"
+  Dialog, ControlDialogContent as DialogContent, DialogDescription, ControlDialogFooter as DialogFooter, DialogHeader, DialogTitle,
+} from "@nventra/ui/components/dialog"
 
 // Modal confirmation for destructive or account-changing actions. Controlled:
 // the screen keeps its own "which action is pending" state and busy flag.

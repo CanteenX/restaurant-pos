@@ -6,8 +6,8 @@
 import { useState } from 'react';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { FormField } from '@/components/form-field';
-import { Button } from '@/components/ui/button';
-import { PasswordInput } from '@/components/ui/password-input';
+import { ControlButton as Button } from '@nventra/ui/components/button';
+import { ControlPasswordInput as PasswordInput } from '@nventra/ui/components/password-input';
 
 const SIMULATED_WRITE_MS = 1500;
 

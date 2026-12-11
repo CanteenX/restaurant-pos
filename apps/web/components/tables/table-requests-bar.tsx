@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BellRing, Receipt } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/context";
 

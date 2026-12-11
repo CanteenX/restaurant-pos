@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { AuthLayout } from '@/components/auth-layout';
-import { buttonVariants } from '@/components/ui/button';
+import { controlButtonVariants as buttonVariants } from '@nventra/ui/components/button';
 
 export default function PortalNotFound() {
   return <AuthLayout product="Customer portal" title="Portal page not found"

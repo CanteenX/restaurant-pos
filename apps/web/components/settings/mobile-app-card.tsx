@@ -4,7 +4,7 @@ import { useI18n } from "@/lib/i18n/context";
 import { Smartphone } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { useSyncExternalStore } from "react";
-import { Card } from "@/components/ui/card";
+import { Card } from "@nventra/ui/components/card";
 
 const noop = () => () => undefined;
 const origin = () => window.location.origin;

@@ -10,12 +10,12 @@ import { EmptyState } from '@/components/empty-state';
 import { FormField } from '@/components/form-field';
 import { SectionCard } from '@/components/section-card';
 import { StatusBadge } from '@/components/status-badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import { NativeSelect } from '@/components/ui/native-select';
-import { Skeleton } from '@/components/ui/skeleton';
-import { toast } from '@/components/ui/sonner';
-import { Textarea } from '@/components/ui/textarea';
+import { ControlButton as Button } from '@nventra/ui/components/button';
+import { ControlCard as Card, CardContent } from '@nventra/ui/components/card';
+import { NativeSelect } from '@nventra/ui/components/native-select';
+import { Skeleton } from '@nventra/ui/components/skeleton';
+import { toast } from '@nventra/ui/components/sonner';
+import { ControlTextarea as Textarea } from '@nventra/ui/components/textarea';
 
 export const statuses = ticketPatch.shape.status.unwrap().options;
 const priorities = ticketPatch.shape.priority.unwrap().options;

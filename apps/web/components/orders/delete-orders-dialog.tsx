@@ -3,7 +3,7 @@
 import { ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { toast } from "@/lib/toast";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import {
   Dialog,
   DialogContent,
@@ -11,9 +11,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { PasswordInput } from "@/components/ui/password-input";
-import { Label } from "@/components/ui/label";
+} from "@/components/ui-adapters/dialog";
+import { PasswordInput } from "@/components/ui-adapters/password-input";
+import { Label } from "@nventra/ui/components/label";
 import { useDeleteOrders } from "@/hooks/use-orders";
 import { ApiError } from "@/lib/api";
 

@@ -6,10 +6,10 @@ import { use } from "react";
 import { toast } from "@/lib/toast";
 import { ReceivePoDialog } from "@/components/inventory/receive-po-dialog";
 import { ReturnItemsDialog } from "@/components/inventory/return-items-dialog";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Badge } from "@nventra/ui/components/badge";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import {
   Table,
   TableBody,
@@ -17,7 +17,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@nventra/ui/components/table";
 import { useBranch } from "@/hooks/use-branch";
 import {
   usePurchaseOrder,

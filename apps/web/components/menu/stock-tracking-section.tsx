@@ -4,9 +4,9 @@ import type { IngredientUnit } from "@nventra/types";
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "@/lib/toast";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Button } from "@nventra/ui/components/button";
+import { Input } from "@nventra/ui/components/input";
+import { Label } from "@nventra/ui/components/label";
 import { UnitSelect, usePackSizes } from "@/components/inventory/unit-select";
 import {
   useIngredients,

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { canManageControlStaff } from '@nventra/types/dist/permissions';
 import { call, ApiError, pagePath, useRequestScope, type Page, type Session } from './api';
 import { PlusIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { ControlButton as Button } from '@nventra/ui/components/button';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { EmptyState } from '@/components/empty-state';
 import { PageHeader } from '@/components/page-header';

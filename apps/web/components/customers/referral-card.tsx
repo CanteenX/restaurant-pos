@@ -3,10 +3,10 @@
 import { useI18n } from "@/lib/i18n/context";
 import { Users } from "lucide-react";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
+import { Input } from "@nventra/ui/components/input";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import { useApplyReferralCode, useCustomerReferrals } from "@/hooks/use-customers";
 import { ApiError } from "@/lib/api";
 import { isPlausibleReferralCode, normalizeReferralCode } from "@/lib/referrals";
