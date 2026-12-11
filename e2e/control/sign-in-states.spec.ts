@@ -26,6 +26,7 @@ test.describe('staff sign-in: hidden enrollment proof', () => {
     await expect(page.getByRole('button', { name: 'First-time setup?' })).toHaveAttribute('aria-expanded', 'true');
     await expect(page.getByLabel('Enrollment proof')).toBeVisible();
     await expect(page.getByLabel('Enrollment proof')).toHaveValue('stale-proof');
+    await expect(page.getByLabel('Enrollment proof')).toBeFocused();
     expect(calls).toHaveLength(0);
     // With the proof now visible, the next submit is sent as before.
     await page.getByRole('button', { name: 'Continue' }).click();
@@ -56,6 +57,38 @@ test.describe('staff sign-in: hidden enrollment proof', () => {
     await toggle.click();
     await expect(page.getByText('Proof entered', { exact: true })).toHaveCount(0);
   });
+});
+
+test('staff sign-out resets the first-time setup disclosure', async ({ page }) => {
+  let signedIn = false;
+  await page.route('**' + prefix + '/staff/**', async (route) => {
+    const path = new URL(route.request().url()).pathname.slice(prefix.length + 1);
+    if (path === 'staff/session/challenge') return json(route, 200, { challenge: 'fixture-challenge' });
+    if (path === 'staff/session/verify') {
+      signedIn = true;
+      return json(route, 200);
+    }
+    if (path === 'staff/session/logout') {
+      signedIn = false;
+      return json(route, 200);
+    }
+    if (path === 'staff/session' && signedIn) {
+      return json(route, 200, { staffId: 'staff-fixture', grants: [], verifiedAt: '2026-12-11T00:00:00Z' });
+    }
+    return json(route, 401);
+  });
+  await page.goto('/');
+  const setup = page.getByRole('button', { name: 'First-time setup?' });
+  await setup.click();
+  await expect(setup).toHaveAttribute('aria-expanded', 'true');
+  await page.getByLabel('Email').fill('owner@example.test');
+  await page.getByLabel('Password', { exact: true }).fill('browser fixture passphrase');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByLabel('Verification code').fill('123456');
+  await page.getByRole('button', { name: 'Verify' }).click();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(setup).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByLabel('Enrollment proof')).toBeHidden();
 });
 
 test('portal live regions stay the same nodes from sign-in into the workspace', async ({ page }) => {

@@ -111,6 +111,7 @@ test('sign-in and ticket creation use only same-origin public portal paths and r
   await accountMenu.press('Enter');
   await signOut.press('Enter');
   await expect(page.getByRole('heading', { name: 'Customer portal sign-in' })).toBeVisible();
+  await expect(page.getByLabel('Email')).toBeFocused();
   await expect(topBar.getByText('Customer portal', { exact: true })).toBeVisible();
   await expect(topBar.getByText(business.displayName, { exact: true })).toHaveCount(0);
 });
