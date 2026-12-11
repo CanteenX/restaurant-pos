@@ -51,6 +51,20 @@ describe('acquireWriterLock', () => {
     expect(create.mock.calls[0][0]).toMatchObject({ timeoutMs: 1234 });
   });
 
+  it.each([
+    'postgresql://u:p@db:6432/pos?pgbouncer=true',
+    'postgresql://u:p@ep-cool-1234-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require',
+  ])('refuses a transaction-pooler DATABASE_URL (%s)', async (url) => {
+    const create = jest.fn();
+    await expect(
+      acquireWriterLock(
+        { DATABASE_URL: url },
+        { logger: quietLogger(), exit: jest.fn(), createLock: create },
+      ),
+    ).rejects.toThrow(/direct database connection/);
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it('exits non-zero when the held lock is lost at runtime', async () => {
     const exit = jest.fn();
     const logger = quietLogger();

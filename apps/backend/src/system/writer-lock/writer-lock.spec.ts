@@ -46,19 +46,18 @@ class FakeConnection extends EventEmitter implements LockConnection {
 function sessionResponder(tryLockResults: boolean[], heldAfter = true) {
   const state = { held: false, calls: 0 };
   const respond: Responder = (sql) => {
-    if (sql.includes('set_config')) return [{ set_config: '30s' }];
     if (sql.includes('pg_try_advisory_lock')) {
       const acquired = tryLockResults[state.calls++] ?? false;
       state.held = acquired;
-      return [{ acquired }];
+      return [{ outcome: acquired ? 'acquired:t' : 'busy', pid: 4242 }];
     }
-    if (sql.includes('pg_backend_pid()'))
-      return [{ held: state.held && heldAfter }];
-    if (sql.includes('FROM pg_locks')) return [{ pid: 4242 }];
     if (sql.includes('pg_advisory_unlock')) {
       state.held = false;
       return [{ pg_advisory_unlock: true }];
     }
+    if (sql.includes('idle_session_timeout')) return [{ set_config: '30s' }];
+    if (sql.includes('AS held')) return [{ held: state.held && heldAfter }];
+    if (sql.includes('FROM pg_locks')) return [{ pid: 4242 }];
     throw new Error(`unexpected SQL: ${sql}`);
   };
   return { respond, state };
@@ -444,5 +443,118 @@ describe('WriterLock.release', () => {
 
     expect(conn.ended).toBe(true);
     expect(logger.warn).toHaveBeenCalled();
+  });
+});
+
+/**
+ * A PostgreSQL server behind a transaction pooler: every query runs on the
+ * server session `route` picks, so session state (advisory locks, settings,
+ * pid) is shared between whichever clients land on it.
+ */
+class PooledServer {
+  readonly sessions: {
+    pid: number;
+    locks: number;
+    settings: Map<string, string>;
+  }[];
+  route: () => number = () => 0;
+
+  constructor(count: number) {
+    this.sessions = Array.from({ length: count }, (_, i) => ({
+      pid: 1000 + i,
+      locks: 0,
+      settings: new Map<string, string>(),
+    }));
+  }
+
+  private holder() {
+    return this.sessions.find((s) => s.locks > 0) ?? null;
+  }
+
+  client(): FakeConnection {
+    return new FakeConnection((sql, values = []) =>
+      this.run(this.sessions[this.route()], sql, values),
+    );
+  }
+
+  private run(
+    s: PooledServer['sessions'][number],
+    sql: string,
+    values: unknown[],
+  ): unknown[] {
+    const setting = (name: string) => s.settings.get(name) ?? '';
+    if (sql.includes('pg_try_advisory_lock')) {
+      const holder = this.holder();
+      const free = !holder || holder === s;
+      const tokenMatch = /current_setting\('([^']+)'/.exec(sql);
+      if (!tokenMatch) {
+        if (free) s.locks += 1;
+        return [{ acquired: free }];
+      }
+      const current = setting(tokenMatch[1]);
+      if (current !== '' && current !== values[1]) {
+        return [{ outcome: 'foreign', pid: s.pid }];
+      }
+      if (!free) return [{ outcome: 'busy', pid: s.pid }];
+      s.locks += 1;
+      s.settings.set(tokenMatch[1], String(values[1]));
+      return [{ outcome: `acquired:${String(values[1])}`, pid: s.pid }];
+    }
+    if (sql.includes('idle_session_timeout')) return [{ set_config: '30s' }];
+    if (sql.includes('pg_advisory_unlock')) {
+      if (s.locks > 0) s.locks -= 1;
+      const tokenMatch = /set_config\('([^']+)', ''/.exec(sql);
+      if (tokenMatch) s.settings.delete(tokenMatch[1]);
+      return [{ pg_advisory_unlock: true }];
+    }
+    if (sql.includes('pg_backend_pid()') && sql.includes('AS held')) {
+      const tokenMatch = /current_setting\('([^']+)'/.exec(sql);
+      const lockedHere = s.locks > 0;
+      if (!tokenMatch) return [{ held: lockedHere }];
+      return [
+        {
+          held:
+            lockedHere &&
+            setting(tokenMatch[1]) === values[1] &&
+            s.pid === Number(values[2]),
+        },
+      ];
+    }
+    if (sql.includes('FROM pg_locks')) {
+      return [{ pid: this.holder()?.pid ?? null }];
+    }
+    throw new Error(`unexpected SQL: ${sql}`);
+  }
+}
+
+describe('WriterLock behind a transaction pooler', () => {
+  it('a second backend on the same pooled server session never also holds the lock', async () => {
+    const server = new PooledServer(1);
+    const first = build([server.client()]);
+    await first.lock.acquire();
+
+    const second = build([server.client()], { timeoutMs: 0 });
+    await expect(second.lock.acquire()).rejects.toBeInstanceOf(
+      WriterLockMisconfiguredError,
+    );
+    expect(second.lock.isHealthy()).toBe(false);
+    expect(first.lock.isHealthy()).toBe(true);
+    await first.lock.release();
+  });
+
+  it('a heartbeat the pooler runs on another server session loses the lock', async () => {
+    const server = new PooledServer(2);
+    const { lock, onLost } = build([server.client()]);
+    await lock.acquire();
+    expect(lock.isHealthy()).toBe(true);
+
+    // The pooler hands the next transaction to another server session, which
+    // has its own copy of the lock state: never a session this guard owns.
+    server.sessions[1].locks = 1;
+    server.route = () => 1;
+    await lock.checkHeld();
+
+    expect(lock.state).toBe('lost');
+    expect(onLost).toHaveBeenCalledTimes(1);
   });
 });

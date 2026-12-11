@@ -9,7 +9,7 @@ Release notes for changes that affect existing installs. Newest first.
 **What you need to do.**
 - Stock Compose, CasaOS and Debian installs: nothing. The in-app updater and `docker compose up -d` stop the old backend before starting the new one.
 - Never run two backends against one database (for example a second Compose project, or a manually started `node dist/src/main.js`, pointed at the same `DATABASE_URL`). From this version the second one will not start.
-- An external database must be reached directly. A transaction pooler (PgBouncer in transaction mode, Neon `-pooler` URLs) cannot hold a session lock; the backend detects this and refuses to start.
+- An external database must be reached directly. A transaction pooler (PgBouncer in transaction mode, Neon `-pooler` URLs) cannot hold a session lock; the backend refuses a pooler URL (`pgbouncer=true`, a `-pooler` host) and detects a shared pooled session, and refuses to start.
 - Settings: `NVENTRA_WRITER_LOCK_TIMEOUT_MS` (default `60000`, maximum `600000`) is the wait for the previous backend to stop. `NVENTRA_WRITER_LOCK=off` disables the lock (a warning is logged); use it only for development or tests.
 - The Render demo must be deployed manually and drain-first; see [DEPLOY-DEMO.md](DEPLOY-DEMO.md).
 

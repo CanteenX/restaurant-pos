@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 /**
  * Single-writer guard (#391, owner decision 11 Dec 2026).
@@ -87,13 +87,34 @@ export const HEARTBEAT_FAILURE_LIMIT = 2;
 const KEY_MATCH = `locktype = 'advisory' AND granted AND objsubid = 1
   AND ((classid::bigint << 32) | objid::bigint) = $1::bigint`;
 const SQL_SET_IDLE = `SELECT set_config('idle_session_timeout', $1, false)`;
-const SQL_TRY_LOCK = 'SELECT pg_try_advisory_lock($1::bigint) AS acquired';
+/**
+ * Session setting carrying the holder's per-process token. A transaction
+ * pooler can hand one server session to several clients; advisory locks are
+ * re-entrant per session, so a second backend there would be "granted" the
+ * lock too. The token tells the sessions apart (#391).
+ */
+const TOKEN_SETTING = 'nventra.writer_token';
+// One statement, so a pooler cannot split it across server sessions. CASE
+// evaluates in order: a session already carrying another writer's token is
+// refused before the lock is tried; the token is stamped only when granted.
+const SQL_TRY_LOCK = `SELECT CASE
+    WHEN coalesce(current_setting('${TOKEN_SETTING}', true), '') NOT IN ('', $2::text)
+      THEN 'foreign'
+    WHEN pg_try_advisory_lock($1::bigint)
+      THEN 'acquired:' || set_config('${TOKEN_SETTING}', $2::text, false)
+    ELSE 'busy'
+  END AS outcome, pg_backend_pid() AS pid`;
+// Held here means: granted to this session, the session still carries this
+// process's token, and it is the session that took the lock.
 const SQL_HELD_HERE = `SELECT EXISTS (SELECT 1 FROM pg_locks
-  WHERE ${KEY_MATCH} AND pid = pg_backend_pid()) AS held`;
+    WHERE ${KEY_MATCH} AND pid = pg_backend_pid())
+  AND coalesce(current_setting('${TOKEN_SETTING}', true), '') = $2::text
+  AND pg_backend_pid() = $3::integer AS held`;
 const SQL_HOLDER = `SELECT pid FROM pg_locks WHERE ${KEY_MATCH}
   AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
   LIMIT 1`;
-const SQL_UNLOCK = 'SELECT pg_advisory_unlock($1::bigint)';
+const SQL_UNLOCK = `SELECT pg_advisory_unlock($1::bigint),
+  set_config('${TOKEN_SETTING}', '', false)`;
 
 type Attempt =
   | { kind: 'acquired' }
@@ -112,6 +133,9 @@ export class WriterLock {
   private heartbeat: NodeJS.Timeout | null = null;
   private heartbeatInFlight = false;
   private heartbeatFailures = 0;
+  /** Backend pid of the session that took the lock. */
+  private sessionPid: number | null = null;
+  private readonly token = randomUUID();
   private readonly keyParam: string;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -180,9 +204,10 @@ export class WriterLock {
     if (!this.conn) return this.markLost('no lock connection');
     this.heartbeatInFlight = true;
     try {
-      const { rows } = await this.conn.query<{ held: boolean }>(SQL_HELD_HERE, [
-        this.keyParam,
-      ]);
+      const { rows } = await this.conn.query<{ held: boolean }>(
+        SQL_HELD_HERE,
+        this.heldParams(),
+      );
       this.heartbeatFailures = 0;
       if (!rows[0]?.held) this.markLost('lock no longer held by its session');
     } catch (err) {
@@ -221,10 +246,20 @@ export class WriterLock {
   private async tryOnce(): Promise<Attempt> {
     try {
       const conn = this.conn ?? (await this.openConnection());
-      const { rows } = await conn.query<{ acquired: boolean }>(SQL_TRY_LOCK, [
-        this.keyParam,
-      ]);
-      if (rows[0]?.acquired) {
+      const { rows } = await conn.query<{ outcome: string; pid: number }>(
+        SQL_TRY_LOCK,
+        [this.keyParam, this.token],
+      );
+      const outcome = rows[0]?.outcome ?? 'busy';
+      if (outcome === 'foreign') {
+        throw new WriterLockMisconfiguredError(
+          "this database session already carries another backend's single-writer lock; " +
+            'DATABASE_URL goes through a transaction pooler that shares server sessions. ' +
+            'Use a direct database connection.',
+        );
+      }
+      if (outcome.startsWith('acquired')) {
+        this.sessionPid = rows[0].pid;
         await this.assertHeldOnThisSession(conn);
         // The socket may have closed after the reply: then the lock is gone.
         if (this.conn !== conn) {
@@ -264,14 +299,19 @@ export class WriterLock {
   // A transaction pooler (e.g. PgBouncer transaction mode, Neon "-pooler")
   // grants the lock on one server session and runs the next query on another.
   private async assertHeldOnThisSession(conn: LockConnection): Promise<void> {
-    const { rows } = await conn.query<{ held: boolean }>(SQL_HELD_HERE, [
-      this.keyParam,
-    ]);
+    const { rows } = await conn.query<{ held: boolean }>(
+      SQL_HELD_HERE,
+      this.heldParams(),
+    );
     if (rows[0]?.held) return;
     throw new WriterLockMisconfiguredError(
       'the single-writer lock is not visible on its own database session; ' +
         'DATABASE_URL must be a direct (session) connection, not a transaction pooler',
     );
+  }
+
+  private heldParams(): unknown[] {
+    return [this.keyParam, this.token, this.sessionPid];
   }
 
   private startHolding(): void {

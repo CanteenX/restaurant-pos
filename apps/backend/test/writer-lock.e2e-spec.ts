@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { Client } from 'pg';
 import {
+  LockConnection,
   WriterLock,
+  WriterLockMisconfiguredError,
   WriterLockUnavailableError,
 } from '../src/system/writer-lock/writer-lock';
 import { createPgLockConnection } from '../src/system/writer-lock/writer-lock.bootstrap';
@@ -124,5 +126,43 @@ describe('WriterLock against PostgreSQL', () => {
 
     expect(lock.isHealthy()).toBe(true);
     expect(onLost).not.toHaveBeenCalled();
+  });
+  it('a second guard on the same server session (a transaction pooler) is refused', async () => {
+    // One real server session, handed to two guards as a pooler would.
+    let shared!: LockConnection;
+    const first = track(
+      new WriterLock({
+        key,
+        timeoutMs: 0,
+        heartbeatMs: 60_000,
+        idleSessionTimeoutMs: 30_000,
+        createConnection: () => (shared = createPgLockConnection(url)),
+        onLost: () => {},
+        logger: quiet,
+      }),
+    );
+    await first.acquire();
+    const pooled: LockConnection = {
+      connect: () => Promise.resolve(),
+      query: (text, values) => shared.query(text, values),
+      end: () => Promise.resolve(),
+      on: () => pooled,
+    };
+    const second = new WriterLock({
+      key,
+      timeoutMs: 0,
+      heartbeatMs: 60_000,
+      idleSessionTimeoutMs: 30_000,
+      createConnection: () => pooled,
+      onLost: () => {},
+      logger: quiet,
+    });
+
+    await expect(second.acquire()).rejects.toBeInstanceOf(
+      WriterLockMisconfiguredError,
+    );
+    expect(second.isHealthy()).toBe(false);
+    await first.checkHeld();
+    expect(first.isHealthy()).toBe(true);
   });
 });

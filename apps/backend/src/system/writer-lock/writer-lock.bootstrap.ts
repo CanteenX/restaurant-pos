@@ -37,6 +37,27 @@ const PRISMA_ONLY_PARAMS = [
 ];
 
 /**
+ * Refuses a DATABASE_URL that names a transaction pooler (Prisma's
+ * `pgbouncer=true` hint, a Neon `-pooler` host). A session lock cannot fence
+ * writers through one: the pooler shares server sessions between clients.
+ * The lock session also fences pooled sessions it cannot recognise by URL.
+ */
+export function assertSessionConnection(url: string): void {
+  const parsed = new URL(url);
+  const pgbouncer = parsed.searchParams.get('pgbouncer')?.toLowerCase();
+  const pooled =
+    pgbouncer === 'true' ||
+    pgbouncer === '1' ||
+    parsed.hostname.split('.')[0].endsWith('-pooler');
+  if (pooled) {
+    throw new Error(
+      'DATABASE_URL points at a transaction pooler (pgbouncer=true or a "-pooler" host). ' +
+        'The single-writer lock needs a direct database connection: use the direct connection string.',
+    );
+  }
+}
+
+/**
  * node-postgres settings for the lock session derived from Prisma's
  * DATABASE_URL. Prisma's `sslaccept=accept_invalid_certs` (TLS without
  * certificate checks) is mapped to the equivalent node-postgres option, so
@@ -105,6 +126,7 @@ export async function acquireWriterLock(
   if (!url) {
     throw new Error('DATABASE_URL is required for the single-writer lock');
   }
+  assertSessionConnection(url);
   const lock = deps.createLock({
     key: WRITER_LOCK_KEY,
     timeoutMs: config.timeoutMs,
