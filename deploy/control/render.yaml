@@ -29,7 +29,7 @@ services:
       - key: PORT
         value: "10000" # the web; the API port is fixed to 127.0.0.1:4002 by the supervisor
       - key: CONTROL_EDGE
-        value: render # the web trusts only the right-most X-Forwarded-For hop (runbook)
+        value: render # client address = right-most X-Forwarded-For hop; honoured only where RENDER=true; go-live gate: xff-check.mjs
       - key: CONTROL_PROXY_SECRET
         generateValue: true # base64 of 256 random bits (44 chars); both processes read it
       - key: CONTROL_REQUIRE_PROXY_SECRET

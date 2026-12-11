@@ -61,6 +61,8 @@ test('the combined image ends in the render stage, runs as non-root and starts t
   const last = dockerfile.slice(dockerfile.lastIndexOf('\nFROM '));
   assert.match(last, /^USER node$/m);
   assert.match(last, /^CMD \["node", "\/repo\/deploy\/control\/supervisor\.mjs"\]$/m);
+  assert.match(last, /^RUN apk add --no-cache [^\n]*\btini\b/m);
+  assert.match(last, /^ENTRYPOINT \["\/sbin\/tini", "--"\]$/m, 'tini is PID 1 and reaps orphans');
   assert.match(dockerfile, /CONTROL_API_UPSTREAM=http:\/\/127\.0\.0\.1:4002/);
   assert.doesNotMatch(last, /EXPOSE 4002/);
 });

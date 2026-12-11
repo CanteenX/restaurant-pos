@@ -325,12 +325,28 @@ jobs:
           done
           [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:10000/)" = "200" ] \
             || { echo "::error::the web UI did not answer on /"; exit 1; }
+          # Traversal never reaches the API: the proxy refuses an encoded slash
+          # (400); Next normalises dot-segments first, so those leave the
+          # /api/control/v1 prefix and get Next's own HTML 404, not a JSON reply.
+          status="$(curl -s --path-as-is -o /dev/null -w '%{http_code}' --max-time 10 'http://127.0.0.1:10000/api/control/v1%2fhealth')"
+          [ "$status" = "400" ] || { echo "::error::encoded slash through the web returned $status, expected 400"; exit 1; }
+          for path in '/api/control/v1/%2e%2e/health' '/api/control/v1/%2E%2E/%2E%2E/x' '/api/control/v1/../health'; do
+            got="$(curl -s --path-as-is -o /dev/null -w '%{http_code} %{content_type}' --max-time 10 "http://127.0.0.1:10000$path")"
+            case "$got" in
+              400\ *|404\ text/html*) ;;
+              *) echo "::error::$path through the web returned [$got], expected 400 or Next's HTML 404"; exit 1 ;;
+            esac
+          done
 
-      - name: Runs as non-root, never logs the secret, and stops cleanly
+      - name: Runs as non-root under tini, never logs the secret, and stops cleanly
         run: |
           set -eu
           uid="$(docker exec "$NAME" id -u)"
           [ "$uid" != "0" ] || { echo "::error::container runs as root"; exit 1; }
+          pid1="$(docker exec "$NAME" cat /proc/1/comm)"
+          [ "$pid1" = "tini" ] || { echo "::error::PID 1 is $pid1, expected tini"; exit 1; }
+          sup_parent="$(docker exec "$NAME" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = node ] && grep -q supervisor.mjs "$p/cmdline" 2>/dev/null && awk "/^PPid:/{print \$2}" "$p/status" && break; done')"
+          [ "$sup_parent" = "1" ] || { echo "::error::the supervisor is not a direct child of tini (ppid=$sup_parent)"; exit 1; }
           if docker logs "$NAME" 2>&1 | grep -qF "$(cat "$RUNNER_TEMP/render.secret")"; then
             echo "::error::the proxy secret appears in the container logs"
             exit 1

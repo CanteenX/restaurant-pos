@@ -38,7 +38,8 @@ RUN pnpm --filter @nventra/control build
 # Keeps the workspace directory depth: pnpm's node_modules entries are
 # relative symlinks into /repo/node_modules/.pnpm.
 FROM ${NODE_ALPINE_IMAGE} AS render
-RUN apk add --no-cache openssl
+# tini is PID 1: it reaps orphaned grandchildren and forwards signals to the supervisor.
+RUN apk add --no-cache openssl tini
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     CHECKPOINT_DISABLE=1 \
@@ -63,4 +64,5 @@ USER node
 EXPOSE 10000
 HEALTHCHECK --interval=10s --timeout=5s --start-period=40s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/api/control/v1/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "/repo/deploy/control/supervisor.mjs"]
