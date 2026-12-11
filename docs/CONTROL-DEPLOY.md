@@ -505,11 +505,10 @@ chat, tickets or the repo.
   `control_staff_operator`, `control_mail` in `control_mail_worker`) and, for the
   admin, only the `ADMIN` option on the roles it created: **no** `INHERIT` or
   `SET` membership of `control_owner`. Then run the same command with `-c '\du'`:
-  **no** role may show `Superuser`. Inspect `control_owner`, `control_api`,
-  `control_portal`, `control_operator`, `control_mail` and the Neon owner role
-  (the Control roles come from `deploy/control/bootstrap.sh`). Neon's own
-  internal roles (for example `neon_service`, `cloud_admin`) may also appear;
-  they are expected, so ignore them. Anything else: stop and report it.
+  **no** role may show `Superuser`. Inspect all nine bootstrap roles (`control_owner`, `control_api`, `control_portal`, `control_operator`, `control_mail`, `control_runtime`, `control_portal_runtime`, `control_staff_operator`, `control_mail_worker`) and the Neon owner role
+  (the Control roles come from `deploy/control/bootstrap.sh`). Neon may list its
+  own internal roles too: exempt only roles named `neon_*` or `cloud_admin` that neither the bootstrap nor you created.
+  Any other role, or a `Superuser` flag on any role above: stop and report it.
 - [ ] `https://<service>.onrender.com/api/control/v1/health` returns 200.
 - [ ] The owner signed in, enrolled 2FA and saved the recovery codes.
 - [ ] **HARD GATE: client address.** Render does not document its forwarding

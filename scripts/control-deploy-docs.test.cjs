@@ -39,8 +39,8 @@ test('the go-live checklist keeps the xff-check timing, the self-host RENDER/VER
     'own network first': /first confirm that signing in from your own network now says `Too many attempts`/,
     'straight after': /sign in from another network \*\*straight after the check\*\*/,
     'bucket from first attempt': /expires 10 minutes after its \*\*first\*\* attempt/,
-    'roles to inspect': /Inspect `control_owner`, `control_api`, `control_portal`, `control_operator`, `control_mail` and the Neon owner role/,
-    'neon internal roles': /`neon_service`, `cloud_admin`.{0,120}expected/,
+    'roles to inspect': /Inspect all nine bootstrap roles \(`control_owner`, `control_api`, `control_portal`, `control_operator`, `control_mail`, `control_runtime`, `control_portal_runtime`, `control_staff_operator`, `control_mail_worker`\) and the Neon owner role/,
+    'neon internal roles': /only roles named `neon_\*` or `cloud_admin` that neither the bootstrap nor you created/,
     'no superuser': /-c '\\du'`: \*\*no\*\* role may show `Superuser`/,
   };
   for (const [name, pattern] of Object.entries(required)) assert.ok(pattern.test(doc), 'runbook is missing: ' + name);
