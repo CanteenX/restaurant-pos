@@ -49,7 +49,7 @@ export function StaffTable({ staff, roles, manage, busy, personAllowed, onEdit, 
       <TableCell><StatusBadge tone={person.twoFactorEnabled ? 'success' : 'warning'}>{person.twoFactorEnabled ? 'Enrolled' : 'Not enrolled'}</StatusBadge></TableCell>
       <TableCell>{person.lastSignInAt ? new Date(person.lastSignInAt).toLocaleString() : <span className={muted}>Not recorded</span>}</TableCell>
       <TableCell><StatusBadge tone={person.enabled ? 'success' : 'neutral'}>{person.enabled ? 'Active' : 'Deactivated'}</StatusBadge></TableCell>
-      <TableCell>{manage && <fieldset disabled={busy || !personAllowed(person)} className="flex min-w-0 flex-wrap gap-1.5">
+      <TableCell>{manage && <fieldset disabled={busy || !personAllowed(person)} className="flex min-w-0 flex-wrap gap-1.5 xl:min-w-max xl:flex-nowrap">
         <Button size="sm" variant="outline" onClick={() => onEdit(person)}>Edit access</Button>
         {staffActions(person).map(([label, action, removesOpener]) => <Button key={action} size="sm" variant="outline" onClick={() => onAction(person, label, action, removesOpener)}>{label}</Button>)}
       </fieldset>}</TableCell>

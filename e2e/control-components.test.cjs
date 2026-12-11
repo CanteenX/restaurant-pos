@@ -29,3 +29,11 @@ test('shared primitives have no app aliases or app dependencies', () => {
     assert.doesNotMatch(css, /from ['"](?:@\/|next\/|next-themes|@nventra\/(?:types|control|backend))/);
   }
 });
+
+test('shared components use the React runtime supplied by the host app', () => {
+  const { dependencies, peerDependencies } = manifest();
+  for (const runtime of ['react', 'react-dom']) {
+    assert.ok(peerDependencies[runtime], runtime);
+    assert.equal(dependencies[runtime], undefined, runtime);
+  }
+});
