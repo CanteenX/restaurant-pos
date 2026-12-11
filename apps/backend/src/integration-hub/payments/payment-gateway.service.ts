@@ -514,12 +514,10 @@ export class PaymentGatewayService {
         'The provider reports this payment as captured. It cannot be released: settle or refund it at the provider.',
       );
     }
-    // A QR the provider still shows open could still collect money; release
-    // only once it has failed or expired, or is past its close time.
-    if (
-      !RELEASE_TERMINAL_STATUSES.has(report.status) &&
-      !gatewayQrPastClose(attempt.createdAt)
-    ) {
+    // Fail closed (#391): only a provider-verified FAILED or EXPIRED proves
+    // the QR can no longer collect. Pending, created or anything else may
+    // still be paid, whatever the clock says.
+    if (!RELEASE_TERMINAL_STATUSES.has(report.status)) {
       throw new ConflictException(
         'The provider still shows this payment as open, so the guest could still pay it. Wait until it expires or fails at the provider, then release it.',
       );
@@ -707,12 +705,20 @@ export class PaymentGatewayService {
         next === 'SUCCEEDED' &&
         report.amountMinor !== toMinorUnits(latest.amount)
       ) {
-        if (latest.settlementError) return latest;
+        // Captured, but not for the bill's amount: record the capture
+        // (SUCCEEDED, so it blocks further tender and can never be released)
+        // and flag it for a person. Never settled automatically.
         const reason = 'The gateway confirmed a different amount';
         const flagged = await tx.gatewayPayment.update({
           where: { id: latest.id },
-          data: { settlementError: reason },
+          data: {
+            status: 'SUCCEEDED',
+            settlementError: latest.settlementError ?? reason,
+            failureCode: null,
+            failureMessage: null,
+          },
         });
+        if (latest.settlementError) return flagged;
         await tx.auditLog.create({
           data: {
             userId: latest.createdById,

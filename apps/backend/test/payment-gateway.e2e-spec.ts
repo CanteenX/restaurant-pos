@@ -17,6 +17,7 @@ import {
   MockPaymentGateway,
   signMockWebhook,
 } from './../src/integration-hub/payments/mock-gateway';
+import { unsettledGatewayReservation } from './../src/integration-hub/payments/payment-gateway';
 import { getProvider } from './../src/integration-hub/providers/registry';
 import { PermissionsSyncService } from './../src/permissions/permissions-sync.service';
 import { PrismaService } from './../src/prisma/prisma.service';
@@ -444,11 +445,14 @@ describe('Payment gateway (e2e)', () => {
     it('releases a flagged attempt the provider reports as not captured', async () => {
       const orderId = await newOrder(200);
       const a = (await attempt(orderId).expect(201)).body;
-      await webhook({
-        externalId: a.externalId,
-        status: 'SUCCEEDED',
-        amountMinor: 100,
-      }).expect(200);
+      // The gateway created the QR for a different amount (flagged at create).
+      await prisma.gatewayPayment.update({
+        where: { id: a.id },
+        data: {
+          settlementError:
+            'Gateway amount must be reconciled before settlement',
+        },
+      });
       // The provider later closed the QR unpaid.
       (getProvider('mock-gateway') as MockPaymentGateway).simulate(
         a.externalId,
@@ -521,18 +525,21 @@ describe('Payment gateway (e2e)', () => {
       ).toBe(0);
     });
 
-    // A QR flagged for a different amount; the provider side is then set.
+    // A QR the gateway created for a different amount (flagged at create,
+    // never captured); the provider side is then set.
     const flagged = async (
       amount: number,
       providerStatus: 'PENDING' | 'EXPIRED' | 'FAILED',
     ) => {
       const orderId = await newOrder(amount);
       const a = (await attempt(orderId).expect(201)).body;
-      await webhook({
-        externalId: a.externalId,
-        status: 'SUCCEEDED',
-        amountMinor: 100,
-      }).expect(200);
+      await prisma.gatewayPayment.update({
+        where: { id: a.id },
+        data: {
+          settlementError:
+            'Gateway amount must be reconciled before settlement',
+        },
+      });
       (getProvider('mock-gateway') as MockPaymentGateway).simulate(
         a.externalId,
         providerStatus,
@@ -544,17 +551,59 @@ describe('Payment gateway (e2e)', () => {
         where: { action: 'payment.gateway_late_capture', entityId: orderId },
       });
 
-    it('refuses to release a flagged QR the provider still shows open, until it has closed', async () => {
+    it('refuses to release a flagged QR the provider still shows open, even past its close time', async () => {
       const { a } = await flagged(201, 'PENDING');
       const res = await release(a.id, valid).expect(409);
       expect(res.body.message).toMatch(/still shows this payment as open/i);
-      // Past the QR's close time it can no longer collect.
+      // Only a verified FAILED or EXPIRED releases: elapsed time is not proof.
       await prisma.gatewayPayment.update({
         where: { id: a.id },
         data: { createdAt: new Date(Date.now() - 30 * 60_000) },
       });
-      await release(a.id, valid).expect(201);
+      await release(a.id, valid).expect(409);
     });
+
+    it('refuses to release once the provider confirmed a capture for a different amount', async () => {
+      const orderId = await newOrder(205);
+      const a = (await attempt(orderId).expect(201)).body;
+      await webhook({
+        externalId: a.externalId,
+        status: 'SUCCEEDED',
+        amountMinor: 100,
+      }).expect(200);
+      const view = (await owner.get(`${P}/attempts/${a.id}`).expect(200)).body;
+      expect(view.status).toBe('SUCCEEDED');
+      expect(view.settled).toBe(false);
+      const res = await release(a.id, valid).expect(409);
+      expect(res.body.message).toMatch(/captured/i);
+    });
+
+    it.each([
+      ['the expected amount', 20600],
+      ['a different amount', 100],
+    ])(
+      'a capture for %s reported after a release blocks further tender',
+      async (_label, amountMinor) => {
+        const { orderId, a } = await flagged(206, 'EXPIRED');
+        await release(a.id, valid).expect(201);
+        await webhook({
+          externalId: a.externalId,
+          status: 'SUCCEEDED',
+          amountMinor,
+        }).expect(200);
+        // The guest's money is at the provider: a second tender is refused
+        // until staff reconcile it, and nothing is recorded automatically.
+        const res = await cash(orderId, 206).expect(409);
+        expect(res.body.message).toMatch(/online payment/i);
+        expect(await payments(orderId)).toHaveLength(0);
+        expect(
+          await prisma.gatewayPayment.count({
+            where: { id: a.id, ...unsettledGatewayReservation() },
+          }),
+        ).toBe(1);
+        expect(await lateCaptures(orderId)).toHaveLength(1);
+      },
+    );
 
     it('releases a flagged QR the provider reports failed', async () => {
       const { a } = await flagged(202, 'FAILED');
