@@ -2123,23 +2123,16 @@ export class OrdersService {
     userId: string,
     dto: RefundDto,
   ) {
-    const order = await this.prisma.order.findFirst({
-      where: { id: orderId, branchId },
-    });
-    if (!order) throw new NotFoundException('Order not found');
-    if (order.status !== 'PAID') {
-      throw new BadRequestException('Only a paid order can be refunded');
-    }
+    const { refund, orderNumber } = await this.prisma.$transaction(async (tx) => {
+      await lockOrders(tx, branchId, orderId);
+      const order = await tx.order.findFirst({
+        where: { id: orderId, branchId },
+      });
+      if (!order) throw new NotFoundException('Order not found');
+      if (order.status !== 'PAID') {
+        throw new BadRequestException('Only a paid order can be refunded');
+      }
 
-    const refund = await this.prisma.$transaction(async (tx) => {
-      // Row lock: bumping the order row here (rather than only reading it)
-      // holds a Postgres row lock for the rest of this transaction, so a
-      // second concurrent refund request on the same order blocks here
-      // until the first commits — then its own re-read of `refunds` below
-      // sees the first refund and correctly recomputes what's still
-      // refundable. Without this, two simultaneous refund requests could
-      // both read the same pre-refund `refundable` amount and together
-      // refund more than the order was ever paid for.
       await tx.order.update({
         where: { id: orderId },
         data: { updatedAt: new Date() },
@@ -2226,7 +2219,7 @@ export class OrdersService {
         });
       }
 
-      return created;
+      return { refund: created, orderNumber: order.orderNumber };
     });
 
     this.realtime.emitToBranch(branchId, 'order.updated', { id: orderId });
@@ -2237,7 +2230,7 @@ export class OrdersService {
       entity: 'Order',
       entityId: orderId,
       metadata: {
-        orderNumber: order.orderNumber,
+        orderNumber,
         amount: dto.amount,
         method: dto.method,
         reason: dto.reason,

@@ -987,7 +987,8 @@ describe('Sync apply at HQ (e2e)', () => {
       );
       let s = await sync.publicStatus();
       expect([s.pausedReason, s.failures]).toEqual(['schema', 1]);
-      const wait = new Date(s.nextAttemptAt!).getTime() - Date.now();
+      const [clock] = await prisma.$queryRaw<{ now: Date }[]>`SELECT now()`;
+      const wait = new Date(s.nextAttemptAt!).getTime() - clock.now.getTime();
       expect(wait).toBeGreaterThan(20_000);
       expect(wait).toBeLessThanOrEqual(30_000);
       // Capture goes on while paused.

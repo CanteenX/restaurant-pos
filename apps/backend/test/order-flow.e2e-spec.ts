@@ -973,6 +973,21 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
       expect(Number(p.tendered)).toBe(200);
     });
 
+    it('serializes refunds against the remaining paid amount', async () => {
+      const paid = await orders.createOrder(BRANCH, ownerId, {
+        type: 'TAKEAWAY',
+        items: [{ menuItemId: item2Id, quantity: 2, modifierIds: [] }],
+      });
+      await owner.post(`/orders/${paid.id}/checkout${q}`)
+        .send({ payments: [{ method: 'CASH', amount: 100 }] }).expect(201);
+      const refund = () => owner.post(`/orders/${paid.id}/refund${q}`)
+        .send({ amount: 75, method: 'CASH' });
+      const responses = await Promise.all([refund(), refund()]);
+      expect(responses.map((result) => result.status).sort()).toEqual([201, 400]);
+      const refunds = await prisma.refund.findMany({ where: { orderId: paid.id } });
+      expect(refunds.map((entry) => Number(entry.amount))).toEqual([75]);
+    });
+
     it('two simultaneous final payments settle once', async () => {
       const o = await newDineIn(tables.C, [
         { menuItemId: item2Id, quantity: 2, modifierIds: [] },
