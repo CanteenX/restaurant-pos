@@ -9,6 +9,12 @@
 #   3. As the owner: operator/install.sql, mail-worker-grants.sql,
 #      portal-runtime-grants.sql. They only GRANT and are re-runnable.
 #
+# Managed Postgres (Neon): the admin may be a non-superuser with CREATEROLE.
+# Nothing here needs superuser: install.sql, the migrations and the grants only
+# use SECURITY DEFINER functions, GRANT and CREATE SCHEMA, none of which are
+# superuser-only. Set PGSSLMODE=require and PGHOST to the DIRECT (non-pooled)
+# host; see docs/CONTROL-DEPLOY.md "Free cloud hosting".
+#
 # Role model (apps/control-api/operator/*.md):
 #   control_owner     migration owner; owns the database and schema; used here only
 #   control_api       login in group control_runtime        -> CONTROL_DATABASE_URL
@@ -72,13 +78,24 @@ GRANT control_portal_runtime TO control_portal;
 GRANT control_staff_operator TO control_operator;
 GRANT control_mail_worker TO control_mail;
 
+-- Managed Postgres (Neon): the admin is CREATEROLE but not a superuser, and
+-- ALTER DATABASE ... OWNER needs membership of the new owner. Creating the
+-- role gave the admin ADMIN OPTION on it, which is enough to grant itself
+-- membership. Skipped for a real superuser. Never done for the five logins.
+SELECT format('GRANT control_owner TO %I WITH SET TRUE', current_user)
+  WHERE NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+    AND NOT pg_has_role(current_user, 'control_owner', 'SET') \gexec
+
 SELECT format('ALTER DATABASE %I OWNER TO control_owner', :'dbname') \gexec
 SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', :'dbname') \gexec
 SELECT format('GRANT CONNECT ON DATABASE %I TO control_api, control_portal, control_operator, control_mail', :'dbname') \gexec
 SQL
 
+# PGSSLMODE (e.g. require, for Neon) is honoured by psql and added to the URL
+# prisma uses. CONTROL_PRISMA_URL_PARAMS appends further query parameters.
 DB_URL() { # $1 role, $2 password. Passwords are hex, so no URL escaping is needed.
-  printf 'postgresql://%s:%s@%s:%s/%s?schema=control' "$1" "$2" "$PGHOST" "$PGPORT" "$PGDATABASE"
+  printf 'postgresql://%s:%s@%s:%s/%s?schema=control%s%s' "$1" "$2" "$PGHOST" "$PGPORT" "$PGDATABASE" \
+    "${PGSSLMODE:+&sslmode=$PGSSLMODE}" "${CONTROL_PRISMA_URL_PARAMS:+&$CONTROL_PRISMA_URL_PARAMS}"
 }
 
 echo "bootstrap: applying prisma migrations as control_owner"
