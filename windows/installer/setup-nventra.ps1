@@ -96,7 +96,7 @@ $baseCompose = Join-Path $AppDir 'docker-compose.yml'
 $legacyEnv = Join-Path $AppDir '.env'
 
 function Get-OwnedContainers([string]$project) {
-    $containers = @(docker ps -aq --filter "label=com.docker.compose.project=$project")
+    $containers = @(docker ps -aq --no-trunc --filter "label=com.docker.compose.project=$project")
     if ($LASTEXITCODE -ne 0) { throw 'Could not inspect Docker Compose project ownership.' }
     foreach ($container in $containers) {
         $labels = docker inspect --format '{{json .Config.Labels}}' $container
@@ -147,7 +147,7 @@ function Get-ComposeProject {
 function Assert-PackageContainerNames([string]$project) {
     $owned = @(Get-OwnedContainers $project)
     foreach ($service in @('postgres', 'db-setup', 'backend', 'web', 'updater')) {
-        $namedContainers = @(docker ps -aq --filter "name=^/nventra-pos-windows-$service$")
+        $namedContainers = @(docker ps -aq --no-trunc --filter "name=^/nventra-pos-windows-$service$")
         if ($LASTEXITCODE -ne 0) { throw 'Could not inspect Windows package container names.' }
         if ($namedContainers | Where-Object { $_ -notin $owned }) {
             throw "The Windows package container name for $service belongs to a different installation."
@@ -157,6 +157,7 @@ function Assert-PackageContainerNames([string]$project) {
 
 $ownerPath = Join-Path $stateDir 'installation-id'
 $volumeHistory = Join-Path $stateDir 'legacy-volumes.json'
+$networkHistory = Join-Path $stateDir 'legacy-network-id'
 $versionFile = Join-Path $stateDir 'installed-version'
 
 function Get-DockerMetadata([string]$command, [string]$id, [string]$format) {
@@ -223,6 +224,42 @@ function Assert-OwnedVolumes([string]$project, [string]$ownerId, [string[]]$cont
     if ($changed) {
         [IO.File]::WriteAllText($volumeHistory, ($recorded | ConvertTo-Json -Compress))
     }
+}
+
+function Assert-OwnedNetwork([string]$project, [string]$ownerId, [string[]]$containers) {
+    $name = "${project}_default"
+    $existing = @(docker network ls --format '{{.Name}}')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not list Docker networks.' }
+    if ($name -cnotin $existing) { return }
+    $network = Get-DockerMetadata 'network' $name '{{json .}}'
+    if (-not $network.Id -or $network.Name -cne $name -or
+        $network.Labels.'com.docker.compose.project' -cne $project -or
+        $network.Labels.'com.docker.compose.network' -cne 'default') {
+        throw "Network $name is not the default network of the package Compose project."
+    }
+    $endpoints = @()
+    if ($network.Containers) {
+        $endpoints = @($network.Containers.PSObject.Properties | ForEach-Object { $_.Name })
+    }
+    if ($endpoints | Where-Object { $_ -cnotin $containers }) {
+        throw "Network $name contains a foreign endpoint."
+    }
+
+    $label = $network.Labels.'io.nventra.windows.installation'
+    if ($label -ceq $ownerId) { return }
+    if ($label) { throw "Network $name belongs to a different Windows package installation." }
+    if (Test-Path -LiteralPath $networkHistory) {
+        if ([IO.File]::ReadAllText($networkHistory).Trim() -cne $network.Id) {
+            throw "Network $name no longer matches the recorded legacy network."
+        }
+        return
+    }
+    # An unlabeled network is eligible only when a verified package container
+    # is actually attached during install. An empty lookalike is not evidence.
+    if ($Action -ne 'install' -or $endpoints.Count -eq 0) {
+        throw "Network $name has no verified Windows package ownership."
+    }
+    [IO.File]::WriteAllText($networkHistory, [string]$network.Id)
 }
 
 function Get-InstalledVersion([string[]]$containers) {
@@ -303,6 +340,7 @@ try {
     }
     $ownerId = [IO.File]::ReadAllText($ownerPath).Trim()
     if ($ownerId -notmatch '^[0-9a-f-]{36}$') { throw 'The saved installation identity is invalid.' }
+    Assert-OwnedNetwork $project $ownerId $ownedContainers
     Assert-OwnedVolumes $project $ownerId $ownedContainers
     $env:NVENTRA_WINDOWS_INSTALLATION_ID = $ownerId
 

@@ -17,7 +17,7 @@ Setup migrates an existing installation-directory dotenv when there is no saved 
 New installations use the `nventra-pos-windows` Compose project and Windows-specific container names. If a source install uses port 1995, configure a different port for the package.
 Upgrades retain the original `nventrapos` project when Setup can match the old installer configuration and containers to this installation. If legacy volumes have no matching containers, Setup stops and leaves them intact.
 Uninstall removes the package containers and retains the dotenv, project ownership records, installed release, and named volumes. Reinstall uses the saved project and volumes.
-Use a newer signed installer to update. Start uses the saved release, and Setup rejects downgrades. The Windows package does not run the in-app updater. A volume must carry this installer's label or match the identity previously confirmed from an old package container.
+Use a newer signed installer to update. Start uses the saved release, and Setup rejects downgrades. The Windows package does not run the in-app updater. A volume or default network must carry this installer’s label or match the identity confirmed from an old package container. Setup rejects unverified resources and networks with foreign endpoints.
 
 ## Maintainer verification
 

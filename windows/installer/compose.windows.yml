@@ -1,5 +1,5 @@
 # Setup owns version changes on Windows. Do not give an updater access to the Docker socket.
-x-package-volume-labels: &package-volume-labels
+x-package-resource-labels: &package-resource-labels
   io.nventra.windows.installation: ${NVENTRA_WINDOWS_INSTALLATION_ID:?missing installer ownership ID}
 
 services:
@@ -22,8 +22,12 @@ services:
 
 volumes:
   pg_data:
-    labels: *package-volume-labels
+    labels: *package-resource-labels
   db_runtime_auth:
-    labels: *package-volume-labels
+    labels: *package-resource-labels
   uploads_data:
-    labels: *package-volume-labels
+    labels: *package-resource-labels
+
+networks:
+  default:
+    labels: *package-resource-labels
