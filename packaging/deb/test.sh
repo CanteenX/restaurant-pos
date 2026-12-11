@@ -37,6 +37,11 @@ fi
 
 package="${DEB:-${RPM_FILE:-}}"
 : "${package:?set DEB or RPM_FILE to the package path}"
+if [ -e "/etc/$PKG" ] || [ -e "/usr/lib/$PKG/docker-compose.yml" ]; then
+  echo "Run this destructive package drill only on a fresh test host." >&2
+  exit 1
+fi
+
 step "install with the one-command installer"; PKG_FILE="$package" bash "$here/install-linux.sh"
 systemctl is-enabled "$PKG.service"
 [ "$(stat -c %a "/etc/$PKG/$PKG.env")" = 600 ] || { echo "env file is not mode 600" >&2; exit 1; }
@@ -76,7 +81,7 @@ if [ -n "${DEB:-}" ]; then apt-get install -y --reinstall "$package";
 elif command -v dnf >/dev/null; then dnf reinstall -y "$package";
 else yum reinstall -y "$package"; fi
 [ "$sum" = "$(sha256sum "/etc/$PKG/$PKG.env")" ] || { echo "settings changed on reinstall" >&2; exit 1; }
-foreign=nventra-pos_pg_data
+foreign=nventra-pos_package-drill-legacy_$$
 docker volume create --label com.docker.compose.project=nventra-pos \
   --label com.docker.compose.volume=pg_data "$foreign" >/dev/null
 step "remove"; bash "$here/install-linux.sh" --uninstall
@@ -100,7 +105,7 @@ done
 login
 echo "authenticated after removal and reinstall"
 step "foreign labels in the package project prevent destructive purge"
-ambiguous="${PROJECT}_ambiguous_drill"
+ambiguous="${PROJECT}_ambiguous_drill_$$"
 docker volume create --label "com.docker.compose.project=$PROJECT" "$ambiguous" >/dev/null
 if bash "$here/install-linux.sh" --uninstall --purge-data; then
   echo "purge accepted an ambiguous volume" >&2
