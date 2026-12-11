@@ -49,7 +49,7 @@ test('each browser spec signs in with its own staff fixture so TOTP codes are ne
   assert.deepEqual(shared, []);
 });
 
-test('the portal UI spec waits only for a section its least-privilege staff user can see', () => {
+test('the portal UI spec waits only for a workspace element its least-privilege staff user can see', () => {
   const { readFileSync } = require('node:fs');
   const grants = [];
   const db = { staff: { createMany: async ({ data }) => grants.push(...data) }, business: { create: async ({ data }) => data },
@@ -58,8 +58,19 @@ test('the portal UI spec waits only for a section its least-privilege staff user
   return require('./control/portal-support-fixture.cjs')(db, 'hash').then(() => {
     const user = grants.find((row) => row.email === 'portal-ui-staff@example.test');
     assert.equal(user.grants.includes('cc.ticket.read'), false, 'least privilege: no ticket grants');
+    const { controlPermissionSatisfied } = require('../packages/types/dist/permissions');
+    const sectionSource = readFileSync(__dirname + '/../apps/control/app/team-permissions.tsx', 'utf8');
+    const sections = [...sectionSource.matchAll(/\['([^']+)', '(cc\.[\w.]+)'\]/g)].map(([, name, key]) => [name, key]);
+    assert.ok(sections.length >= 5, 'section map parsed from team-permissions.tsx');
+    const visible = sections.filter(([, key]) => controlPermissionSatisfied(user.grants, key)).map(([name]) => name);
     const spec = readFileSync(__dirname + '/control/portal-support-ui.spec.ts', 'utf8');
-    assert.doesNotMatch(spec, /name: 'Helpdesk'/, 'Helpdesk needs cc.ticket.read, which this user lacks');
-    assert.match(spec, /name: 'Client operations'/);
+    const awaited = [...spec.matchAll(/getByRole\('(button|heading)', \{ name: '([^']+)'/g)]
+      .filter(([, , name]) => sections.some(([section]) => section === name));
+    assert.ok(awaited.length > 0, 'the spec waits for a workspace section after sign-in');
+    for (const [, role, name] of awaited) {
+      assert.ok(visible.includes(name), name + ' is not visible to portal-ui-staff (visible: ' + visible.join(', ') + ')');
+      // The staff workspace nav renders section buttons only when more than one section is visible.
+      if (role === 'button') assert.ok(visible.length > 1, 'no nav buttons render with a single visible section; assert the heading');
+    }
   });
 });

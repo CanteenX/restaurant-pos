@@ -222,7 +222,7 @@ test('a customer raises a ticket through the portal UI and sees it, with staff-a
   const { base32Decode, hotp, stepAt } = require('../../packages/types/dist/node/totp');
   await staff.getByLabel('Verification code').fill(hotp(base32Decode('JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'), stepAt(Date.now())));
   await staff.getByRole('button', { name: 'Verify' }).click();
-  await expect(staff.getByRole('button', { name: 'Client operations', exact: true })).toBeVisible();
+  await expect(staff.getByRole('heading', { name: 'Client operations' })).toBeVisible();
   const name = 'Portal UI ticket cafe ' + Date.now();
   const created = await staff.request.post(prefix + '/businesses', { headers: { origin }, data: { displayName: name, legalName: name } });
   expect(created.status()).toBe(201);
