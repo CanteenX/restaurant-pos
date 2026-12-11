@@ -1,0 +1,56 @@
+name: Control keep-alive
+
+# Why this exists: Render's free web service spins down after 15 minutes
+# without traffic, and a cold start takes 30-60 s, which staff would hit on
+# their first click. This pings the Control API's liveness route so it stays
+# warm while people work.
+#
+# Why only 07:00-24:00 IST: the Render workspace has 750 free instance hours
+# a month, SHARED with the POS demo API. 24/7 for one service is ~744 h, which
+# would starve the other. Cron is UTC: 01:30-18:30 UTC = 07:00-24:00 IST
+# (IST is UTC+5:30), every 10 minutes. Do not widen this to 24/7.
+#
+# Why the DB must not be touched: the URL must be the database-free liveness
+# route (/api/control/v1/health returns a constant), so Neon's free compute can
+# still auto-suspend when nobody is using the app.
+#
+# No secrets are used or needed. Set the repository VARIABLE (not a secret)
+# CONTROL_HEALTH_URL to https://<service>.onrender.com/api/control/v1/health.
+# Unset = the job skips cleanly. GitHub may delay scheduled runs a few minutes.
+
+on:
+  schedule:
+    - cron: "30,40,50 1 * * *"   # 01:30-01:50 UTC = 07:00-07:20 IST
+    - cron: "*/10 2-17 * * *"    # 02:00-17:50 UTC
+    - cron: "0,10,20,30 18 * * *" # 18:00-18:30 UTC = ...-24:00 IST
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: control-keepalive
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      CONTROL_HEALTH_URL: ${{ vars.CONTROL_HEALTH_URL }}
+    steps:
+      - name: Ping liveness route
+        run: |
+          if [ -z "$CONTROL_HEALTH_URL" ]; then
+            echo "CONTROL_HEALTH_URL is not set; skipping."
+            exit 0
+          fi
+          case "$CONTROL_HEALTH_URL" in
+            https://*) ;;
+            *) echo "CONTROL_HEALTH_URL must be https; skipping."; exit 0 ;;
+          esac
+          # Short timeout: a cold start (30-60 s) may outlast it, but the request
+          # still wakes the service, which is the whole point. A miss is only a
+          # warning; this job is a keep-warm, not monitoring.
+          curl --fail --silent --show-error --max-time 30 \
+            --output /dev/null --write-out 'status=%{http_code} time=%{time_total}s\n' \
+            "$CONTROL_HEALTH_URL" || echo "::warning::Control API did not answer within 30 s (cold start or outage)"
