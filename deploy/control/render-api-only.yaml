@@ -1,9 +1,11 @@
 # Render Blueprint: Nventra CONTROL CENTER API ONLY (free tier).
-# Separate from the POS demo's root render.yaml: it creates ONE service and
-# never touches nventra-pos-demo-api. Create it from this file only when the
-# owner gives the go (docs/CONTROL-DEPLOY.md, "Free cloud hosting").
+# ALTERNATIVE path (web on Vercel). The primary cloud path is the combined
+# web+API service in render.yaml; apply only ONE of the two. Separate from the
+# POS demo's root render.yaml: it never touches nventra-pos-demo-api. Create it
+# only when the owner gives the go (docs/CONTROL-DEPLOY.md, "Alternative: web
+# on Vercel").
 #
-# The web UI (apps/control) runs on Vercel and proxies /api/control/v1 here
+# The web UI (apps/control) runs on Vercel (CONTROL_EDGE=vercel there) and proxies /api/control/v1 here
 # (CONTROL_API_UPSTREAM), so browsers only ever see the Vercel origin.
 # Database: a NEW Neon free project reserved for Control (never the POS demo's).
 # Secrets are entered in the Render dashboard (sync: false) and never committed.
@@ -15,7 +17,7 @@ services:
     region: singapore # same region as the Neon project
     repo: https://github.com/CanteenX/restaurant-pos
     branch: master
-    autoDeploy: false # deploys are manual: migrate first, then deploy (runbook)
+    autoDeployTrigger: off # deploys are manual: migrate first, then deploy (runbook)
     dockerContext: .
     dockerfilePath: ./apps/control-api/Dockerfile # last stage = the API (target "cloud")
     # Database-free liveness route (HealthController returns a constant).
