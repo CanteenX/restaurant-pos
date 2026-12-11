@@ -336,8 +336,334 @@ needed.
 | Public IP and port forward 80/443 with bundled Caddy | free | Needs a domain you own (the domain itself is the one recurring cost) and a static or dynamic-DNS name. |
 
 Cloud free tiers (Render free web sleeps and blocks Gmail SMTP; Vercel Hobby is
-non-commercial) are not used or recommended by default; no cloud resource is
-created by anything in this repo.
+non-commercial) are an alternative documented in "Free cloud hosting (Vercel +
+Render + Neon)" below; no cloud resource is created by anything in this repo.
+
+## Free cloud hosting (Vercel + Render + Neon)
+
+The owner-chosen free cloud stack. **Prepared, not deployed**: nothing in this
+repo creates a cloud resource; every step below is an owner action, taken only
+after the owner's explicit go. It is separate from the POS demo (which uses the
+same three vendors): its own Render blueprint, its own Vercel project, and a
+**new, separate Neon project** because this database holds real business data.
+Never point Control at the POS demo's Neon database, and never reuse the demo's
+Render service or Vercel project.
+
+```
+browser --HTTPS--> https://<project>.vercel.app   (apps/control, Next.js)
+                        | proxy /api/control/v1  (same origin: cookies and Origin just work)
+                        v
+                   https://<service>.onrender.com (apps/control-api, Docker, free plan)
+                        | TLS, DIRECT connection
+                        v
+                   Neon free project, region Singapore (Control only)
+```
+
+Files: [`deploy/control/render.yaml`](../deploy/control/render.yaml) (Control API
+only), [`.github/workflows/control-keepalive.yml`](../.github/workflows/control-keepalive.yml),
+`apps/control/api-upstream.mjs` + `proxy.ts` (web proxy), `deploy/control/bootstrap.sh`.
+
+### Which database connection is used where
+
+| Use | Connection | Why |
+| --- | --- | --- |
+| Bootstrap, migrations, grants, backups, provisioning (owner machine) | **Direct** host (`ep-xxx.<region>.aws.neon.tech`, no `-pooler`) | `prisma migrate deploy` and DDL need a real session. |
+| Runtime (`CONTROL_DATABASE_URL`, `CONTROL_PORTAL_DATABASE_URL` on Render) | **Direct** as well | The API checks `current_user = session_user` and its own backend in `pg_stat_activity`, and uses `SET LOCAL ROLE`, advisory locks and per-request settings. These are session semantics; a transaction-mode pooler (the `-pooler` host) is not verified for them, so do not use it. The API is low traffic; cap the pool with `connection_limit=5`. |
+
+Runtime URL shape (never commit it, never paste it into chat):
+`postgresql://control_api:<RUNTIME_PW>@<direct-host>/control?schema=control&sslmode=require&connection_limit=5&connect_timeout=30`
+(`connect_timeout=30` covers Neon waking from suspend). The portal URL is the
+same with `control_portal` and `<PORTAL_PW>`.
+
+### Neon: what is not available, and how bootstrap copes
+
+The Neon project owner role (`neondb_owner`) is a member of `neon_superuser`: it
+has CREATEROLE and CREATEDB but is **not** a true superuser. `bootstrap.sh`
+needs nothing else. Audited statements: the Prisma migrations, `install.sql`,
+`mail-worker-grants.sql` and `portal-runtime-grants.sql` use only `CREATE
+SCHEMA`, tables, `SECURITY DEFINER` functions and `GRANT`/`REVOKE`; there is no
+`CREATE EXTENSION`, `ALTER SYSTEM`, `COPY ... PROGRAM`, replication or
+BYPASSRLS use. The one superuser-flavoured step was handing the database to
+`control_owner` (`ALTER DATABASE ... OWNER` needs membership of the new owner):
+for a non-superuser admin the script now grants the admin `SET` membership of
+`control_owner` first (the admin holds ADMIN OPTION on the roles it created).
+Do not skip handing over ownership: the API refuses runtime logins that are
+members of the database owner.
+
+Checked against PostgreSQL 16 with a CREATEROLE/CREATEDB non-superuser admin
+(the role SQL of `bootstrap.sh`): the first run and an immediate re-run both
+succeed, the database ends up owned by `control_owner`, every login has
+SUPERUSER, CREATEDB, CREATEROLE, REPLICATION and BYPASSRLS off, and the admin
+keeps only the ADMIN OPTION PostgreSQL gave it on creation (no inherited owner
+privileges; the temporary `control_owner` membership is revoked on every run).
+Attribute drift is repaired by a superuser admin and makes a non-superuser
+admin fail loudly. PostgreSQL 16 or newer is required (`WITH SET TRUE`). Not checked against Neon itself
+(no cloud call was made): watch the first run for a Neon-specific refusal and
+report it instead of working around it with a superuser role.
+
+### Runbook (owner actions, in this order)
+
+You need accounts at Neon, Render, Vercel and GitHub, and Docker on your machine.
+Generate secrets on your machine and keep them in a password manager, not in
+chat, tickets or the repo.
+
+1. **Generate the secrets** (once):
+   ```sh
+   openssl rand -hex 32   # CONTROL_AUTH_KEY
+   openssl rand -hex 32   # CONTROL_PORTAL_AUTH_KEY  (different)
+   openssl rand -hex 32   # CONTROL_PROXY_SECRET
+   openssl rand -hex 24   # x5: owner, runtime, portal, operator, mail database passwords (all different)
+   ```
+   Back up `CONTROL_AUTH_KEY` and `CONTROL_PORTAL_AUTH_KEY` offline: losing them
+   signs everyone out and forces staff 2FA re-enrolment.
+2. **Neon.** Create a **new** project (name it e.g. `nventra-control`), Postgres 16
+   or newer, region **AWS Asia Pacific (Singapore)**. Create a database named
+   `control`. From the connection details copy the **direct** host and the owner
+   role name and password. Leave the demo's Neon project alone.
+3. **Bootstrap from your machine** (roles, migrations, grants). Put this in a file
+   outside the repo with mode 600, e.g. `~/secrets/control-neon.env`:
+   ```sh
+   PGHOST=ep-xxxx.ap-southeast-1.aws.neon.tech   # DIRECT host
+   PGDATABASE=control
+   PGSSLMODE=require
+   CONTROL_ADMIN_USER=<neon owner role>
+   CONTROL_ADMIN_PASSWORD=<its password>
+   CONTROL_OWNER_PASSWORD=<hex-24>
+   CONTROL_RUNTIME_PASSWORD=<hex-24>
+   CONTROL_PORTAL_PASSWORD=<hex-24>
+   CONTROL_OPERATOR_PASSWORD=<hex-24>
+   CONTROL_MAIL_PASSWORD=<hex-24>
+   ```
+   Then, from the repo root:
+   ```sh
+   docker build -f apps/control-api/Dockerfile --target migrate -t nventra-control-migrate .
+   docker run --rm --env-file ~/secrets/control-neon.env nventra-control-migrate
+   ```
+   It ends with `bootstrap: done`. It is idempotent: run it again before every
+   deploy of a new release (the order is always **migrate, then deploy**).
+4. **Vercel project first, to learn the web origin.** Import the repo as a **new**
+   project, e.g. `nventra-control`: Root Directory `apps/control` with "Include files
+   outside the root directory" on, Framework Next.js, Node 22, Install command
+   `cd ../.. && pnpm install --frozen-lockfile`, Build command
+   `cd ../.. && pnpm --filter @nventra/types build && pnpm --filter @nventra/control build`,
+   Production branch `master`. Note the production domain
+   (`https://<project>.vercel.app`; if the name was taken Vercel adds a suffix,
+   so copy the final one). Do not use a per-deployment URL. The first build
+   may fail or serve no proxy until step 6; that is fine.
+5. **Render.** New Blueprint from `deploy/control/render.yaml` (it creates only
+   `nventra-control-api`, free plan, manual deploys). When asked, enter, as
+   dashboard values only:
+   - `CONTROL_ORIGIN` = the exact Vercel origin from step 4 (`https://<project>.vercel.app`,
+     no path, no trailing slash). **Set it before the first owner signs in**; it
+     is baked into cookies and the origin check.
+   - `CONTROL_AUTH_KEY`, `CONTROL_PORTAL_AUTH_KEY`, `CONTROL_PROXY_SECRET`: the three
+     hex values from step 1.
+   - `CONTROL_DATABASE_URL` / `CONTROL_PORTAL_DATABASE_URL`: the runtime URLs above.
+   - `CONTROL_PORTAL_SUPPORT_EMAIL`: optional.
+   - `CONTROL_REQUIRE_PROXY_SECRET` is preset to `true` by the blueprint (the
+     lockdown, below). Leave it on: from now on only the Vercel proxy with the
+     same `CONTROL_PROXY_SECRET`, and the exact health URL, get past a 404.
+   Run **Manual Deploy**. Healthy when
+   `https://<service>.onrender.com/api/control/v1/health` returns `{"status":"ok"}`
+   (the first request after idle takes 30-60 s). Copy the final `onrender.com` URL.
+6. **Vercel environment** (Production only; previews cannot sign in because
+   `CONTROL_ORIGIN` is one exact origin): `CONTROL_API_UPSTREAM` =
+   `https://<service>.onrender.com` (used at **build** time, so redeploy after
+   setting it) and `CONTROL_PROXY_SECRET` (same value as Render). Redeploy.
+   The build refuses an upstream that is not HTTPS (plain http is accepted only
+   for a loopback host, as in the compose stack).
+7. **Provision the first owner** from your machine, through the Neon direct host
+   as the dedicated operator login (only after step 5 is healthy). Put the
+   operator URL in its own file with mode 600 (never on the command line), e.g.
+   `~/secrets/control-operator.env`:
+   ```sh
+   CONTROL_OPERATOR_DATABASE_URL=postgresql://control_operator:<OPERATOR_PW>@<direct-host>/control?schema=control&sslmode=require
+   ```
+   Then (this runs only the provisioning command, never migrate):
+   ```sh
+   docker build -f apps/control-api/Dockerfile --target runtime -t nventra-control-api .
+   PROOF="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+   printf '{"operation":"create","email":"owner@example.com","role":"admin","password":"<12+ chars>","proof":"%s"}' "$PROOF" \
+     | docker run --rm -i --entrypoint node --env-file ~/secrets/control-operator.env \
+         nventra-control-api dist/operator/provision.js
+   ```
+   `printf` is a shell builtin, so the JSON is not in any process's argv; keep it
+   out of shell history as in "First owner provisioning".
+   Exit code 0 and no output means success. The proof lasts 10 minutes; the owner
+   then signs in at the Vercel origin and enrols an authenticator (same rules as
+   "First owner provisioning" above, including `rotate`).
+8. **Keep-alive.** In GitHub: Settings, Secrets and variables, Actions, **Variables**
+   (a variable, not a secret) `CONTROL_HEALTH_URL` =
+   `https://<service>.onrender.com/api/control/v1/health`, exactly (no trailing
+   slash or query string: with the lockdown on, any other form gets a 404).
+   Until it is set the workflow skips.
+
+### Client address and the proxy secret
+
+Sign-in rate limits key on the client address. On this stack the API's socket
+peer is **Render's edge**, the same for every caller, so trusting a peer address
+(`CONTROL_TRUSTED_PROXIES`) cannot work here: **leave it unset on Render.**
+Instead the web proxy vouches for the client with a shared secret:
+
+- `apps/control/proxy.ts` (on Vercel) reads `CONTROL_PROXY_SECRET`
+  at request time. For `/api/control/v1/*` it drops any client-sent
+  `x-control-proxy-secret` and `x-control-client-ip`, **sets** (never appends)
+  `x-control-client-ip` to the address Vercel reports (`x-real-ip`, else the
+  first `x-forwarded-for` entry; Vercel overwrites both), adds
+  `x-control-proxy-secret`, and rewrites to `CONTROL_API_UPSTREAM`. The secret
+  is a request header to the API only: it is never in the build output, the
+  page or a response.
+- **Vercel only, enforced.** The proxy trusts `x-real-ip`/`x-forwarded-for`
+  because Vercel overwrites them. A self-hosted `next start` (the compose
+  stack) passes a client's own `x-real-ip` through, so the web **refuses to
+  build or start** with `CONTROL_PROXY_SECRET` set unless `VERCEL` is set
+  (Vercel sets it on every build and runtime). On the compose stack, Caddy and
+  `CONTROL_TRUSTED_PROXIES` do this job. Without a secret the proxy still
+  strips client-sent `x-control-proxy-secret` and `x-control-client-ip`.
+- The API (`apps/control-api/src/client-address.ts`) uses `x-control-client-ip`
+  **only** when `x-control-proxy-secret` equals its own `CONTROL_PROXY_SECRET`
+  (constant-time compare over SHA-256 digests) and the value is one bare IP
+  address. A missing or wrong secret, an unset `CONTROL_PROXY_SECRET`, or a
+  malformed address falls back to the peer rules unchanged. It does not read
+  `x-forwarded-for` for this, because Render's edge may append to it.
+- Both sides refuse to start (or build) with a `CONTROL_PROXY_SECRET` shorter
+  than 32 printable characters; use `openssl rand -hex 32`. Errors never print
+  the value. Set the **same** value on Render and Vercel.
+
+**Lockdown (`CONTROL_REQUIRE_PROXY_SECRET`).** Off by default, so the compose
+and self-host stacks are unchanged; `render.yaml` sets it to `true`. Accepted
+values are exactly `true`/`1` and `false`/`0`; anything else, or `true` without
+a valid `CONTROL_PROXY_SECRET`, refuses to start. When on, the API answers
+**every** request that does not carry a matching `x-control-proxy-secret` with
+a fixed `404 {"statusCode":404,"message":"Not Found"}` before routing, body
+parsing or any database work: staff, portal and paths outside
+`/api/control/v1` alike. The one exception is `GET /api/control/v1/health`
+written exactly (Render's health check and the keep-alive); a trailing slash,
+other case, encoded or dot-segment form, or any query string is refused too.
+The comparison is the same constant-time check the client address uses.
+
+So only the Vercel proxy can reach the API: direct calls to the public
+`onrender.com` URL get a 404, and **the shared `onrender.com` rate-limit quota
+no longer applies** (no one can reach it to use it up). Every sign-in arrives
+through Vercel with its own client address.
+
+**Rotating the secret (two-secret window).** The API also accepts the optional
+`CONTROL_PROXY_SECRET_PREVIOUS` (same 32+ character rule; it needs a current
+secret), compared in constant time like the current one. Rotate without a
+lockout or a shared quota:
+
+1. Render: set `CONTROL_PROXY_SECRET_PREVIOUS` to the **old** value and
+   `CONTROL_PROXY_SECRET` to the **new** value, then Manual Deploy. Vercel still
+   sends the old one, which is accepted.
+2. Vercel: set `CONTROL_PROXY_SECRET` to the new value and redeploy.
+3. Render: delete `CONTROL_PROXY_SECRET_PREVIOUS` and Manual Deploy.
+
+Keep the window between steps 1 and 3 short. Skipping step 1 locks everyone
+out (404) until both sides match.
+
+Not verified on a live deployment: that Vercel forwards the overridden request
+headers on a rewrite to an external host, and which address Render presents as
+the peer. If the headers are not forwarded, the lockdown turns every request
+into a 404 (fails closed) and the first deploy shows it at once. Also check on
+the first deploy: trip the per-address sign-in limit from one network with a
+test account, then confirm a different account can still sign in from another
+network.
+
+### Free-tier limits
+
+- **Render free**: one web service sleeps after 15 min idle, so a cold start of
+  30-60 s on the first request. The workspace has **750 free instance hours a
+  month shared with the POS demo API**; one always-on service is about 744 h, so
+  both cannot run 24/7. The keep-alive therefore pings only 07:00-24:00 IST
+  (every 10 minutes, about 17 h a day, roughly 510 h a month). The disk is
+  **ephemeral**: nothing may be stored on it, which is why the portal download
+  directory is left unset (installer downloads are off in the cloud) and why all
+  state is in Neon. Outbound SMTP is blocked, so the mail jobs cannot run here.
+- **Neon free**: limited storage and monthly compute hours, and the compute
+  auto-suspends when idle. The keep-alive ping does not touch the database
+  (the liveness route returns a constant), so the database can still sleep and
+  the first real request after a pause adds a short wake-up. Limits change:
+  check Neon's current free plan before relying on a number.
+- **Vercel Hobby** is for **non-commercial** use under Vercel's terms. Control is
+  a business tool, so the owner must read the current Hobby terms and decide
+  whether Hobby is permitted, or move the web to a paid plan or another host
+  (the web app is a standard Next.js build and runs from the Docker image too).
+  This is a decision for the owner, not something this repo can settle.
+- All three can change plans or limits; the stack stays free only while it
+  stays inside them.
+
+### Data residency (DPDP)
+
+Control stores customer business and contact data (and portal accounts, tickets
+and billing records). With this stack the primary copy is in **Neon Singapore**
+(outside India) and the API runs in Render Singapore, and Vercel serves the web
+from its edge. Under India's DPDP Act, transfer outside India is not prohibited
+by default, but the owner should confirm with counsel that this meets their
+customer contracts and any sector rules, and keep the choice documented. If an
+India-region host is required later, the same images and runbook apply with a
+different database and API host. See also `COMPLIANCE-INDIA.md`.
+
+### Backups (from the owner's machine)
+
+Neon's own point-in-time restore window on the free plan is short; do not rely
+on it alone. Schedule (cron or launchd) a dump from your machine as
+`control_owner` over the direct host, to storage off Neon, Render and Vercel.
+Keep the password in `~/.pgpass` (mode 600), not on the command line, where
+other local users and process listings could see it, and not in shell history:
+read it without echo, then write the file once (or edit `~/.pgpass` in an editor):
+
+```sh
+umask 077
+read -rs OWNER_PW                      # type the password; nothing is echoed or saved in history
+printf '%s:5432:control:control_owner:%s\n' '<direct-host>' "$OWNER_PW" >> ~/.pgpass   # printf is a builtin
+unset OWNER_PW
+pg_dump -Fc "host=<direct-host> dbname=control user=control_owner sslmode=require" \
+  > control-$(date -u +%Y%m%dT%H%M%SZ).dump
+```
+
+Use a `pg_dump` at least as new as the Neon server major version. Also export an
+**audit checkpoint** with every dump and keep it off-provider and separate from
+the dump (`audit-checkpoint.sh` drives the compose stack, so use the same query
+directly):
+
+```sh
+psql "host=<direct-host> dbname=control user=control_owner sslmode=require" -X -A -t -c \
+  "SELECT format('{\"sequence\":\"%s\",\"hash\":\"%s\"}', sequence, event_hash) FROM control.audit_event ORDER BY sequence DESC LIMIT 1" \
+  > audit-checkpoint-$(date -u +%Y%m%dT%H%M%SZ).json
+```
+
+(An empty result means no audit events yet.) Also keep the two auth keys and the
+database passwords backed up offline. After any restore, verify the saved
+checkpoint against the restored database.
+
+### Upgrade and rollback in the cloud
+
+Upgrade: take a dump and a checkpoint, then create a **Neon branch** (or note a
+restore point) as a free pre-migration snapshot. **Suspend** the Render service
+(drains the old API; do not run old and new side by side), run the migrate
+container (step 3), Manual Deploy the new commit, check health, sign in, only
+then grant new permission keys.
+
+Rollback is the same as the compose runbook: **restore the pre-upgrade backup
+with the OLD version**. Restore the pre-upgrade dump, or the Neon branch/restore
+point taken before migrate, into the database, deploy the old commit on Render
+(Manual Deploy of the previous commit) and the matching old web build on
+Vercel (redeploy the previous deployment), then verify the saved checkpoint.
+Migrations are forward only, so do not roll the application back without
+restoring the data; events written after the snapshot are lost.
+
+### Mail job (held)
+
+Mail stays disabled (`CONTROL_STAFF_INVITE_MAIL_ENABLED=false`, no mail env on
+Render). Render free cannot send SMTP and has no cron or jobs. When the owner
+approves Gmail and retention (see "Mail (held)" above), run the two one-shot jobs
+from a **GitHub Actions cron** workflow (every 5 minutes at best, and GitHub may
+delay it), with `CONTROL_MAIL_ENABLED`, `CONTROL_MAIL_DATABASE_URL` (login
+`control_mail`, Neon direct host), `CONTROL_GMAIL_USER`,
+`CONTROL_GMAIL_APP_PASSWORD` and `CONTROL_MAIL_RETENTION_DAYS` as **GitHub
+secrets**, running `node dist/helpdesk/mail/mail-main.js inbox` and then `outbox`
+from the built API. That workflow is deliberately not in the repo yet, and
+the keep-alive workflow needs no secrets.
 
 ## Decisions for the owner
 

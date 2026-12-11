@@ -1,4 +1,5 @@
 import type { IncomingMessage } from 'node:http';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { BlockList, isIP } from 'node:net';
 
 const MAPPED_PREFIX = '::ffff:';
@@ -47,6 +48,73 @@ function parseHop(raw: string): string | undefined {
   return ipFamily(candidate) === undefined ? undefined : candidate;
 }
 
+export const PROXY_SECRET_HEADER = 'x-control-proxy-secret';
+export const PROXY_CLIENT_HEADER = 'x-control-client-ip';
+const MIN_PROXY_SECRET_LENGTH = 32;
+const PRINTABLE_ASCII = /^[\x21-\x7e]+$/;
+
+function validSecret(value: string | undefined, name: string): string | undefined {
+  if (!value) return undefined;
+  if (value.length < MIN_PROXY_SECRET_LENGTH || !PRINTABLE_ASCII.test(value)) {
+    throw new Error(`Invalid ${name} (use 32+ printable characters, e.g. openssl rand -hex 32)`);
+  }
+  return value;
+}
+
+/**
+ * CONTROL_PROXY_SECRET, shared with the cloud web proxy (apps/control/proxy.ts),
+ * or undefined when unset. Also validates the optional rotation-window value
+ * CONTROL_PROXY_SECRET_PREVIOUS, which needs a current secret. Throws at
+ * startup when either is set but too weak. Errors never contain a value.
+ */
+export function readProxySecret(env: NodeJS.ProcessEnv): string | undefined {
+  const current = validSecret(env.CONTROL_PROXY_SECRET, 'CONTROL_PROXY_SECRET');
+  const previous = validSecret(env.CONTROL_PROXY_SECRET_PREVIOUS, 'CONTROL_PROXY_SECRET_PREVIOUS');
+  if (previous !== undefined && current === undefined) {
+    throw new Error('Invalid CONTROL_PROXY_SECRET_PREVIOUS (needs CONTROL_PROXY_SECRET)');
+  }
+  return current;
+}
+
+const digest = (value: string): Buffer => createHash('sha256').update(value).digest();
+
+/**
+ * The one secret comparison, shared by the client-address vouch and the
+ * lockdown gate (proxy-gate.ts). True when x-control-proxy-secret equals the
+ * current or, during a rotation window, the previous secret. Constant time:
+ * SHA-256 digests are compared with timingSafeEqual against every accepted
+ * secret (no short-circuit), so neither content nor length leaks. Undefined
+ * when no secret is configured.
+ */
+export function createProxySecretCheck(env: NodeJS.ProcessEnv): ((req: IncomingMessage) => boolean) | undefined {
+  const current = readProxySecret(env);
+  if (current === undefined) return undefined;
+  const previous = env.CONTROL_PROXY_SECRET_PREVIOUS;
+  const accepted = [current, ...(previous ? [previous] : [])].map(digest);
+  return (req) => {
+    const presented = req.headers[PROXY_SECRET_HEADER];
+    if (typeof presented !== 'string') return false;
+    const given = digest(presented);
+    return accepted.reduce((match, expected) => timingSafeEqual(given, expected) || match, false);
+  };
+}
+
+/**
+ * The client address the web proxy vouches for, or undefined: only with a
+ * matching secret and when x-control-client-ip is one bare IP.
+ */
+function createProxyVouch(env: NodeJS.ProcessEnv): (req: IncomingMessage) => string | undefined {
+  const secretMatches = createProxySecretCheck(env);
+  if (secretMatches === undefined) return () => undefined;
+  return (req) => {
+    if (!secretMatches(req)) return undefined;
+    const client = req.headers[PROXY_CLIENT_HEADER];
+    if (typeof client !== 'string') return undefined;
+    const address = normalize(client);
+    return ipFamily(address) === undefined ? undefined : address;
+  };
+}
+
 /**
  * The address rate limits key on. By default (no CONTROL_TRUSTED_PROXIES) it is
  * the socket peer, full stop. X-Forwarded-For is honoured only when the peer is
@@ -56,14 +124,20 @@ function parseHop(raw: string): string | undefined {
  * client-chosen entry: a malformed hop, an empty header or all hops trusted all
  * return the peer. Entries left of the first untrusted hop are never read.
  *
- * Trust is decided in one place (`peerIsTrusted`) so another vouching mechanism
- * (for example a shared-secret header from a cloud front end) can be added
- * there without touching the walk.
+ * Peer trust is decided in one place (`peerIsTrusted`). Next to it, the cloud
+ * path (Vercel web -> Render API, where the peer is Render's edge and cannot
+ * be trusted by address) uses `vouchedClient`: with CONTROL_PROXY_SECRET set,
+ * a request carrying that secret in x-control-proxy-secret may name the client
+ * in x-control-client-ip, which the proxy overwrites. Wrong or missing secret,
+ * or a malformed address, falls through to the peer rules unchanged.
  */
 export function createClientAddress(env: NodeJS.ProcessEnv): (req: IncomingMessage) => string {
   const trusted = parseTrustedProxies(env.CONTROL_TRUSTED_PROXIES);
   const peerIsTrusted = (peer: string): boolean => isTrusted(trusted, peer);
+  const vouchedClient = createProxyVouch(env);
   return (req) => {
+    const vouched = vouchedClient(req);
+    if (vouched !== undefined) return vouched;
     const peer = normalize(req.socket.remoteAddress ?? 'unknown');
     const header = req.headers['x-forwarded-for'];
     if (!peerIsTrusted(peer) || typeof header !== 'string') return peer;

@@ -4,6 +4,8 @@ import { Controller, Get, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 
+import { readProxySecret } from './client-address.js';
+import { createProxyGate } from './proxy-gate.js';
 import { readControlPort, readStaffConfig } from './config.js';
 import { StaffAuth } from './staff/staff-auth.js';
 import { readStaffInviteMail } from './staff/staff-lifecycle.js';
@@ -40,6 +42,8 @@ class ControlApiModule {}
 
 export async function createControlApi(env: NodeJS.ProcessEnv) {
   const port = readControlPort(env);
+  readProxySecret(env); // fail fast on a weak cloud proxy secret; the value is never logged
+  const proxyGate = createProxyGate(env); // cloud lockdown; undefined unless CONTROL_REQUIRE_PROXY_SECRET is on
   const config = readStaffConfig(env);
   const portalConfig = readPortalConfig(env);
   const resources = portalConfig && readPortalResources(env);
@@ -54,6 +58,8 @@ export async function createControlApi(env: NodeJS.ProcessEnv) {
       ...(portal ? [{ provide: PortalAuth, useValue: portal }] : []),
     ],
   }, { abortOnError: false, bodyParser: false });
+  // First middleware, no path: covers staff, portal and anything outside the prefix.
+  if (proxyGate) app.use(proxyGate);
   if (auth) {
     app.use(['/api/control/v1/staff', '/api/control/v1/businesses', '/api/control/v1/plans', '/api/control/v1/outlets',
       '/api/control/v1/tickets', '/api/control/v1/audit-events', '/api/control/v1/billing',
