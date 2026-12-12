@@ -43,13 +43,15 @@ export function StaffTable({ staff, roles, manage, busy, personAllowed, onEdit, 
 }) {
   return <TableRegion label="Team table"><Table><Head columns={staffColumns} /><TableBody>
     {staff.map((person) => <TableRow key={person.id} className="align-top">
-      <TableCell className="font-medium">{person.name || <span className={'font-normal ' + muted}>Not provided</span>}</TableCell>
-      <TableCell><span className="block max-w-44 truncate sm:max-w-64" title={person.email}>{person.email}</span></TableCell>
+      <TableCell className="font-medium">{person.name
+        ? <span className="block xl:max-w-40 xl:truncate" title={person.name}>{person.name}</span>
+        : <span className={'font-normal ' + muted}>Not provided</span>}</TableCell>
+      <TableCell><span className="block max-w-44 truncate sm:max-w-64 xl:max-w-32" title={person.email}>{person.email}</span></TableCell>
       <TableCell>{roles.find((r) => r.id === person.roleId)?.name || <span className={muted}>Unassigned</span>}</TableCell>
       <TableCell><StatusBadge tone={person.twoFactorEnabled ? 'success' : 'warning'}>{person.twoFactorEnabled ? 'Enrolled' : 'Not enrolled'}</StatusBadge></TableCell>
       <TableCell>{person.lastSignInAt ? new Date(person.lastSignInAt).toLocaleString() : <span className={muted}>Not recorded</span>}</TableCell>
       <TableCell><StatusBadge tone={person.enabled ? 'success' : 'neutral'}>{person.enabled ? 'Active' : 'Deactivated'}</StatusBadge></TableCell>
-      <TableCell>{manage && <fieldset disabled={busy || !personAllowed(person)} className="flex min-w-0 flex-wrap gap-1.5">
+      <TableCell>{manage && <fieldset disabled={busy || !personAllowed(person)} className="flex min-w-0 flex-wrap gap-1.5 xl:min-w-max xl:flex-nowrap">
         <Button size="sm" variant="outline" onClick={() => onEdit(person)}>Edit access</Button>
         {staffActions(person).map(([label, action, removesOpener]) => <Button key={action} size="sm" variant="outline" onClick={() => onAction(person, label, action, removesOpener)}>{label}</Button>)}
       </fieldset>}</TableCell>
