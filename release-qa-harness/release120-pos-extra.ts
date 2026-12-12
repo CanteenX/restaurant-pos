@@ -1,0 +1,30 @@
+import { expect, test } from "@playwright/test";
+import { capture } from "./release120-capture";
+
+test("checkout redeems loyalty points and records a partial refund", async ({ page }) => {
+  await page.goto("/pos");
+  await page.getByRole("button", { name: /Table 4\b/ }).click();
+  await page.getByRole("button", { name: /Paneer\s*Tikka/ }).first().click();
+  if (page.viewportSize()!.width < 1024) await page.getByRole("button", { name: /View cart/ }).click();
+  await page.getByRole("button", { name: /Send to kitchen/ }).click();
+  await page.getByPlaceholder(/Attach customer/).fill("Release QA Customer");
+  await page.getByRole("button", { name: /Release QA Customer/ }).click();
+  await page.getByLabel("Redeem loyalty points").fill("3");
+  await expect(page.getByRole("button", { name: /Complete payment.*277/ })).toBeVisible();
+  await capture(page, "loyalty-checkout");
+  const payment = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/checkout"));
+  await page.getByRole("button", { name: /Complete payment/ }).click();
+  const paid = await payment;
+  expect(paid.ok()).toBe(true);
+  const { orderNumber } = await paid.json();
+  await expect(page.getByText("3 points redeemed")).toBeVisible();
+  await page.goto("/dashboard");
+  await page.getByRole("button", { name: "Refund order " + orderNumber, exact: true }).click();
+  const refund = page.getByRole("dialog", { name: /Refund order/ });
+  await refund.getByLabel(/Amount/).fill("20");
+  await refund.getByLabel("Reason (optional)").fill("Release fixture partial refund");
+  await capture(page, "partial-refund");
+  const result = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/refund"));
+  await refund.getByRole("button", { name: "Issue refund" }).click();
+  expect((await result).ok()).toBe(true);
+});

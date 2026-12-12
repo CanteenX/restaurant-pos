@@ -1,81 +1,55 @@
-name: Nightly browser e2e
-
-# Full stack (docker compose, demo seed) + Playwright, once a night, and ONLY
-# if staging received commits in the last 24h. Per-PR browser QA happens in
-# the Claude cloud agent VMs instead (no Actions minutes). Budget: ~15 min/run.
-
+name: Isolated v1.2.0 release QA
 on:
-  schedule:
-    - cron: "30 20 * * *" # 02:00 IST
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: nightly-e2e
-  cancel-in-progress: true
-
+  packages: read
 jobs:
-  changed:
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    outputs:
-      run: ${{ steps.check.outputs.run }}
+  release-qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || 'staging' }}
-          fetch-depth: 50
-      - id: check
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          n=$(git log --since="24 hours ago" --oneline | wc -l)
-          echo "commits in last 24h: $n"
-          [ "$n" -gt 0 ] && echo "run=true" >> "$GITHUB_OUTPUT" || echo "run=false" >> "$GITHUB_OUTPUT"
-
-  e2e:
-    needs: changed
-    if: needs.changed.outputs.run == 'true'
-    runs-on: ubuntu-24.04  # Playwright 1.56 has no chromium build for ubuntu 26.04 (ubuntu-latest)
-    timeout-minutes: 30
-    steps:
+          persist-credentials: false
+          path: harness
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || 'staging' }}
-      - name: Start demo stack
-        run: ./install.sh --demo
-      - name: Wait for the app to be healthy
-        # The backend can take a few seconds after install.sh returns before the
-        # web proxy reaches it (ECONNREFUSED backend:4000 on early requests).
-        run: |
-          for i in $(seq 1 60); do
-            curl -sf http://localhost:1995/api/health >/dev/null && echo "healthy after ${i}x2s" && exit 0
-            sleep 2
-          done
-          echo "app did not become healthy in 120s" >&2
-          docker compose logs --tail=80
-          exit 1
+          persist-credentials: false
+          fetch-depth: 0
+          ref: 89f54876bf2f3548ab24d3afb3ea1b2636f83504
+          path: staging
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-          # This job runs Playwright with npm; without this, setup-node@v5
-          # auto-enables a pnpm cache (root packageManager field) before pnpm
-          # exists and fails with "Unable to locate executable file: pnpm".
           package-manager-cache: false
-      - name: Playwright
-        working-directory: e2e
+      - name: Build exact staging images locally
+        working-directory: staging
         run: |
-          npm install --no-audit --no-fund
-          npx playwright install --with-deps chromium
-          CI=1 npx playwright test
-      - name: Upload report on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
+          test "$(git rev-parse HEAD)" = 89f54876bf2f3548ab24d3afb3ea1b2636f83504
+          mkdir -p "$RUNNER_TEMP/release-qa"
+          export APP_VERSION=qa-v120-89f54876 JWT_SECRET="$(openssl rand -hex 32)" UPDATER_TOKEN="$(openssl rand -hex 32)"
+          docker compose -p nventra-v120-ci build backend web
+          docker pull postgres:16-alpine
+          docker pull ghcr.io/canteenx/nventra-pos-backend:1.1.2
+          docker pull ghcr.io/canteenx/nventra-pos-web:1.1.2
+      - name: Fresh Compose install and upgrade and rollback
+        working-directory: staging
+        run: |
+          cp "$GITHUB_WORKSPACE/harness/release-qa-harness/"* /tmp/
+          bash /tmp/nventra-release120-compose.sh fresh 2>&1 | tee "$RUNNER_TEMP/release-qa/compose-fresh.log"
+          bash /tmp/nventra-release120-compose.sh 2>&1 | tee "$RUNNER_TEMP/release-qa/compose-upgrade-rollback.log"
+        shell: bash
+      - name: Browser matrix on isolated Compose fixtures
+        working-directory: staging
+        run: |
+          npm --prefix e2e ci --ignore-scripts --no-audit --no-fund
+          (cd e2e && npx playwright install --with-deps chromium)
+          xvfb-run -a bash /tmp/nventra-release120-pos-browser.sh "$RUNNER_TEMP/release-qa"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: playwright-report
-          path: e2e/playwright-report
+          name: release-v1.2.0-qa
+          path: ${{ runner.temp }}/release-qa
           retention-days: 5
-      - name: Stack logs on failure
-        if: failure()
-        run: docker compose logs --tail=120
