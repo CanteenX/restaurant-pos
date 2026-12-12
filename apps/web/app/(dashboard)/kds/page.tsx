@@ -138,7 +138,7 @@ export default function KdsPage() {
                   <TicketCard key={ticket.id} ticket={ticket} branchId={branchId} />
                 ))}
                 {canFetch && !tickets.isLoading && byStatus(col.status).length === 0 && (
-                  <p className="py-6 text-center text-xs text-muted-foreground">{t("kds.noTickets")}</p>
+                  <p className="py-6 text-center text-xs text-foreground/70 dark:text-muted-foreground">{t("kds.noTickets")}</p>
                 )}
               </div>
             </div>

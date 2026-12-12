@@ -29,13 +29,13 @@ export function MobileAppCard() {
       {url && (
         <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
           <div className="rounded-xl border bg-white p-3">
-            <QRCodeSVG value={url} size={148} level="M" marginSize={0} />
+            <QRCodeSVG value={url} size={148} level="M" marginSize={0} aria-hidden="true" />
           </div>
           <div className="text-sm">
             <p className="text-muted-foreground">{t("settings.mobileApp.serverAddress")}</p>
             <p className="break-all font-mono text-foreground">{url}</p>
             {local && (
-              <p className="mt-2 text-warning">
+              <p className="mt-2 text-amber-800 dark:text-warning">
                 {t("settings.mobileApp.localWarning")}
               </p>
             )}
