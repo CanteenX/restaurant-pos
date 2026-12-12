@@ -6,7 +6,7 @@ import { SettingsTabs } from "@/components/settings/settings-tabs";
 import { BrandingCard } from "@/components/settings/email-templates/branding-card";
 import { TemplateEditor, type Notify } from "@/components/settings/email-templates/template-editor";
 import { TemplateList, templateNameKey } from "@/components/settings/email-templates/template-list";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import { StatusNote, useStatusNote } from "@/components/ui/status-note";
 import { useEmailBranding, useEmailTemplateActions, useEmailTemplates } from "@/hooks/use-email-templates";
 import { draftFromView, draftToDto } from "@/lib/email-template-form";

@@ -3,10 +3,10 @@
 import { Download } from "lucide-react";
 import { useState } from "react";
 import { toast } from "@/lib/toast";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
+import { Input } from "@nventra/ui/components/input";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import { useBranch } from "@/hooks/use-branch";
 import {
   useAudience,

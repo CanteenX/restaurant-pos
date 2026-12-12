@@ -72,7 +72,7 @@ test.describe("PIN quick switch", () => {
   });
 
   test("switch user signs the owner out before showing the tiles", async ({ page }) => {
-    await page.getByRole("button", { name: "Demo Owner" }).click();
+    await page.getByRole("button", { name: "Account menu for Demo Owner", exact: true }).click();
     await page.getByRole("menuitem", { name: "Switch user" }).click();
     await expect(page).toHaveURL(/\/switch-user/);
     await expect(page.getByRole("button", { name: /Demo Cashier/ })).toBeVisible();
@@ -90,7 +90,7 @@ test.describe("PIN quick switch", () => {
 
   test("owner switches to the cashier by PIN and sees none of the owner's state", async ({ page }) => {
     await page.evaluate((key) => localStorage.setItem(key, "owner-picked-branch"), BRANCH_KEY);
-    await page.getByRole("button", { name: "Demo Owner" }).click();
+    await page.getByRole("button", { name: "Account menu for Demo Owner", exact: true }).click();
     await page.getByRole("menuitem", { name: "Switch user" }).click();
     await expect(page).toHaveURL(/\/switch-user/);
     await expect(page.getByRole("button", { name: /Demo Owner/ })).toBeVisible();
@@ -106,8 +106,8 @@ test.describe("PIN quick switch", () => {
     await expect(page).toHaveURL(/\/dashboard/);
     await branchesRefetched; // cache was dropped: the cashier's own branch list is loaded
 
-    await expect(page.getByRole("button", { name: "Demo Cashier" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Demo Owner" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Account menu for Demo Cashier", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Account menu for Demo Owner", exact: true })).toHaveCount(0);
     expect(await page.evaluate((key) => localStorage.getItem(key), BRANCH_KEY)).toBeNull();
     const me = await page.request.get("/api/v1/auth/me");
     expect(((await me.json()) as { user: { name: string } }).user.name).toBe("Demo Cashier");

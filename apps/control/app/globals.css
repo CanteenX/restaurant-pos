@@ -1,0 +1,124 @@
+/* Nventra Control Center design system (Tailwind v4 + shadcn/ui tokens). */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@nventra/ui/theme.css";
+
+@source "../../../packages/ui/components";
+
+@source "../components";
+@source "../lib";
+
+/* Variants used by the shadcn/ui Base UI components, copied from
+   shadcn/tailwind.css (shadcn 4.17.0, MIT) so the CLI is not a dependency. */
+@custom-variant data-open {
+  &:where([data-state="open"]),
+  &:where([data-open]:not([data-open="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-closed {
+  &:where([data-state="closed"]),
+  &:where([data-closed]:not([data-closed="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-checked {
+  &:where([data-state="checked"]),
+  &:where([data-checked]:not([data-checked="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-unchecked {
+  &:where([data-state="unchecked"]),
+  &:where([data-unchecked]:not([data-unchecked="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-selected {
+  &:where([data-selected="true"]) {
+    @slot;
+  }
+}
+
+@custom-variant data-disabled {
+  &:where([data-disabled="true"]),
+  &:where([data-disabled]:not([data-disabled="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-active {
+  &:where([data-state="active"]),
+  &:where([data-active]:not([data-active="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-horizontal {
+  &:where([data-orientation="horizontal"]) {
+    @slot;
+  }
+}
+
+@custom-variant data-vertical {
+  &:where([data-orientation="vertical"]) {
+    @slot;
+  }
+}
+
+@theme inline {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-on-solid: var(--destructive-on-solid);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+}
+
+:root {
+  color-scheme: light;
+  --ui-danger-text: var(--destructive-foreground);
+  --destructive-foreground: #B91C1C;
+  --destructive-on-solid: #111827;
+  --success-foreground: color-mix(in srgb, var(--success) 45%, var(--foreground));
+  --warning-foreground: #8A3F06;
+  --info: #1D5FBF;
+  --info-foreground: #174D9C;
+}
+
+.dark {
+  color-scheme: dark;
+  --destructive-foreground: var(--destructive);
+  --warning-foreground: var(--warning);
+  --info: #93C5FD;
+  --info-foreground: var(--info);
+}
+
+@layer base {
+  html {
+    @apply antialiased;
+  }
+}
+
+/* Browser autofill does not always fire input events. A no-op animation on
+   :autofill lets components notice it through animationstart (staff sign-in
+   opens the hidden enrollment proof). Still fires under reduced motion. */
+@keyframes nv-autofill { from { opacity: 1; } to { opacity: 1; } }
+[data-autofill-watch]:autofill { animation: nv-autofill 1ms; }
+
+/* Respect the operating-system "reduce motion" setting everywhere. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

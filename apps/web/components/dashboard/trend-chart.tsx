@@ -9,8 +9,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Card } from "@nventra/ui/components/card";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import { useI18n } from "@/lib/i18n/context";
 
 export function TrendChart({

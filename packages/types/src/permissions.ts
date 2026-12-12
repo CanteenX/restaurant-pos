@@ -16,6 +16,7 @@ export const PERMISSIONS = [
   { key: "refunds.process", label: "Process Refunds", category: "Orders" },
   { key: "orders.delete", label: "Delete Past Transactions (admin password)", category: "Orders" },
   { key: "bills.print", label: "Print Bills", category: "Orders" },
+  { key: "payments.gateway.release", label: "Release Stuck Online Payments", category: "Orders" },
   { key: "bills.resendReceipt", label: "Resend Digital Receipts", category: "Orders" },
   { key: "tables.view", label: "View Floors & Tables (read-only)", category: "Tables" },
   { key: "tables.manage", label: "Manage Tables", category: "Tables" },
@@ -40,6 +41,7 @@ export const PERMISSIONS = [
   { key: "delivery.manage", label: "Manage Deliveries", category: "Delivery" },
   { key: "delivery.rider", label: "Use the Rider App (own deliveries)", category: "Delivery" },
   { key: "staff.manage", label: "Manage Staff Schedules, Leave & Payroll", category: "Staff" },
+  { key: "accounting.daybook.view", label: "View Accounting Day Book", category: "Accounting" },
   { key: "accounting.manage", label: "Manage Accounting", category: "Accounting" },
   { key: "expenses.approve", label: "Approve Expenses Above the Threshold", category: "Accounting" },
   { key: "petty_cash.manage", label: "Manage Petty Cash", category: "Accounting" },
@@ -50,8 +52,13 @@ export const PERMISSIONS = [
 
 export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
 
-// Financial projections requiring an explicit grant even for built-in roles.
-export const EXPLICIT_GRANT_PERMISSIONS: ReadonlySet<PermissionKey> = new Set(["reports.bills.read"]);
+// Financial projections and money-risk actions requiring an explicit grant
+// even for built-in roles (startup sync never backfills these).
+export const EXPLICIT_GRANT_PERMISSIONS: ReadonlySet<PermissionKey> = new Set([
+  "reports.bills.read",
+  "accounting.daybook.view",
+  "payments.gateway.release",
+]);
 
 // A "manage" permission always includes its read-only counterpart, so roles
 // that predate the *.view keys (and custom roles) keep working unchanged.

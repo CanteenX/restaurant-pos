@@ -163,6 +163,9 @@ export const SYNC_TABLES: Readonly<Record<string, SyncTable>> = {
 
 /** Never leave this install (table -> reason). */
 export const LOCAL_TABLES: Readonly<Record<string, string>> = {
+  qr_guest_visits: 'ephemeral online visits are installation-local',
+  qr_guest_participants:
+    'online credential digests never leave this installation',
   _prisma_migrations: 'migration bookkeeping of this database',
   sync_state: 'sync bookkeeping',
   sync_changes: 'the outbox itself',
@@ -179,6 +182,8 @@ export const LOCAL_TABLES: Readonly<Record<string, string>> = {
   integration_logs: 'delivery attempts made by this install',
   integration_outbox: 'delivery queue for this install’s connections',
   download_stats: 'install telemetry',
+  checkout_attempt_results:
+    'immutable replay responses stay on the installation that accepted the checkout',
   receipt_emails: 'delivery record of receipts this install emailed (#222)',
   permissions: 'seeded per install, matched by key (G5)',
   integration_connections: 'credentials sealed with this install’s key (G11)',

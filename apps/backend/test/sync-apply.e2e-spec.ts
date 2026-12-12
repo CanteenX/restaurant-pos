@@ -18,6 +18,7 @@ import { SyncChange } from './../src/sync/outbox';
 import { SyncPeersService } from './../src/sync/peers.service';
 import { SyncService } from './../src/sync/sync.service';
 import { lockSyncState } from './sync-e2e-lock';
+import { listenOnLoopback } from './loopback-server';
 
 const tag = randomUUID().slice(0, 6);
 const BOOT = `bootstrap-${tag}-0123456789`;
@@ -127,6 +128,7 @@ describe('Sync apply at HQ (e2e)', () => {
     app = mod.createNestApplication();
     app.setGlobalPrefix('api');
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     sync = app.get(SyncService);
     schema = await sync.schemaVersion();
@@ -407,6 +409,57 @@ describe('Sync apply at HQ (e2e)', () => {
       expect(Date.now() - started).toBeGreaterThanOrEqual(1_000);
       expect([r.body.applied, r.body.conflicts]).toEqual([1, []]);
       expect((await orderRow(mine.id))?.notes).toBe('synced');
+    });
+
+    it('locks the parent order before applying a child payment', async () => {
+      const mine = order(b1);
+      const tender = payment(mine.id, '12.00');
+      await push(p1, [ch('orders', mine, p1)]).expect(200);
+
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let announce!: (pid: number) => void;
+      const locked = new Promise<number>((resolve) => {
+        announce = resolve;
+      });
+      const local = prisma.$transaction(async (tx) => {
+        const [row] = await tx.$queryRaw<{ pid: number }[]>`
+          SELECT pg_backend_pid() AS pid FROM orders WHERE id = ${mine.id} FOR NO KEY UPDATE
+        `;
+        announce(row.pid);
+        await gate;
+      });
+      const pid = await locked;
+      const remote = push(p1, [ch('payments', tender, p1)])
+        .expect(200)
+        .then((res) => res);
+      try {
+        // A bare FK insert takes KEY SHARE, so this contention only occurs
+        // when sync explicitly coordinates with the parent order writer.
+        const deadline = Date.now() + 3_000;
+        let observed = false;
+        while (!observed && Date.now() < deadline) {
+          const [result] = await prisma.$queryRaw<{ blocked: boolean }[]>`
+            SELECT EXISTS (
+              SELECT 1 FROM pg_stat_activity WHERE ${pid}::integer = ANY(pg_blocking_pids(pid))
+            ) AS blocked
+          `;
+          observed = result.blocked;
+          if (!observed)
+            await new Promise((resolve) => setTimeout(resolve, 15));
+        }
+        expect(observed).toBe(true);
+        expect(await prisma.payment.count({ where: { id: tender.id } })).toBe(
+          0,
+        );
+      } finally {
+        release();
+        await local;
+        await remote;
+      }
+      expect((await remote).body).toMatchObject({ applied: 1, conflicts: [] });
     });
 
     it('yields when the derived recompute meets a locked parent row', async () => {
@@ -936,7 +989,8 @@ describe('Sync apply at HQ (e2e)', () => {
       );
       let s = await sync.publicStatus();
       expect([s.pausedReason, s.failures]).toEqual(['schema', 1]);
-      const wait = new Date(s.nextAttemptAt!).getTime() - Date.now();
+      const [clock] = await prisma.$queryRaw<{ now: Date }[]>`SELECT now()`;
+      const wait = new Date(s.nextAttemptAt!).getTime() - clock.now.getTime();
       expect(wait).toBeGreaterThan(20_000);
       expect(wait).toBeLessThanOrEqual(30_000);
       // Capture goes on while paused.

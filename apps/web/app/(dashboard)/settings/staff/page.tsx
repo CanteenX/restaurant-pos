@@ -8,10 +8,10 @@ import { StaffAccessDialog } from "@/components/settings/staff-access-dialog";
 import { AddStaffDialog } from "@/components/settings/add-staff-dialog";
 import { StaffInviteActions } from "@/components/settings/staff-invite-actions";
 import { SettingsTabs } from "@/components/settings/settings-tabs";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Badge } from "@nventra/ui/components/badge";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
   Table,
@@ -20,7 +20,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@nventra/ui/components/table";
 import { hasPermission, useCurrentUser, useRevokeStaffSessions } from "@/hooks/use-auth";
 import { useDeleteStaff, useDepartments, useStaff, useUpdateStaff, type StaffMember } from "@/hooks/use-staff";
 import { api, ApiError } from "@/lib/api";

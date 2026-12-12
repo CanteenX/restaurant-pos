@@ -73,8 +73,7 @@ function sourceImage(info) {
   return splitImage(source);
 }
 
-// Development tags have no reliable release order; keep their existing update
-// behavior. Published numeric versions can be compared without precision loss.
+// Published numeric versions can be compared without precision loss.
 function isDowngrade(current, target) {
   if (!VERSION_RE.test(current) || !VERSION_RE.test(target)) return false;
   const from = current.split('.').map(BigInt);
@@ -310,6 +309,9 @@ function createUpdater({
       for (const name of targets) {
         const info = await json('GET', `/containers/${enc(name)}/json`);
         const { repo, tag } = sourceImage(info);
+        if (!VERSION_RE.test(tag)) {
+          throw new Error(`Cannot verify the installed version of ${name} (${tag}); use the manual upgrade procedure in docs/UPGRADING.md`);
+        }
         if (isDowngrade(tag, version)) {
           throw new Error(`Refusing downgrade of ${name} from ${tag} to ${version}`);
         }

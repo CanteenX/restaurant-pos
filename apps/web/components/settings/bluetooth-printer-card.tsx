@@ -3,8 +3,8 @@
 import { useI18n } from "@/lib/i18n/context";
 import { Bluetooth } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
 import { useBranch } from "@/hooks/use-branch";
 import { usePrintTestSlip } from "@/hooks/use-print";
 import { canPrintOnDevice, chooseBtPrinter, saveBtPrinter, savedBtPrinter } from "@/lib/device-print";

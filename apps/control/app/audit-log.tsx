@@ -1,4 +1,10 @@
 import { useEffect, useState } from 'react';
+import { TriangleAlertIcon } from 'lucide-react';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@nventra/ui/components/table';
+import { TablePager, TableRegion, TableSkeleton } from '@/components/data-table';
+import { EmptyState } from '@/components/empty-state';
+import { PageHeader } from '@/components/page-header';
+import { StatusBadge, type StatusTone } from '@/components/status-badge';
 import { ApiError, call, pagePath } from './api';
 
 type AuditEvent = {
@@ -7,14 +13,35 @@ type AuditEvent = {
 };
 type AuditPage = { items: AuditEvent[]; nextCursor: string | null };
 
+const columns = ['Time', 'Action', 'Result', 'Actor', 'Subject'];
+const outcomeTone = (outcome: string): StatusTone => outcome === 'succeeded' ? 'success' : outcome === 'denied' ? 'warning' : outcome === 'failed' ? 'danger' : 'neutral';
+
 export function AuditLog({ onExpired }: { onExpired: () => void }) {
   const [history, setHistory] = useState<(string | null)[]>([null]);
   const cursor = history[history.length - 1];
-  return <section className="detail"><h1>Audit log</h1>
+  return <section>
+    <PageHeader title="Audit log" description="Read-only history of staff and system actions, newest first." />
     <Events key={cursor ?? 'first'} cursor={cursor} onExpired={onExpired}
       next={(value) => setHistory(previous => [...previous,value])}
       back={() => setHistory(previous => previous.slice(0,-1))} />
   </section>;
+}
+
+function Reference({ type, id }: { type: string; id: string | null }) {
+  return <>{type} {id && <code className="break-all text-xs text-muted-foreground">{id}</code>}</>;
+}
+
+export function AuditTable({ items }: { items: AuditEvent[] }) {
+  return <TableRegion label="Audit events table"><Table aria-label="Audit events">
+    <TableHeader><TableRow>{columns.map(label => <TableHead key={label} scope="col" className="whitespace-nowrap">{label}</TableHead>)}</TableRow></TableHeader>
+    <TableBody>{items.map(event => <TableRow key={event.sequence} className="align-top">
+      <TableCell className="whitespace-nowrap tabular-nums">{new Date(Number(event.occurredAtMs)).toLocaleString()}</TableCell>
+      <TableCell className="font-mono text-xs">{event.action}</TableCell>
+      <TableCell><StatusBadge tone={outcomeTone(event.outcome)}>{event.outcome}</StatusBadge></TableCell>
+      <TableCell><Reference type={event.actorType} id={event.actorId} /></TableCell>
+      <TableCell><Reference type={event.subjectType} id={event.subjectId} /></TableCell>
+    </TableRow>)}</TableBody>
+  </Table></TableRegion>;
 }
 
 function Events({ cursor, next, back, onExpired }: {
@@ -34,21 +61,16 @@ function Events({ cursor, next, back, onExpired }: {
     });
     return () => controller.abort();
   }, [cursor,onExpired]);
-  if (error) return <p role="alert">{error}</p>;
-  if (!page) return <p role="status">Loading audit events…</p>;
+  if (error) return <p role="alert" className="m-0 flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2.5 text-sm text-destructive-foreground">
+    <TriangleAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{error}</p>;
+  if (!page) return <>
+    <p role="status" className="m-0 mb-2 text-sm text-muted-foreground">Loading audit events…</p>
+    <TableSkeleton columns={columns.length} rows={6} />
+  </>;
   const nextCursor = page.nextCursor;
   return <>
-    {page.items.length ? <div className="table-scroll" role="region" tabIndex={0} aria-label="Audit events table"><table aria-label="Audit events">
-      <thead><tr>{['Time','Action','Result','Actor','Subject'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
-      <tbody>{page.items.map(event => <tr key={event.sequence}>
-        <td>{new Date(Number(event.occurredAtMs)).toLocaleString()}</td><td>{event.action}</td><td>{event.outcome}</td>
-        <td>{event.actorType} <code>{event.actorId}</code></td>
-        <td>{event.subjectType} {event.subjectId && <code>{event.subjectId}</code>}</td>
-      </tr>)}</tbody>
-    </table></div> : <p>No audit events found.</p>}
-    <div className="actions">
-      {cursor && <button type="button" onClick={back}>Previous</button>}
-      {nextCursor && <button type="button" onClick={() => next(nextCursor)}>Next</button>}
-    </div>
+    {page.items.length ? <AuditTable items={page.items} />
+      : <EmptyState title="No audit events found." description="Actions taken by staff and the system will be recorded here." />}
+    <TablePager onPrevious={cursor ? back : undefined} onNext={nextCursor ? () => next(nextCursor) : undefined} />
   </>;
 }

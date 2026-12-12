@@ -11,6 +11,7 @@ import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
+import { listenOnLoopback } from './loopback-server';
 
 const run = process.env.INVENTORY_E2E ? describe : describe.skip;
 const BRANCH = 'demo-branch';
@@ -86,6 +87,7 @@ run('Sales drive inventory (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     owner = request.agent(app.getHttpServer());
     await owner
       .post('/api/v1/auth/login')

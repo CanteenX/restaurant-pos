@@ -12,3 +12,5 @@ Local downloads are optional. Leave `CONTROL_PORTAL_DOWNLOAD_DIR` unset to serve
 | `windows-update` | `OrderRestro-update.msix` |
 
 Customers download with their authenticated portal session. The API checks hosted access and opens the named regular file before streaming it. The response uses a fixed attachment filename. Missing files and filesystem aliases are omitted.
+
+Portal ticket requests rejected as denied, conflicting or rate-limited each leave one customer audit event (`portal.ticket.open.denied`, `.conflict`, `.rate_limited`) with only the account, its own business and the request key. Subject, body and outlet are never stored. A repeat of the same rejected request is recorded once, and each account is capped at 30 such events per hour. The recorder runs in a separate transaction after the rejected request rolls back. Outlet scope of a portal ticket cannot be changed in the database.

@@ -15,6 +15,10 @@ export interface GatewayAttemptView {
   settlementError: string | null;
   failureCode: string | null;
   failureMessage: string | null;
+  /** How a manager resolved a captured payment that could not settle. */
+  resolution?: "RECORDED" | "REFUNDED" | null;
+  capturedAmount?: string | null;
+  overpaidAmount?: string | null;
 }
 
 /**

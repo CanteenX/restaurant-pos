@@ -28,8 +28,11 @@ BEGIN
       OR role_key IS NULL THEN
       RAISE EXCEPTION 'Invalid provisioning request';
     END IF;
+    -- Serialize with authenticated role changes before reading the role.
+    -- The row lock also rejects a stale snapshot at stricter isolation levels.
+    PERFORM pg_advisory_xact_lock(hashtext('control.staff_roles'));
+    SELECT * INTO STRICT chosen FROM control.staff_role WHERE key = role_key FOR SHARE;
     target := gen_random_uuid();
-    SELECT * INTO STRICT chosen FROM control.staff_role WHERE key = role_key;
     INSERT INTO control.staff (id, email, password_hash, grants, role_id) VALUES (target, address, verifier, chosen.grants, chosen.id);
     audit_action := 'staff.provision';
   ELSIF op = 'rotate' AND verifier IS NULL AND role_key IS NULL THEN

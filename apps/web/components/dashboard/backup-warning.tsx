@@ -41,7 +41,7 @@ export function BackupWarning() {
       <DatabaseBackup className="h-5 w-5 shrink-0 text-warning" aria-hidden />
       <div className="min-w-0 flex-1">
         <p className="font-medium text-foreground">{t(MESSAGES[warning.kind])}</p>
-        <p className="text-muted-foreground">
+        <p className="text-foreground/70 dark:text-muted-foreground">
           {warning.lastGoodAt
             ? t("dashboard.backup.lastGood", { when: formatDate(warning.lastGoodAt, { dateStyle: "medium", timeStyle: "short" }) })
             : t("dashboard.backup.never")}

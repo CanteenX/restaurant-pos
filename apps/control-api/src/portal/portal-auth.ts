@@ -1,6 +1,7 @@
-import { HttpException, UnauthorizedException } from '@nestjs/common';
+import { UnauthorizedException } from '@nestjs/common';
 import { compare, hash } from 'bcrypt';
-import type { Prisma, PrismaClient } from '../../node_modules/.prisma/control-client/index.js';
+import { Prisma, type PrismaClient } from '../../node_modules/.prisma/control-client/index.js';
+import { authLimitExceeded } from '../auth-limit.js';
 import { openPortalDatabase } from './portal-database.js';
 import { portalDigest, portalToken, type readPortalConfig } from './portal-identity-policy.js';
 
@@ -30,7 +31,7 @@ export class PortalAuth {
           attempts = CASE WHEN b.expires_at <= now() THEN 1 ELSE b.attempts + 1 END,
           expires_at = CASE WHEN b.expires_at <= now() THEN EXCLUDED.expires_at ELSE b.expires_at END
         WHERE b.expires_at <= now() OR b.attempts < ${maximum} RETURNING attempts`;
-      if (!rows.length) throw new HttpException('Too many attempts', 429);
+      if (!rows.length) throw authLimitExceeded();
       if (kind === 'peer') await this.db.$executeRaw`
         DELETE FROM control.portal_auth_limit WHERE expires_at <= now() AND bucket IN
         (SELECT bucket FROM control.portal_auth_limit WHERE expires_at <= now() LIMIT 64)`;
@@ -73,7 +74,16 @@ export class PortalAuth {
       await tx.$queryRaw`SELECT pg_catalog.set_config('control.portal_business_id', ${principal.businessId}, true),
         pg_catalog.set_config('control.portal_account_id', ${principal.accountId}, true)`;
       return use(tx, principal);
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  }
+
+  /** Persist a bounded rejection event in its own transaction, after the request's transaction rolled back. */
+  async recordTicketRejection(principal: Pick<PortalPrincipal, 'accountId' | 'businessId'>, requestKey: string, outcome: string) {
+    await this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_catalog.set_config('control.portal_business_id', ${principal.businessId}, true),
+        pg_catalog.set_config('control.portal_account_id', ${principal.accountId}, true)`;
+      await tx.$queryRaw`SELECT control.portal_record_ticket_rejection(${requestKey}::uuid, ${outcome})`;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
   async logout(token: string) {

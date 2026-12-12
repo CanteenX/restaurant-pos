@@ -3,15 +3,24 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import type { Prisma, PurchaseOrderStatus } from '@prisma/client';
 import type { GoodsReceiptDto } from '@nventra/types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { round3, round6 } from '../../common/money';
+import { lockIngredients } from './ingredient-lock';
 import { converterFor, withConversions } from './unit-conversion.service';
 
 type PurchaseOrderWithItems = Prisma.PurchaseOrderGetPayload<{
   include: { items: true };
 }>;
+
+function assertReceivable(status: PurchaseOrderStatus): void {
+  if (status === 'CANCELLED' || status === 'RECEIVED') {
+    throw new BadRequestException(
+      `Cannot receive against a purchase order that is already ${status}`,
+    );
+  }
+}
 
 @Injectable()
 export class GoodsReceiptsService {
@@ -70,14 +79,7 @@ export class GoodsReceiptsService {
         throw new BadRequestException(
           'Purchase order not found in this branch',
         );
-      if (
-        purchaseOrder.status === 'CANCELLED' ||
-        purchaseOrder.status === 'RECEIVED'
-      ) {
-        throw new BadRequestException(
-          `Cannot receive against a purchase order that is already ${purchaseOrder.status}`,
-        );
-      }
+      assertReceivable(purchaseOrder.status);
     }
 
     const ingredientIds = dto.items.map((i) => i.ingredientId);
@@ -126,6 +128,25 @@ export class GoodsReceiptsService {
     const grnNumber = await this.nextGrnNumber(branchId);
 
     return this.prisma.$transaction(async (tx) => {
+      // Lock first, then read (#391): the PO row, then the ingredient rows in
+      // ascending id. Stock, cost and PO received quantities are re-read
+      // under those locks, so a sale, waste log or second GRN that changed
+      // them since the checks above is never overwritten.
+      const lockedPo = purchaseOrder
+        ? await this.lockPurchaseOrder(tx, purchaseOrder.id)
+        : null;
+      await lockIngredients(tx, ingredientIds);
+      const fresh = await tx.ingredient.findMany({
+        where: { id: { in: ingredientIds }, branchId },
+        select: { id: true, currentStock: true, costPerUnit: true },
+      });
+      const balances = new Map(
+        fresh.map((i) => [
+          i.id,
+          { stock: Number(i.currentStock), cost: Number(i.costPerUnit) },
+        ]),
+      );
+
       const grn = await tx.goodsReceipt.create({
         data: {
           branchId,
@@ -144,7 +165,6 @@ export class GoodsReceiptsService {
       const receivedByPoItem = new Map<string, number>();
 
       for (const [index, item] of lines.entries()) {
-        const ingredient = ingredients.find((i) => i.id === item.ingredientId)!;
         const batchNumber = item.batchNumber || `${grnNumber}-${index + 1}`;
 
         const grnItem = await tx.goodsReceiptItem.create({
@@ -187,13 +207,11 @@ export class GoodsReceiptsService {
           },
         });
 
-        // Weighted-average cost, computed against the ingredient's stock as
-        // of the START of this transaction — safe because Postgres holds a
-        // row lock on this Ingredient for the rest of the transaction once
-        // read via a transactional client, preventing a concurrent GRN on
-        // the same ingredient from reading the same stale oldStock.
-        const oldStock = Math.max(0, Number(ingredient.currentStock));
-        const oldCost = Number(ingredient.costPerUnit);
+        // Weighted-average cost against the balance read under the row lock
+        // above (or the previous line of this GRN for the same ingredient).
+        const before = balances.get(item.ingredientId)!;
+        const oldStock = Math.max(0, before.stock);
+        const oldCost = before.cost;
         const newStock = round3(oldStock + item.quantity);
         const newCost =
           newStock > 0
@@ -206,12 +224,7 @@ export class GoodsReceiptsService {
           where: { id: item.ingredientId },
           data: { currentStock: newStock, costPerUnit: newCost },
         });
-        // Keep the in-memory ingredient snapshot current for subsequent
-        // lines in this same GRN referencing the same ingredient twice.
-        ingredient.currentStock =
-          newStock as unknown as typeof ingredient.currentStock;
-        ingredient.costPerUnit =
-          newCost as unknown as typeof ingredient.costPerUnit;
+        balances.set(item.ingredientId, { stock: newStock, cost: newCost });
 
         if (item.purchaseOrderItemId) {
           receivedByPoItem.set(
@@ -223,7 +236,7 @@ export class GoodsReceiptsService {
       }
 
       for (const [poItemId, addedQty] of receivedByPoItem) {
-        const poItem = purchaseOrder!.items.find((pi) => pi.id === poItemId)!;
+        const poItem = lockedPo!.items.find((pi) => pi.id === poItemId)!;
         await tx.purchaseOrderItem.update({
           where: { id: poItemId },
           data: {
@@ -234,22 +247,22 @@ export class GoodsReceiptsService {
         });
       }
 
-      if (purchaseOrder) {
+      if (lockedPo) {
         const items = await tx.purchaseOrderItem.findMany({
-          where: { purchaseOrderId: purchaseOrder.id },
+          where: { purchaseOrderId: lockedPo.id },
         });
         const fullyReceived = items.every(
           (i) => Number(i.quantityReceived) >= Number(i.quantityOrdered),
         );
         const anyReceived = items.some((i) => Number(i.quantityReceived) > 0);
         await tx.purchaseOrder.update({
-          where: { id: purchaseOrder.id },
+          where: { id: lockedPo.id },
           data: {
             status: fullyReceived
               ? 'RECEIVED'
               : anyReceived
                 ? 'PARTIALLY_RECEIVED'
-                : purchaseOrder.status,
+                : lockedPo.status,
           },
         });
       }
@@ -259,6 +272,23 @@ export class GoodsReceiptsService {
         include: { items: { include: { ingredient: true, stockBatch: true } } },
       });
     });
+  }
+
+  // Locks the PO row and re-reads it with its items, so two GRNs against the
+  // same PO add to each other's quantityReceived instead of overwriting it,
+  // and a PO cancelled or fully received meanwhile is refused.
+  private async lockPurchaseOrder(
+    tx: Prisma.TransactionClient,
+    purchaseOrderId: string,
+  ): Promise<PurchaseOrderWithItems> {
+    await tx.$queryRaw`
+      SELECT id FROM purchase_orders WHERE id = ${purchaseOrderId} FOR UPDATE`;
+    const po = await tx.purchaseOrder.findUniqueOrThrow({
+      where: { id: purchaseOrderId },
+      include: { items: true },
+    });
+    assertReceivable(po.status);
+    return po;
   }
 
   private async nextGrnNumber(branchId: string): Promise<string> {

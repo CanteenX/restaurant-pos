@@ -2,16 +2,16 @@
 
 import { useState } from "react";
 import { toast } from "@/lib/toast";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import {
   Dialog,
   DialogContent,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
+} from "@/components/ui-adapters/dialog";
 import { useI18n } from "@/lib/i18n/context";
-import { Input } from "@/components/ui/input";
+import { Input } from "@nventra/ui/components/input";
 import { cn } from "@/lib/utils";
 import type { Portion, PortionKind } from "@/components/pos/cart-line";
 

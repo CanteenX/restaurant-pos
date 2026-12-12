@@ -6,7 +6,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+} from "@nventra/ui/components/dropdown-menu";
 import { useBranch } from "@/hooks/use-branch";
 
 export function BranchSwitcher() {

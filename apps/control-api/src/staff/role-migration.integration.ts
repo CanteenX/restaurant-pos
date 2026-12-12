@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import type { TestContext } from 'node:test';
+import { CONTROL_PERMISSIONS } from '@nventra/types';
 import { PrismaClient } from '../../node_modules/.prisma/control-client/index.js';
 
 const migrations = 'prisma/migrations/';
@@ -41,8 +42,15 @@ export async function roleMigrationCases(t: TestContext, db: PrismaClient, fixtu
     SELECT s.email, s.grants, r.key FROM control.staff s LEFT JOIN control.staff_role r ON r.id = s.role_id ORDER BY s.email`;
   const before = await scratch.$queryRaw<{ email: string; grants: string[] }[]>`SELECT email, grants FROM control.staff ORDER BY email`;
   const apply = () => sql(migrations + target + '/migration.sql');
+  const checkAdminComplete = async () => {
+    const [admin] = await scratch.$queryRaw<{ grants: string[]; isSystem: boolean }[]>`
+      SELECT grants, is_system AS "isSystem" FROM control.staff_role WHERE key = 'admin'`;
+    assert.equal(admin.isSystem, true);
+    assert.deepEqual([...admin.grants].sort(), [...CONTROL_PERMISSIONS].sort());
+  };
 
   const check = async () => {
+    await checkAdminComplete();
     const after = await snapshot();
     for (const row of after) {
       const old = before.find((b) => b.email === row.email)!;
@@ -108,6 +116,7 @@ export async function roleMigrationCases(t: TestContext, db: PrismaClient, fixtu
   await t.test('system identity boundary migration revokes private implementations and rolls back and reapplies', async () => {
     const base = migrations + '20261120130000_control_system_identity/';
     const check = async () => {
+      await checkAdminComplete();
       const [result] = await scratch.$queryRaw<{ issue: boolean; redeem: boolean; wrapper: boolean }[]>`
         SELECT has_function_privilege('control_runtime', 'control.issue_staff_invite_internal_v1(uuid,text,uuid,uuid,bytea,text[],text[],text[],text)', 'EXECUTE') AS issue,
         has_function_privilege('control_runtime', 'control.redeem_staff_invite_internal_v1(bytea,text)', 'EXECUTE') AS redeem,
@@ -117,6 +126,7 @@ export async function roleMigrationCases(t: TestContext, db: PrismaClient, fixtu
     const baseline = await snapshot();
     sql(base + 'migration.sql'); await check();
     sql(base + 'down.sql'); assert.deepEqual(await snapshot(), baseline);
+    await checkAdminComplete();
     sql(base + 'migration.sql'); await check();
   });
 }

@@ -2,7 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
-import { Toaster } from "@/components/ui/sonner";
+import { Toaster } from "@/components/ui-adapters/sonner";
 import { useEffect, useState } from "react";
 import { persistOfflineCache, restoreOfflineCache } from "@/lib/offline-cache";
 import { I18nProvider } from "@/lib/i18n/context";

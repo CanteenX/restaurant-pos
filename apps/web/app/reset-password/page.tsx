@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AuthNotice, AuthShell } from "@/components/auth/auth-shell";
 import { NewPasswordForm } from "@/components/auth/new-password-form";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import { takeTokenFromHash, useConfirmPasswordReset } from "@/hooks/use-password-reset";
 import { ApiError } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/context";

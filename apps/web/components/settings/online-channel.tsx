@@ -4,10 +4,10 @@
 // each delivery channel card, and the item mapping + on/off dialog.
 import { AlertTriangle, CheckCircle2, CircleDashed, PauseCircle, ShieldAlert } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@nventra/ui/components/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui-adapters/dialog";
+import { Input } from "@nventra/ui/components/input";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import { StatusNote, useNoteToast } from "@/components/ui/status-note";
 import { Switch } from "@/components/ui/switch";
 import { useBranch } from "@/hooks/use-branch";

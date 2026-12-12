@@ -12,7 +12,9 @@ services:
     region: singapore
     repo: https://github.com/CanteenX/restaurant-pos
     branch: master
-    autoDeploy: true
+    # Manual, drain-first deploys only (#391 single-writer lock): an overlapping
+    # deploy can never take the lock and fails readiness. See docs/DEPLOY-DEMO.md.
+    autoDeploy: false
     dockerContext: .
     dockerfilePath: ./apps/backend/Dockerfile
     healthCheckPath: /api/health

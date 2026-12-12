@@ -30,7 +30,7 @@ test.describe("auth (logged out)", () => {
   test("owner can sign in and sign out", async ({ page }) => {
     await login(page);
     await expect(page).toHaveURL(/\/dashboard/);
-    await page.getByRole("button", { name: "Demo Owner" }).click();
+    await page.getByRole("button", { name: "Account menu for Demo Owner", exact: true }).click();
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/login/);
     await page.goto("/pos");

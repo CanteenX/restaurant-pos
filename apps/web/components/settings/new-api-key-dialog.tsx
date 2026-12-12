@@ -3,8 +3,8 @@
 import { useI18n } from "@/lib/i18n/context";
 import { useState } from "react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@nventra/ui/components/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui-adapters/dialog";
 
 // Shown exactly once, right after creating a Staff or Integration API key —
 // the raw token is never retrievable again after this dialog closes (only

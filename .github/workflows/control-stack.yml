@@ -1,0 +1,369 @@
+name: Control stack
+
+# Builds the COMMITTED Control Center Dockerfiles, brings the deploy stack up
+# and proves it: migrate exits 0, health is 200 through the web proxy, only the
+# loopback web port is published, and ops provisioning works once and is
+# refused on repeat. Separate from ci.yml so it never slows ci-gate. All
+# secrets are throwaway and generated at run time.
+
+on:
+  pull_request:
+    paths: &control-paths
+      - "apps/control/**"
+      - "apps/control-api/**"
+      - "deploy/control/**"
+      - "packages/types/**"
+      - "packages/ui/**"
+      - ".github/workflows/control-stack.yml"
+  push:
+    paths: *control-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: control-stack-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  COMPOSE_PROJECT: control-ci
+  COMPOSE_FILE_PATH: deploy/control/docker-compose.yml
+  WEB_PORT: "3802"
+
+jobs:
+  stack:
+    name: control-stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Generate throwaway env
+        run: |
+          set -eu
+          ENV_FILE="$RUNNER_TEMP/control.env"
+          umask 077
+          cp deploy/control/.env.example "$ENV_FILE"
+          set_var() { # $1 name, $2 value; replaces the whole line
+            sed -i "s|^$1=.*|$1=$2|" "$ENV_FILE"
+            grep -q "^$1=$2\$" "$ENV_FILE"
+          }
+          secret() { # $1 name, $2 bytes
+            v="$(openssl rand -hex "$2")"
+            echo "::add-mask::$v"
+            set_var "$1" "$v"
+          }
+          set_var CONTROL_ORIGIN "https://localhost:4843"
+          set_var CONTROL_WEB_PORT "$WEB_PORT"
+          secret CONTROL_AUTH_KEY 32
+          secret CONTROL_PORTAL_AUTH_KEY 32
+          for name in CONTROL_ADMIN_PASSWORD CONTROL_OWNER_PASSWORD CONTROL_RUNTIME_PASSWORD \
+                      CONTROL_PORTAL_PASSWORD CONTROL_OPERATOR_PASSWORD CONTROL_MAIL_PASSWORD; do
+            secret "$name" 24
+          done
+          if grep -v '^#' "$ENV_FILE" | grep -q '<'; then
+            echo "::error::unfilled placeholder left in generated env"
+            grep -v '^#' "$ENV_FILE" | grep '<' | cut -d= -f1
+            exit 1
+          fi
+          echo "CONTROL_ENV_FILE=$ENV_FILE" >> "$GITHUB_ENV"
+
+      - name: Build images from the committed Dockerfiles
+        run: |
+          docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+            --env-file "$CONTROL_ENV_FILE" --profile ops --profile tls build
+
+      - name: Migrate image (target migrate) carries psql and the bootstrap
+        run: |
+          set -eu
+          docker run --rm --entrypoint psql "nventra-control-migrate:dev" --version
+          docker run --rm --entrypoint sh "nventra-control-migrate:dev" -c 'test -s /usr/local/bin/control-bootstrap'
+
+      - name: Compose config keeps an empty CONTROL_CADDY_TLS empty
+        run: |
+          set -eu
+          tls_of() { # $1 env file; prints the caddy CONTROL_CADDY_TLS value
+            docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" --env-file "$1" --profile tls config \
+              | sed -n 's/^ *CONTROL_CADDY_TLS: *//p'
+          }
+          empty="$RUNNER_TEMP/empty-tls.env"; unset_env="$RUNNER_TEMP/unset-tls.env"
+          umask 077
+          sed 's/^CONTROL_CADDY_TLS=.*/CONTROL_CADDY_TLS=/' "$CONTROL_ENV_FILE" > "$empty"
+          grep -v '^CONTROL_CADDY_TLS=' "$CONTROL_ENV_FILE" > "$unset_env"
+          [ "$(tls_of "$empty")" = '""' ] || { echo "::error::empty CONTROL_CADDY_TLS was not kept empty"; exit 1; }
+          [ "$(tls_of "$unset_env")" = 'tls internal' ] || { echo "::error::unset CONTROL_CADDY_TLS lost its default"; exit 1; }
+
+      - name: API trusts no proxy by default
+        run: |
+          set -eu
+          value="$(docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" --env-file "$CONTROL_ENV_FILE" config \
+            | sed -n 's/^ *CONTROL_TRUSTED_PROXIES: *//p')"
+          if [ "$value" != '""' ]; then
+            echo "::error::CONTROL_TRUSTED_PROXIES must default to empty (got: $value)"
+            exit 1
+          fi
+
+      - name: Start the stack
+        run: |
+          # A failed migrate makes `up` exit non-zero; the next step explains why.
+          docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+            --env-file "$CONTROL_ENV_FILE" up -d || echo "::warning::compose up reported a failure"
+
+      - name: Migrate exits 0
+        run: |
+          set -eu
+          cid="$(docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+            --env-file "$CONTROL_ENV_FILE" ps -aq control-migrate)"
+          if [ -z "$cid" ]; then
+            echo "::error::control-migrate container was never created"
+            exit 1
+          fi
+          code="$(timeout 300 docker wait "$cid")"
+          if [ "$code" != "0" ]; then
+            echo "::error::control-migrate exited $code"
+            docker logs "$cid" 2>&1 | tail -n 100
+            exit 1
+          fi
+          docker logs "$cid" 2>&1 | tail -n 20
+
+      - name: Health returns 200 through the web proxy
+        run: |
+          set -u
+          url="http://127.0.0.1:${WEB_PORT}/api/control/v1/health"
+          deadline=$((SECONDS + 180))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$url" || true)"
+            if [ "$status" = "200" ]; then
+              echo "health 200"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::health never returned 200 (last status: ${status:-none})"
+          exit 1
+
+      - name: Only the loopback web port is published
+        run: |
+          set -eu
+          docker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
+            --format '{{.Names}} {{.Ports}}'
+          published="$(docker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
+            --format '{{.Ports}}' | tr ',' '\n' | sed 's/^ *//' | grep -- '->' || true)"
+          expected="127.0.0.1:${WEB_PORT}->3002/tcp"
+          if [ "$published" != "$expected" ]; then
+            echo "::error::published ports differ. expected [$expected] got [$published]"
+            exit 1
+          fi
+          pg_ports="$(docker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
+            --filter "label=com.docker.compose.service=postgres" --format '{{.Ports}}')"
+          case "$pg_ports" in
+            *'->'*) echo "::error::postgres is published: $pg_ports"; exit 1 ;;
+          esac
+          echo "postgres ports: $pg_ports (not published)"
+
+      - name: Provision a throwaway owner once, refuse the repeat
+        run: |
+          set -u
+          proof="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+          password="$(openssl rand -hex 16)"
+          echo "::add-mask::$proof"
+          echo "::add-mask::$password"
+          body="$(printf '{"operation":"create","email":"owner-ci@example.invalid","role":"admin","password":"%s","proof":"%s"}' "$password" "$proof")"
+          run_provision() {
+            printf '%s' "$body" | docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+              --env-file "$CONTROL_ENV_FILE" --profile ops run --rm -T control-provision \
+              >/dev/null 2>&1
+          }
+          first=0; run_provision || first=$?
+          if [ "$first" -ne 0 ]; then
+            echo "::error::first provisioning exited $first, expected 0"
+            exit 1
+          fi
+          second=0; run_provision || second=$?
+          if [ "$second" -eq 0 ]; then
+            echo "::error::repeat provisioning succeeded, expected a refusal"
+            exit 1
+          fi
+          echo "first=0 repeat=$second (refused)"
+
+      - name: Audit checkpoint is recomputed and a wrong checkpoint is refused
+        run: |
+          set -eu
+          export COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT" CONTROL_ENV_FILE
+          cd deploy/control
+          migrate_cid="$(docker compose -f docker-compose.yml --env-file "$CONTROL_ENV_FILE" ps -aq control-migrate)"
+          started_before="$(docker inspect -f '{{.State.StartedAt}}' "$migrate_cid")"
+          out="$(./audit-checkpoint.sh export "$RUNNER_TEMP/checkpoints")"
+          cat "$out"
+          ./audit-checkpoint.sh verify "$out"
+          bad="$RUNNER_TEMP/bad-checkpoint.json"
+          sed 's/"hash":"[0-9a-f]\{64\}"/"hash":"'"$(printf 'f%.0s' $(seq 64))"'"/' "$out" > "$bad"
+          if ./audit-checkpoint.sh verify "$bad"; then
+            echo "::error::a wrong checkpoint was accepted"
+            exit 1
+          fi
+          started_after="$(docker inspect -f '{{.State.StartedAt}}' "$migrate_cid")"
+          if [ "$started_before" != "$started_after" ]; then
+            echo "::error::an audit run re-ran control-migrate ($started_before -> $started_after)"
+            exit 1
+          fi
+
+      - name: TLS front door proxies to the web (profile tls)
+        run: |
+          set -eu
+          docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+            --env-file "$CONTROL_ENV_FILE" --profile tls up -d caddy
+          deadline=$((SECONDS + 90))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            status="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 \
+              https://localhost:4843/api/control/v1/health --resolve localhost:4843:127.0.0.1 || true)"
+            [ "$status" = "200" ] && break
+            sleep 3
+          done
+          [ "$status" = "200" ] || { echo "::error::caddy health status $status"; exit 1; }
+          caddy_ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
+            "$(docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" --env-file "$CONTROL_ENV_FILE" --profile tls ps -q caddy)")"
+          [ "$caddy_ip" = "172.29.77.2" ] || { echo "::error::caddy is not at its pinned address ($caddy_ip)"; exit 1; }
+          headers="$(curl -skI --max-time 5 https://localhost:4843/ --resolve localhost:4843:127.0.0.1)"
+          if printf '%s' "$headers" | grep -qi '^strict-transport-security'; then
+            echo "::error::HSTS must not be sent on the local-CA localhost"
+            exit 1
+          fi
+
+      - name: Dump logs on failure
+        if: failure()
+        run: |
+          docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+            --env-file "$CONTROL_ENV_FILE" --profile ops --profile tls ps -a || true
+          docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+            --env-file "$CONTROL_ENV_FILE" --profile ops --profile tls logs --no-color --tail 200 || true
+
+      - name: Tear down
+        if: always()
+        run: |
+          if [ -n "${CONTROL_ENV_FILE:-}" ] && [ -f "$CONTROL_ENV_FILE" ]; then
+            docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE_PATH" \
+              --env-file "$CONTROL_ENV_FILE" --profile ops --profile tls down -v --remove-orphans || true
+          fi
+
+  render:
+    name: control-render
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMAGE: nventra-control-render:ci
+      NAME: control-render-ci
+      NET: control-render-ci
+      GATE_BODY: '{"statusCode":404,"message":"Not Found"}'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build the combined render stage
+        run: docker build -f deploy/control/render.Dockerfile -t "$IMAGE" .
+
+      - name: Start web + API in one container (no database; throwaway secret)
+        run: |
+          set -eu
+          umask 077
+          env_file="$RUNNER_TEMP/render.env"
+          secret="$(openssl rand -base64 32)"
+          echo "::add-mask::$secret"
+          printf 'PORT=10000\nCONTROL_EDGE=render\nCONTROL_REQUIRE_PROXY_SECRET=true\nCONTROL_PROXY_SECRET=%s\n' "$secret" > "$env_file"
+          printf '%s' "$secret" > "$RUNNER_TEMP/render.secret"
+          docker network create "$NET" >/dev/null
+          docker run -d --name "$NAME" --network "$NET" --env-file "$env_file" -p 127.0.0.1:10000:10000 "$IMAGE" >/dev/null
+
+      - name: Health returns 200 through the single public port
+        run: |
+          set -u
+          deadline=$((SECONDS + 180))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:10000/api/control/v1/health || true)"
+            [ "$status" = "200" ] && { echo "health 200"; exit 0; }
+            sleep 3
+          done
+          echo "::error::health never returned 200 (last status: ${status:-none})"
+          exit 1
+
+      - name: The API port is not reachable from outside the container
+        run: |
+          set -eu
+          probe() { # $1 port; prints the HTTP status or "refused"
+            docker run --rm --network "$NET" --entrypoint node "$IMAGE" -e \
+              "fetch('http://$NAME:$1/api/control/v1/health',{signal:AbortSignal.timeout(5000)}).then(r=>console.log(r.status),()=>console.log('refused'))"
+          }
+          web="$(probe 10000)"; api="$(probe 4002)"
+          echo "from a sibling container: web=$web api=$api"
+          [ "$web" = "200" ] || { echo "::error::web port not reachable from the network ($web)"; exit 1; }
+          [ "$api" = "refused" ] || { echo "::error::API port 4002 is reachable from outside the container ($api)"; exit 1; }
+          published="$(docker port "$NAME")"
+          [ "$published" = "10000/tcp -> 127.0.0.1:10000" ] || { echo "::error::unexpected published ports: $published"; exit 1; }
+
+      - name: The loopback API refuses requests without the secret; the web always attaches it
+        run: |
+          set -eu
+          inside() { # $1 url; prints "status body" from inside the container, no secret sent
+            docker exec "$NAME" node -e \
+              "fetch('$1').then(async r=>console.log(r.status+' '+await r.text()),()=>console.log('error'))"
+          }
+          [ "$(inside http://127.0.0.1:4002/api/control/v1/staff/session)" = "404 $GATE_BODY" ] \
+            || { echo "::error::API answered a secret-less request with something other than the gate 404"; exit 1; }
+          [ "$(inside 'http://127.0.0.1:4002/api/control/v1/health?x=1')" = "404 $GATE_BODY" ] \
+            || { echo "::error::a query string slipped past the health exemption"; exit 1; }
+          [ "$(inside http://127.0.0.1:4002/api/control/v1/health)" = '200 {"status":"ok"}' ] \
+            || { echo "::error::exact health is not exempt at the API"; exit 1; }
+          # Through the web the request carries the secret, so it reaches Nest's
+          # router (no staff config here, so Nest's own 404), never the gate body.
+          for forged in "" "x-control-proxy-secret: forged-forged-forged-forged-forged-forged"; do
+            body="$(curl -s --max-time 10 ${forged:+-H "$forged"} http://127.0.0.1:10000/api/control/v1/staff/session)"
+            [ "$body" != "$GATE_BODY" ] || { echo "::error::the web did not attach the proxy secret (forged='$forged')"; exit 1; }
+            case "$body" in *'Cannot GET'*) ;; *) echo "::error::unexpected body through the web: $body"; exit 1 ;; esac
+          done
+          [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:10000/)" = "200" ] \
+            || { echo "::error::the web UI did not answer on /"; exit 1; }
+          # Traversal never reaches the API: the proxy refuses an encoded slash
+          # (400); Next normalises dot-segments first, so those leave the
+          # /api/control/v1 prefix and get Next's own HTML 404, not a JSON reply.
+          status="$(curl -s --path-as-is -o /dev/null -w '%{http_code}' --max-time 10 'http://127.0.0.1:10000/api/control/v1%2fhealth')"
+          [ "$status" = "400" ] || { echo "::error::encoded slash through the web returned $status, expected 400"; exit 1; }
+          for path in '/api/control/v1/%2e%2e/health' '/api/control/v1/%2E%2E/%2E%2E/x' '/api/control/v1/../health'; do
+            got="$(curl -s --path-as-is -o /dev/null -w '%{http_code} %{content_type}' --max-time 10 "http://127.0.0.1:10000$path")"
+            case "$got" in
+              400\ *|404\ text/html*) ;;
+              *) echo "::error::$path through the web returned [$got], expected 400 or Next's HTML 404"; exit 1 ;;
+            esac
+          done
+
+      - name: Runs as non-root under tini, never logs the secret, and stops cleanly
+        run: |
+          set -eu
+          uid="$(docker exec "$NAME" id -u)"
+          [ "$uid" != "0" ] || { echo "::error::container runs as root"; exit 1; }
+          pid1="$(docker exec "$NAME" cat /proc/1/comm)"
+          [ "$pid1" = "tini" ] || { echo "::error::PID 1 is $pid1, expected tini"; exit 1; }
+          sup_parent="$(docker exec "$NAME" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = node ] && grep -q supervisor.mjs "$p/cmdline" 2>/dev/null && awk "/^PPid:/{print \$2}" "$p/status" && break; done')"
+          [ "$sup_parent" = "1" ] || { echo "::error::the supervisor is not a direct child of tini (ppid=$sup_parent)"; exit 1; }
+          if docker logs "$NAME" 2>&1 | grep -qF "$(cat "$RUNNER_TEMP/render.secret")"; then
+            echo "::error::the proxy secret appears in the container logs"
+            exit 1
+          fi
+          docker stop -t 20 "$NAME" >/dev/null
+          code="$(docker inspect -f '{{.State.ExitCode}}' "$NAME")"
+          [ "$code" = "0" ] || { echo "::error::supervisor exited $code on SIGTERM"; exit 1; }
+          docker logs "$NAME" 2>&1 | grep 'supervisor:' || true
+
+      - name: Dump logs on failure
+        if: failure()
+        run: docker logs "$NAME" 2>&1 | tail -n 200 || true
+
+      - name: Tear down
+        if: always()
+        run: |
+          docker rm -f "$NAME" >/dev/null 2>&1 || true
+          docker network rm "$NET" >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/render.env" "$RUNNER_TEMP/render.secret"

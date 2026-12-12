@@ -81,6 +81,7 @@ interface RazorpayQr {
   payment_amount?: unknown;
   payments_amount_received?: unknown;
   image_content?: unknown;
+  notes?: { attempt_id?: unknown; idempotency_key?: unknown };
 }
 
 function errorFor(status: number): GatewayError {
@@ -289,6 +290,37 @@ export class RazorpayGateway implements IntegrationProvider, PaymentGateway {
     ctx: ProviderContext,
     externalId: string,
   ): Promise<PaymentStatusResult> {
+    return this.statusFromQr(externalId, await this.fetchQr(ctx, externalId));
+  }
+
+  async recoverPayment(
+    ctx: ProviderContext,
+    externalId: string,
+    expected: Pick<CreatePaymentInput, 'attemptId' | 'idempotencyKey'>,
+  ): Promise<PaymentStatusResult & { configuredAmountMinor: number }> {
+    const qr = await this.fetchQr(ctx, externalId);
+    if (
+      qr?.id !== externalId ||
+      qr.notes?.attempt_id !== expected.attemptId ||
+      qr.notes?.idempotency_key !== expected.idempotencyKey
+    ) {
+      throw new GatewayError(
+        'NOT_FOUND',
+        'No matching Razorpay payment attempt',
+        false,
+      );
+    }
+    if (!isPaise(qr.payment_amount)) throw unexpected();
+    return {
+      ...this.statusFromQr(externalId, qr),
+      configuredAmountMinor: qr.payment_amount,
+    };
+  }
+
+  private async fetchQr(
+    ctx: ProviderContext,
+    externalId: string,
+  ): Promise<RazorpayQr> {
     if (!QR_ID.test(externalId)) {
       throw new GatewayError(
         'NOT_FOUND',
@@ -296,11 +328,17 @@ export class RazorpayGateway implements IntegrationProvider, PaymentGateway {
         false,
       );
     }
-    const qr = (await this.call(
+    return (await this.call(
       ctx,
       'GET',
       `/v1/payments/qr_codes/${externalId}`,
     )) as RazorpayQr;
+  }
+
+  private statusFromQr(
+    externalId: string,
+    qr: RazorpayQr,
+  ): PaymentStatusResult {
     if (!isPaise(qr?.payment_amount) || !isPaise(qr.payments_amount_received)) {
       throw unexpected();
     }

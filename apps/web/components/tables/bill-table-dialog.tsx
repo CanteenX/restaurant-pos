@@ -6,8 +6,8 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { Skeleton } from "@/components/ui/skeleton";
+} from "@/components/ui-adapters/dialog";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import { useOpenOrdersForTable } from "@/hooks/use-orders";
 import type { RestaurantTable } from "@/hooks/use-tables";
 import { useI18n } from "@/lib/i18n/context";

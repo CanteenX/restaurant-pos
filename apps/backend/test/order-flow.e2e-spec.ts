@@ -16,6 +16,7 @@ import { AppModule } from './../src/app.module';
 import { OrdersService } from './../src/modules/orders/orders.service';
 import { PrismaService } from './../src/prisma/prisma.service';
 import { RealtimeGateway } from './../src/realtime/realtime.gateway';
+import { listenOnLoopback } from './loopback-server';
 
 const run = process.env.ORDER_FLOW_E2E ? describe : describe.skip;
 const BRANCH = 'demo-branch';
@@ -83,6 +84,129 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
     );
     return order;
   };
+  const race = process.env.CHECKOUT_RACE_E2E === '1' ? it : it.skip;
+
+  race(
+    'serializes distinct partial payments against the live balance',
+    async () => {
+      const order = await orders.createOrder(BRANCH, ownerId, {
+        type: 'TAKEAWAY',
+        items: [{ menuItemId, quantity: 2, modifierIds: [] }],
+      });
+
+      let releaseOrder!: () => void;
+      const holdOrder = new Promise<void>((resolve) => {
+        releaseOrder = resolve;
+      });
+      let orderLocked!: (pid: number) => void;
+      const locked = new Promise<number>((resolve) => {
+        orderLocked = resolve;
+      });
+      const locker = prisma.$transaction(
+        async (tx) => {
+          const [backend] = await tx.$queryRaw<{ pid: number }[]>`
+        SELECT pg_backend_pid() AS pid FROM orders
+        WHERE id = ${order.id} AND "branchId" = ${BRANCH}
+        FOR UPDATE
+      `;
+          orderLocked(backend.pid);
+          await holdOrder;
+        },
+        { timeout: 12_000 },
+      );
+
+      const submit = () =>
+        orders.checkout(BRANCH, order.id, ownerId, {
+          allowPartial: true,
+          requestId: randomUUID(),
+          payments: [{ method: 'CARD', amount: 120 }],
+        });
+      const results = Promise.race([
+        locked,
+        locker.then(() => {
+          throw new Error(
+            'Order lock transaction ended before acquiring the lock',
+          );
+        }),
+      ]).then(async (lockerPid) => {
+        const checkouts = Promise.allSettled([submit(), submit()]);
+        try {
+          // Observe both waiters in PostgreSQL, including a waiter queued
+          // behind the other checkout. Release only once both have arrived.
+          const deadline = Date.now() + 5_000;
+          let queued = 0;
+          while (Date.now() < deadline && queued < 2) {
+            const [row] = await prisma.$queryRaw<{ queued: number }[]>`
+            WITH RECURSIVE waiting(pid) AS (
+              SELECT ${lockerPid}::integer
+              UNION
+              SELECT activity.pid
+              FROM pg_stat_activity activity JOIN waiting w
+                ON w.pid = ANY(pg_blocking_pids(activity.pid))
+            )
+            SELECT (count(*) - 1)::integer AS queued FROM waiting
+          `;
+            queued = row.queued;
+            if (queued < 2)
+              await new Promise((resolve) => setTimeout(resolve, 15));
+          }
+          expect(queued).toBe(2);
+        } finally {
+          releaseOrder();
+          await locker;
+          await checkouts;
+        }
+        return checkouts;
+      });
+
+      const settled = await results;
+      expect(settled.map(({ status }) => status).sort()).toEqual([
+        'fulfilled',
+        'rejected',
+      ]);
+      const payments = await prisma.payment.findMany({
+        where: { orderId: order.id },
+      });
+      expect(payments.map((payment) => Number(payment.amount))).toEqual([120]);
+    },
+    18_000,
+  );
+
+  it('replays the original checkout response after later payments and rejects changed inputs', async () => {
+    const order = await orders.createOrder(BRANCH, ownerId, {
+      type: 'TAKEAWAY',
+      items: [{ menuItemId, quantity: 2, modifierIds: [] }],
+    });
+    const first = {
+      requestId: randomUUID(),
+      allowPartial: true,
+      payments: [{ method: 'CARD', amount: 120 }],
+    };
+    const original = await cashier
+      .post(`/orders/${order.id}/checkout${q}`, first)
+      .expect(201);
+    await cashier
+      .post(`/orders/${order.id}/checkout${q}`, {
+        requestId: randomUUID(),
+        payments: [{ method: 'CASH', amount: 80 }],
+      })
+      .expect(201);
+    const replay = await cashier
+      .post(`/orders/${order.id}/checkout${q}`, first)
+      .expect(201);
+    expect(replay.body).toEqual(original.body);
+    await cashier
+      .post(`/orders/${order.id}/checkout${q}`, {
+        ...first,
+        payments: [{ method: 'CARD', amount: 100 }],
+      })
+      .expect(409);
+    expect(await prisma.payment.count({ where: { orderId: order.id } })).toBe(
+      2,
+    );
+  });
+
+  const demoOwnerPassword = 'Password123!';
   const detail = async (id: string) =>
     (await owner.get(`/orders/${id}${q}`).expect(200)).body;
   const tableStatus = async (id: string) => {
@@ -115,6 +239,7 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     orders = app.get(OrdersService);
 
@@ -133,7 +258,7 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
     const ownerAgent = request.agent(app.getHttpServer());
     await ownerAgent
       .post('/api/v1/auth/login')
-      .send({ email: 'owner@demo.local', password: 'Password123!' })
+      .send({ email: 'owner@demo.local', password: demoOwnerPassword })
       .expect(201);
     agents.OWNER = ownerAgent;
     ownerId = (
@@ -166,7 +291,7 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
     }
 
     const floors = (await owner.get(`/tables/floors${q}`).expect(200)).body;
-    for (const n of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']) {
+    for (const n of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I']) {
       const t = await owner
         .post(`/tables${q}`, {
           floorId: floors[0].id,
@@ -190,7 +315,9 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
       ).body.id as string;
     menuItemId = await mk('Paneer', 100, 18);
     item2Id = await mk('Naan', 50, 0);
-  });
+    // App bootstrap (permission sync) slows down on a database that other
+    // e2e suites have already filled, as in CI's lock-race step.
+  }, 60_000);
 
   afterAll(async () => {
     jest.restoreAllMocks();
@@ -600,6 +727,102 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
       order = await newDineIn(tables.H);
     });
 
+    it('previews and settles loyalty for a customer selected at checkout', async () => {
+      const customer = await prisma.customer.create({
+        data: {
+          branchId: BRANCH,
+          name: 'Checkout preview fixture',
+          loyaltyPoints: 50,
+        },
+      });
+      const walkIn = await orders.createOrder(BRANCH, ownerId, {
+        type: 'TAKEAWAY',
+        items: [{ menuItemId, quantity: 2, modifierIds: [] }],
+      });
+      const adjustments = { customerId: customer.id, loyaltyPointsToRedeem: 3 };
+      const { body: preview } = await cashier
+        .post(`/orders/${walkIn.id}/bill-preview${q}`, adjustments)
+        .expect(201);
+      expect(preview).toMatchObject({
+        loyaltyPointsRedeemed: 3,
+        loyaltyDiscountAmount: 3,
+        totalDue: 197,
+      });
+      expect(
+        (await prisma.order.findUniqueOrThrow({ where: { id: walkIn.id } }))
+          .customerId,
+      ).toBeNull();
+      expect(
+        (
+          await prisma.customer.findUniqueOrThrow({
+            where: { id: customer.id },
+          })
+        ).loyaltyPoints,
+      ).toBe(50);
+      const { body: paid } = await cashier
+        .post(`/orders/${walkIn.id}/checkout${q}`, {
+          ...adjustments,
+          payments: [{ method: 'CARD', amount: preview.totalDue }],
+        })
+        .expect(201);
+      expect(paid).toMatchObject({
+        customerId: customer.id,
+        loyaltyPointsRedeemed: 3,
+        settlement: { amountDue: 197, balanceDue: 0, fullyPaid: true },
+      });
+      const redemption = await prisma.pointsLedger.findFirstOrThrow({
+        where: {
+          orderId: walkIn.id,
+          customerId: customer.id,
+          reason: 'REDEEM',
+        },
+      });
+      expect(redemption.delta).toBe(-3);
+    });
+
+    it('rejects a foreign customer on a walk-in and preserves an attached customer', async () => {
+      const { restaurantId } = await prisma.branch.findUniqueOrThrow({
+        where: { id: BRANCH },
+      });
+      const otherBranch = await prisma.branch.create({
+        data: { name: 'Checkout preview foreign branch', restaurantId },
+      });
+      try {
+        const foreign = await prisma.customer.create({
+          data: { branchId: otherBranch.id, loyaltyPoints: 50 },
+        });
+        const customer = await prisma.customer.create({
+          data: { branchId: BRANCH, loyaltyPoints: 50 },
+        });
+        const walkIn = await orders.createOrder(BRANCH, ownerId, {
+          type: 'TAKEAWAY',
+          items: [{ menuItemId, quantity: 2, modifierIds: [] }],
+        });
+        await cashier
+          .post(`/orders/${walkIn.id}/bill-preview${q}`, {
+            customerId: foreign.id,
+          })
+          .expect(400);
+        await prisma.order.update({
+          where: { id: walkIn.id },
+          data: { customerId: customer.id },
+        });
+        const { body } = await cashier
+          .post(`/orders/${walkIn.id}/bill-preview${q}`, {
+            customerId: foreign.id,
+            loyaltyPointsToRedeem: 3,
+          })
+          .expect(201);
+        expect(body).toMatchObject({ loyaltyPointsRedeemed: 3, totalDue: 197 });
+        expect(
+          (await prisma.order.findUniqueOrThrow({ where: { id: walkIn.id } }))
+            .customerId,
+        ).toBe(customer.id);
+      } finally {
+        await prisma.branch.delete({ where: { id: otherBranch.id } });
+      }
+    });
+
     it('prices the bill on the server with the discount as both percent and amount', async () => {
       const res = await cashier
         .post(`/orders/${order.id}/bill-preview${q}`, { discountPercent: 10 })
@@ -694,6 +917,36 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
       });
       expect(over.status).toBe(400);
       expect((await detail(order.id)).payments).toHaveLength(0);
+    });
+
+    it('keeps a table occupied when reservations change while a bill is open', async () => {
+      const tableId = tables.I;
+      const activeOrder = await newDineIn(tableId);
+      const reservation = await owner.post(`/reservations${q}`).send({
+        customerName: 'Table consistency fixture',
+        guestCount: 2,
+        reservedAt: new Date().toISOString(),
+        tableId,
+      }).expect(201);
+
+      expect(await tableStatus(tableId)).toBe('OCCUPIED');
+      await owner.patch(`/reservations/${reservation.body.id}/status${q}`)
+        .send({ status: 'CANCELLED' }).expect(200);
+      await owner.patch(`/tables/${tableId}/status${q}`)
+        .send({ status: 'AVAILABLE' }).expect(409);
+      expect(await tableStatus(tableId)).toBe('OCCUPIED');
+      expect((await detail(activeOrder.id)).status).toBe('OPEN');
+    });
+
+    it('refuses to delete a live order without writing a deletion audit', async () => {
+      const activeOrder = await newOnline();
+      await owner.post(`/orders/delete-bulk${q}`)
+        .send({ orderIds: [activeOrder.id], password: demoOwnerPassword })
+        .expect(400);
+      expect((await detail(activeOrder.id)).status).toBe('OPEN');
+      expect(await prisma.auditLog.count({
+        where: { entityId: activeOrder.id, action: 'order.deleted' },
+      })).toBe(0);
     });
 
     it('records a part payment, locks the bill and leaves the table occupied', async () => {
@@ -818,6 +1071,21 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
       const p = (await detail(o.id)).payments[0];
       expect(Number(p.amount)).toBe(100);
       expect(Number(p.tendered)).toBe(200);
+    });
+
+    it('serializes refunds against the remaining paid amount', async () => {
+      const paid = await orders.createOrder(BRANCH, ownerId, {
+        type: 'TAKEAWAY',
+        items: [{ menuItemId: item2Id, quantity: 2, modifierIds: [] }],
+      });
+      await owner.post(`/orders/${paid.id}/checkout${q}`)
+        .send({ payments: [{ method: 'CASH', amount: 100 }] }).expect(201);
+      const refund = () => owner.post(`/orders/${paid.id}/refund${q}`)
+        .send({ amount: 75, method: 'CASH' });
+      const responses = await Promise.all([refund(), refund()]);
+      expect(responses.map((result) => result.status).sort()).toEqual([201, 400]);
+      const refunds = await prisma.refund.findMany({ where: { orderId: paid.id } });
+      expect(refunds.map((entry) => Number(entry.amount))).toEqual([75]);
     });
 
     it('two simultaneous final payments settle once', async () => {

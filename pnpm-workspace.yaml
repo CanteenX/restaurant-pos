@@ -1,6 +1,6 @@
 packages:
   - "apps/*"
-  - "packages/*"
+  - "packages/*" # Includes @nventra/ui, consumed by both frontends.
 overrides:
   lodash: ^4.18.1
   postcss: ^8.5.25

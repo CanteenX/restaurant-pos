@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Post, Req, Res, UnauthorizedException, UseFilters } from '@nestjs/common';
 import { controlEmptyBody } from '@nventra/types';
 import type { z } from 'zod';
+import { clientAddress } from '../client-address.js';
 import { StaffExceptionFilter } from '../staff/staff.controller.js';
 import { PortalAuth } from './portal-auth.js';
 import { activationInput, loginInput, portalCookie, portalSetCookie } from './portal-identity-policy.js';
@@ -26,7 +27,7 @@ export class PortalAuthController {
   @Post('activate') @HttpCode(200)
   async activate(@Body() body: unknown, @Req() req: IncomingMessage, @Res({ passthrough: true }) res: ServerResponse) {
     const { code, password } = input(activationInput, body);
-    const { token, principal } = await this.auth.activate(code, password, req.socket.remoteAddress ?? 'unknown');
+    const { token, principal } = await this.auth.activate(code, password, clientAddress(req));
     res.setHeader('Set-Cookie', portalSetCookie(token));
     return principal;
   }
@@ -34,7 +35,7 @@ export class PortalAuthController {
   @Post('session') @HttpCode(200)
   async login(@Body() body: unknown, @Req() req: IncomingMessage, @Res({ passthrough: true }) res: ServerResponse) {
     const { email, password } = input(loginInput, body);
-    const { token, principal } = await this.auth.login(email, password, req.socket.remoteAddress ?? 'unknown');
+    const { token, principal } = await this.auth.login(email, password, clientAddress(req));
     res.setHeader('Set-Cookie', portalSetCookie(token));
     return principal;
   }

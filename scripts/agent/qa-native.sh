@@ -45,7 +45,12 @@ echo "== start razorpay mock :4010"
 ( cd apps/backend && RAZORPAY_MOCK_PORT=4010 pnpm exec ts-node test/razorpay-mock-server.ts >"$LOG/razorpay-mock.log" 2>&1 ) & PIDS+=($!)
 echo "== start backend :4001 and web :1995"
 ( cd apps/backend && node dist/src/main.js >"$LOG/backend.log" 2>&1 ) & PIDS+=($!)
-( cd apps/web && pnpm exec next start -p 1995 >"$LOG/web.log" 2>&1 ) & PIDS+=($!)
+# The standalone build already contains resolved Next config and rewrites.
+# Its server serves assets alongside apps/web/server.js inside the bundle.
+WEB_BUNDLE="$ROOT/apps/web/.next/standalone/apps/web"
+cp -R "$ROOT/apps/web/public" "$WEB_BUNDLE/"
+cp -R "$ROOT/apps/web/.next/static" "$WEB_BUNDLE/.next/"
+HOSTNAME=127.0.0.1 PORT=1995 node "$WEB_BUNDLE/server.js" >"$LOG/web.log" 2>&1 & PIDS+=($!)
 for _ in $(seq 1 90); do curl -sf http://localhost:1995/api/health >/dev/null 2>&1 && break; sleep 1; done
 curl -sf http://localhost:1995/api/health >/dev/null || { echo "app did not come up; see $LOG" >&2; tail -30 "$LOG/backend.log" "$LOG/web.log" >&2; exit 1; }
 

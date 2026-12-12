@@ -12,7 +12,6 @@ describe('report schedule authorization', () => {
   } as SessionUser;
   const schedules = {
     list: jest.fn(),
-    get: jest.fn(),
     setActive: jest.fn(),
     sendNow: jest.fn(),
     remove: jest.fn(),
@@ -27,7 +26,6 @@ describe('report schedule authorization', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     branch.assertAccess.mockResolvedValue(undefined);
-    schedules.get.mockResolvedValue({ id: 'sales', reportKey: 'sales-daily' });
     schedules.list.mockResolvedValue([
       { id: 'sales', reportKey: 'sales-daily' },
       { id: 'waste', reportKey: 'waste' },
@@ -51,28 +49,16 @@ describe('report schedule authorization', () => {
     expect(branch.assertAccess).not.toHaveBeenCalled();
   });
 
-  it.each(['toggle', 'send', 'remove'])(
-    'denies %s on a restricted report',
-    async (action) => {
-      const call =
-        action === 'toggle'
-          ? controller.toggle(user, 'branch', 'sales', { isActive: true })
-          : action === 'send'
-            ? controller.sendNow(user, 'branch', 'sales')
-            : controller.remove(user, 'branch', 'sales');
-      await expect(call).rejects.toBeInstanceOf(ForbiddenException);
-      expect(schedules.setActive).not.toHaveBeenCalled();
-      expect(schedules.sendNow).not.toHaveBeenCalled();
-      expect(schedules.remove).not.toHaveBeenCalled();
-    },
-  );
-
-  it('preserves branch-scoped not-found semantics', async () => {
-    schedules.get.mockRejectedValue(new NotFoundException());
+  it('preserves branch-scoped not-found semantics from the schedule service', async () => {
+    schedules.sendNow.mockRejectedValue(new NotFoundException());
     await expect(
       controller.sendNow(user, 'branch', 'other-branch-id'),
     ).rejects.toBeInstanceOf(NotFoundException);
-    expect(schedules.get).toHaveBeenCalledWith('branch', 'other-branch-id');
+    expect(schedules.sendNow).toHaveBeenCalledWith(
+      'branch',
+      'other-branch-id',
+      user.permissions,
+    );
   });
 
   it('allows actions when the user holds the target permission', async () => {
@@ -83,9 +69,22 @@ describe('report schedule authorization', () => {
     await controller.toggle(authorized, 'branch', 'sales', { isActive: true });
     await controller.sendNow(authorized, 'branch', 'sales');
     await controller.remove(authorized, 'branch', 'sales');
-    expect(schedules.setActive).toHaveBeenCalledWith('branch', 'sales', true);
-    expect(schedules.sendNow).toHaveBeenCalledWith('branch', 'sales');
-    expect(schedules.remove).toHaveBeenCalledWith('branch', 'sales');
+    expect(schedules.setActive).toHaveBeenCalledWith(
+      'branch',
+      'sales',
+      authorized.permissions,
+      true,
+    );
+    expect(schedules.sendNow).toHaveBeenCalledWith(
+      'branch',
+      'sales',
+      authorized.permissions,
+    );
+    expect(schedules.remove).toHaveBeenCalledWith(
+      'branch',
+      'sales',
+      authorized.permissions,
+    );
   });
 
   it('does not look up schedules when branch access fails', async () => {
@@ -93,6 +92,6 @@ describe('report schedule authorization', () => {
     await expect(
       controller.sendNow(user, 'branch', 'sales'),
     ).rejects.toBeInstanceOf(ForbiddenException);
-    expect(schedules.get).not.toHaveBeenCalled();
+    expect(schedules.sendNow).not.toHaveBeenCalled();
   });
 });

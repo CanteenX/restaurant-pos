@@ -97,8 +97,23 @@ test('sign-in and ticket creation use only same-origin public portal paths and r
   const message = page.getByText('<b>Fixture note</b>', { exact: true });
   await expect(message).toBeVisible();
   await expect(message.locator('b')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  const topBar = page.getByRole('banner');
+  await expect(topBar.getByText(business.displayName, { exact: true })).toBeVisible();
+  const accountMenu = topBar.getByRole('button', { name: 'Customer account' });
+  await expect(accountMenu).toBeVisible();
+  await accountMenu.focus();
+  await accountMenu.press('Enter');
+  const signOut = page.getByRole('menuitem', { name: 'Sign out' });
+  await expect(signOut).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(signOut).toBeHidden();
+  await expect(accountMenu).toBeFocused();
+  await accountMenu.press('Enter');
+  await signOut.press('Enter');
   await expect(page.getByRole('heading', { name: 'Customer portal sign-in' })).toBeVisible();
+  await expect(page.getByLabel('Email')).toBeFocused();
+  await expect(topBar.getByText('Customer portal', { exact: true })).toBeVisible();
+  await expect(topBar.getByText(business.displayName, { exact: true })).toHaveCount(0);
 });
 
 test('unknown portal paths return a branded server 404', async ({ page }) => {

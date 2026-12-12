@@ -3,10 +3,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import { PasswordInput } from "@/components/ui/password-input";
+import { Button } from "@nventra/ui/components/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui-adapters/dialog";
+import { Label } from "@nventra/ui/components/label";
+import { PasswordInput } from "@/components/ui-adapters/password-input";
 import { api, ApiError } from "@/lib/api";
 import { savePushToken } from "@/lib/native";
 import { clearOfflineCache } from "@/lib/offline-cache";

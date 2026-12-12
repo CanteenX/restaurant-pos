@@ -2,7 +2,7 @@
 
 import { useState, type SyntheticEvent } from "react";
 import type { EmailPreviewView } from "@nventra/types";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import { useI18n } from "@/lib/i18n/context";
 import { PREVIEW_WIDTHS, type PreviewDevice } from "@/lib/email-template-form";
 import { cn } from "@/lib/utils";

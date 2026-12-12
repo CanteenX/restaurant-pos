@@ -9,7 +9,9 @@ import type {
   DeliveryZoneDto,
   DeliveryZoneUpdateDto,
 } from '@nventra/types';
+import { Order, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockOrders } from '../orders/order-lock';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { WebhooksService } from '../webhooks/webhooks.service';
 import { IntegrationOutboxService } from '../../integration-hub/outbox/integration-outbox.service';
@@ -164,21 +166,20 @@ export class DeliveryService {
   }
 
   async assignDriver(branchId: string, orderId: string, driverId: string) {
-    const order = await this.getDelivery(branchId, orderId);
-    if (!['UNASSIGNED', 'ASSIGNED'].includes(order.deliveryStatus ?? ''))
-      throw new BadRequestException(
-        'This delivery can no longer be reassigned',
-      );
     const driver = await this.prisma.user.findFirst({
       where: { id: driverId, isActive: true, branches: { some: { branchId } } },
       select: { id: true },
     });
     if (!driver)
       throw new BadRequestException('Driver not found for this branch');
-    const saved = await this.save(branchId, orderId, undefined, {
-      driverId,
-      deliveryStatus: 'ASSIGNED',
-      assignedAt: new Date(),
+    const saved = await this.save(branchId, orderId, (order) => {
+      if (!['UNASSIGNED', 'ASSIGNED'].includes(order.deliveryStatus ?? ''))
+        throw new BadRequestException(
+          'This delivery can no longer be reassigned',
+        );
+      return {
+        data: { driverId, deliveryStatus: 'ASSIGNED', assignedAt: new Date() },
+      };
     });
     // Tell the rider's phone straight away.
     this.realtime.emitToUsers([driverId], 'rider.assigned', {
@@ -200,58 +201,67 @@ export class DeliveryService {
     status: DeliveryStatusDto,
     reason?: string,
   ) {
-    const order = await this.getDelivery(branchId, orderId);
-    const current: DeliveryStatusDto = order.deliveryStatus ?? 'UNASSIGNED';
-    if (!NEXT[current].includes(status))
-      throw new BadRequestException(`Cannot move from ${current} to ${status}`);
-    if (status === 'PICKED_UP' && !order.driverId)
-      throw new BadRequestException('Assign a driver first');
-    const platform =
-      status === 'PICKED_UP'
-        ? ('DISPATCHED' as const)
-        : status === 'DELIVERED'
-          ? ('DELIVERED' as const)
-          : undefined;
-    return this.save(branchId, orderId, platform, {
-      deliveryStatus: status,
-      ...(status === 'UNASSIGNED' ? { driverId: null } : {}),
-      ...(status === 'PICKED_UP' ? { pickedUpAt: new Date() } : {}),
-      ...(status === 'DELIVERED' ? { deliveredAt: new Date() } : {}),
-      ...(status === 'FAILED'
-        ? { deliveryFailedReason: reason?.slice(0, 200) ?? null }
-        : {}),
+    return this.save(branchId, orderId, (order) => {
+      const current: DeliveryStatusDto = order.deliveryStatus ?? 'UNASSIGNED';
+      if (!NEXT[current].includes(status))
+        throw new BadRequestException(
+          `Cannot move from ${current} to ${status}`,
+        );
+      if (status === 'PICKED_UP' && !order.driverId)
+        throw new BadRequestException('Assign a driver first');
+      const platform =
+        status === 'PICKED_UP'
+          ? ('DISPATCHED' as const)
+          : status === 'DELIVERED'
+            ? ('DELIVERED' as const)
+            : undefined;
+      return {
+        platform,
+        data: {
+          deliveryStatus: status,
+          ...(status === 'UNASSIGNED' ? { driverId: null } : {}),
+          ...(status === 'PICKED_UP' ? { pickedUpAt: new Date() } : {}),
+          ...(status === 'DELIVERED' ? { deliveredAt: new Date() } : {}),
+          ...(status === 'FAILED'
+            ? { deliveryFailedReason: reason?.slice(0, 200) ?? null }
+            : {}),
+        },
+      };
     });
   }
 
-  private async getDelivery(branchId: string, orderId: string) {
-    const order = await this.prisma.order.findFirst({
-      where: { id: orderId, branchId, type: 'DELIVERY' },
-    });
-    if (!order) throw new NotFoundException('Delivery order not found');
-    return order;
-  }
-
-  // `platform`: the delivery-platform status this change reports (own-fleet
-  // pickup / drop-off), queued in the same transaction as the update.
+  // Every delivery write decides from the order as it is under the shared
+  // order lock (#391), so two transitions from the same state cannot both
+  // apply. `platform`: the delivery-platform status this change reports
+  // (own-fleet pickup / drop-off), queued in the same transaction.
   private async save(
     branchId: string,
     orderId: string,
-    platform: 'DISPATCHED' | 'DELIVERED' | undefined,
-    data: Record<string, unknown>,
+    decide: (order: Order) => {
+      platform?: 'DISPATCHED' | 'DELIVERED';
+      data: Prisma.OrderUncheckedUpdateInput;
+    },
   ) {
-    const update = (db: Pick<PrismaService, 'order'>) =>
-      db.order.update({
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const exists = await tx.order.findFirst({
+        where: { id: orderId, branchId, type: 'DELIVERY' },
+        select: { id: true },
+      });
+      if (!exists) throw new NotFoundException('Delivery order not found');
+      await lockOrders(tx, branchId, orderId);
+      const order = await tx.order.findFirst({
+        where: { id: orderId, branchId, type: 'DELIVERY' },
+      });
+      if (!order) throw new NotFoundException('Delivery order not found');
+      const { platform, data } = decide(order);
+      const row = await tx.order.update({
         where: { id: orderId },
         data,
         include: ORDER_INCLUDE,
       });
-    const updated = platform
-      ? await this.prisma.$transaction(async (tx) => {
-          const row = await update(tx);
-          await this.outbox.enqueueOrderStatus(tx, row, platform);
-          return row;
-        })
-      : await update(this.prisma);
+      if (platform) await this.outbox.enqueueOrderStatus(tx, row, platform);
+      return row;
+    });
     this.realtime.emitToBranch(branchId, 'order.updated', { id: orderId });
     void this.webhooks.emitForBranch(branchId, 'delivery.updated', {
       orderId,

@@ -81,3 +81,30 @@ export function useGatewayAttempt(initial: GatewayAttemptView | null) {
     refetchInterval: (q) => (gatewayQrPhase(q.state.data) === "waiting" ? 3_000 : false),
   });
 }
+
+const unresolvedKey = (orderId: string) => ["payment-gateway", "unresolved", orderId];
+
+/** Captured online payments on the bill that a manager must record or refund. */
+export function useUnresolvedGatewayAttempts(branchId: string | null, orderId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: unresolvedKey(orderId),
+    queryFn: () =>
+      api.get<GatewayAttemptView[]>(`/payment-gateway/orders/${orderId}/attempts/unresolved?branchId=${branchId}`),
+    enabled: enabled && !!branchId,
+  });
+}
+
+/** Record or mark refunded; afterwards the bill and its attempts are re-read. */
+export function useResolveGatewayAttempt(branchId: string | null, orderId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, action, body }: { id: string; action: "record" | "refunded"; body: object }) =>
+      api.post<GatewayAttemptView>(`/payment-gateway/attempts/${id}/${action}?branchId=${branchId}`, body),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: unresolvedKey(orderId) });
+      queryClient.invalidateQueries({ queryKey: openKey(orderId) });
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+      queryClient.invalidateQueries({ queryKey: ["floors"] });
+    },
+  });
+}

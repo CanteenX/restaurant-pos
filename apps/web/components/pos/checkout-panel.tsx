@@ -5,9 +5,9 @@ import { ArrowLeft, CheckCircle2, ChefHat, Pencil, Printer } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { StatusNote, useNoteToast } from "@/components/ui/status-note";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Button } from "@nventra/ui/components/button";
+import { Input } from "@nventra/ui/components/input";
+import { Label } from "@nventra/ui/components/label";
 import { QueryError } from "@/components/ui/query-error";
 import { PaymentMethodButtons } from "@/components/pos/payment-method-buttons";
 import { CustomerPicker } from "@/components/pos/customer-picker";
@@ -22,6 +22,7 @@ import { lookupGiftCard } from "@/hooks/use-gift-cards";
 import { CancelOrderDialog, useCanCancelOrders } from "@/components/orders/cancel-order-dialog";
 import { EditBillDialog } from "@/components/orders/edit-bill-dialog";
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
+import { GatewayReview } from "@/components/pos/gateway-review";
 import {
   useBillPreview,
   useCheckoutOrder,
@@ -181,12 +182,12 @@ export function CheckoutPanel({
   const billQuery = useBillPreview(
     branchId,
     order.id,
-    hasPayments ? {} : settled,
+    hasPayments ? {} : { ...settled, customerId: customer?.id },
     order.status === "OPEN",
   );
   const bill: BillPreview | undefined = billQuery.data;
   const locked = (bill?.locked ?? false) || hasPayments;
-  const repricing = adjustments !== settled;
+  const repricing = adjustments !== settled || billQuery.isPlaceholderData;
 
   // A coupon is checked when applied, so the bill above only ever sees a valid
   // code (or none) and never drops the happy-hour discount on an error.
@@ -880,6 +881,7 @@ export function CheckoutPanel({
 
       {/* Pinned to the bottom of the scrolling panel on phones, so billing is always one tap away. */}
       <div className="sticky bottom-0 z-10 -mx-1 bg-card px-1 pb-1 pt-2 max-lg:border-t max-lg:border-border max-lg:shadow-[0_-8px_12px_-10px_rgba(0,0,0,0.25)]">
+        <GatewayReview branchId={branchId} orderId={order.id} />
         {hold.live && (
           <div className="mb-2 flex flex-col items-center gap-1 text-center" data-testid="gateway-qr-hold">
             <p id="manual-upi-held" className="text-xs text-muted-foreground" role="status">

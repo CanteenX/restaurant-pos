@@ -1,4 +1,6 @@
+import { ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { lockOrdersWithTables } from '../modules/orders/order-lock';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   columnsToWrite,
@@ -22,6 +24,7 @@ import {
   SyncChange,
 } from './outbox';
 import { syncTable } from './tables';
+import { syncOrderRoots } from './order-roots';
 
 export interface ApplyResult {
   applied: number;
@@ -196,6 +199,39 @@ export class SyncApplier {
           retry: [],
         };
         await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = '${LOCK_WAIT}'`);
+        try {
+          const roots = await syncOrderRoots(tx, slice);
+          const tables = new Set<string>();
+          for (const change of slice) {
+            if (change.tbl === 'tables' && typeof change.pk.id === 'string')
+              tables.add(change.pk.id);
+            if (
+              change.tbl === 'orders' &&
+              typeof change.row?.tableId === 'string'
+            )
+              tables.add(change.row.tableId);
+          }
+          if (roots.size > 0 || tables.size > 0) {
+            await lockOrdersWithTables(
+              tx,
+              [...roots],
+              opts.receiver === 'hq' ? opts.branches : undefined,
+              [...tables],
+            );
+            const fresh = await syncOrderRoots(tx, slice);
+            if ([...fresh].some((id) => !roots.has(id))) {
+              throw new Contended(
+                'An order child changed parents while acquiring locks',
+              );
+            }
+          }
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          throw e instanceof ConflictException || isContended(msg)
+            ? new Contended(msg)
+            : e;
+        }
+
         const done: SyncChange[] = [];
         for (const c of slice) {
           await tx.$executeRawUnsafe('SAVEPOINT sp');

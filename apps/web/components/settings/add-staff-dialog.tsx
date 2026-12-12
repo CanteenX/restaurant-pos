@@ -3,7 +3,7 @@
 import { useI18n } from "@/lib/i18n/context";
 import { useState } from "react";
 import { toast } from "@/lib/toast";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -12,17 +12,17 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { PasswordInput } from "@/components/ui/password-input";
-import { Label } from "@/components/ui/label";
+} from "@/components/ui-adapters/dialog";
+import { Input } from "@nventra/ui/components/input";
+import { PasswordInput } from "@/components/ui-adapters/password-input";
+import { Label } from "@nventra/ui/components/label";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@nventra/ui/components/select";
 import { useBranch } from "@/hooks/use-branch";
 import { useCreateStaff, useDepartments, useStaffRoles } from "@/hooks/use-staff";
 import { ApiError } from "@/lib/api";

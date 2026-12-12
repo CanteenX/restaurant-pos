@@ -54,7 +54,9 @@ jobs:
       JWT_SECRET: ci-only-not-a-secret-ci-only-not-a-secret
       TURBO_TELEMETRY_DISABLED: "1"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: What changed
         id: changes
@@ -78,9 +80,15 @@ jobs:
               - "apps/backend/**"
               - "packages/types/**"
               - "pnpm-lock.yaml"
+            pos:
+              - "apps/web/**"
+              - "packages/ui/**"
+              - "pnpm-lock.yaml"
             control:
+              - "packages/ui/**"
               - "apps/control/**"
               - "apps/control-api/**"
+              - "deploy/control/**"
               - "packages/types/**"
               - "pnpm-lock.yaml"
               - "e2e/control/**"
@@ -112,14 +120,27 @@ jobs:
       - name: Lint
         run: pnpm -r --if-present lint
 
+      - name: POS production build
+        if: steps.changes.outputs.pos == 'true'
+        run: pnpm --filter web build
+
       - name: Unit tests
         run: pnpm -r --if-present test
 
       - name: Release image drift guard
-        run: node --test scripts/release-images.test.cjs scripts/upgrade-docs.test.cjs scripts/published-install-docs.test.cjs
+        run: node --test scripts/ci-checkout.test.cjs scripts/release-images.test.cjs scripts/upgrade-docs.test.cjs scripts/published-install-docs.test.cjs scripts/control-deploy-docs.test.cjs scripts/control-render-blueprint.test.cjs deploy/control/supervisor.test.mjs deploy/control/xff-check.test.mjs deploy/control/bootstrap-local.test.mjs
 
-      - name: Control table accessibility checks
-        run: node --test e2e/control-table-access.test.cjs
+      - name: Control table accessibility and theme contracts
+        run: node --test e2e/control-table-access.test.cjs e2e/control-theme.test.cjs e2e/control-components.test.cjs
+
+      - name: Control deploy compose config (only when Control changed)
+        if: steps.changes.outputs.control == 'true' || github.event_name == 'workflow_dispatch'
+        run: |
+          docker compose --env-file deploy/control/.env.example -f deploy/control/docker-compose.yml \
+            --profile tls --profile ops --profile mail config -q
+          sh -n deploy/control/bootstrap.sh
+          sh -n deploy/control/bootstrap-local.sh
+          bash -n deploy/control/audit-checkpoint.sh
 
       - name: Managed database startup, recovery and PostgreSQL role checks
         if: steps.changes.outputs.db_runtime == 'true' || github.event_name == 'workflow_dispatch'
@@ -131,7 +152,21 @@ jobs:
       - name: Backend e2e (only when backend changed)
         if: steps.changes.outputs.backend == 'true'
         working-directory: apps/backend
-        run: pnpm exec prisma migrate deploy && pnpm test:e2e
+        run: |
+          pnpm exec prisma migrate deploy
+          psql -X -v ON_ERROR_STOP=1 "$DATABASE_URL" -f test/qr-guest-visit-invariants.sql
+          pnpm test:e2e
+
+      # Checkout/bill concurrency fences (#391): opt-in suites that need the
+      # seeded demo branch and must run alone (in band, no other app's cron
+      # on the database), so they are a separate step after the main run.
+      - name: Backend order-flow and lock race e2e (only when backend changed)
+        if: steps.changes.outputs.backend == 'true'
+        working-directory: apps/backend
+        env:
+          ORDER_FLOW_E2E: "1"
+          CHECKOUT_RACE_E2E: "1"
+        run: pnpm exec ts-node prisma/seed.ts && pnpm test:e2e --runInBand order-flow order-lock-race
 
       - name: Control Playwright (only when Control changed)
         if: steps.changes.outputs.control == 'true' || github.event_name == 'workflow_dispatch'

@@ -30,3 +30,7 @@ test("every subscribed event maps to at least one cache", () => {
 test("order pushes refresh the gift-card list (a checkout may have redeemed a card)", () => {
   assert.ok(keys("order.updated").includes("gift-cards/b1"));
 });
+
+test("order pushes refresh gateway attempts (a payment was recorded or refunded)", () => {
+  assert.ok(keys("order.updated").includes("payment-gateway"));
+});

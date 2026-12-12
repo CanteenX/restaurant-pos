@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- supertest response bodies */
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -31,6 +32,8 @@ describe('settled bill search with PostgreSQL', () => {
   let foreignBillId: string;
   let owner: ReturnType<typeof request.agent>;
   let viewer: ReturnType<typeof request.agent>;
+  let administrator: ReturnType<typeof request.agent>;
+  let administratorId: string;
   let permissionIds: string[];
 
   const signup = process.env.ALLOW_PUBLIC_SIGNUP;
@@ -53,6 +56,7 @@ describe('settled bill search with PostgreSQL', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     db = app.get(PrismaService);
 
     const password = randomBytes(24).toString('hex') + 'Aa1!';
@@ -127,6 +131,33 @@ describe('settled bill search with PostgreSQL', () => {
     await viewer
       .post('/api/v1/auth/login')
       .send({ email, password })
+      .expect(201);
+
+    const administratorRole = await db.role.findFirstOrThrow({
+      where: { restaurantId, name: 'ADMINISTRATOR' },
+    });
+    const administratorEmail = `bill-admin-${randomUUID()}@example.test`;
+    const administratorUser = await db.user.create({
+      data: {
+        email: administratorEmail,
+        restaurantId,
+        roleId: administratorRole.id,
+        name: 'Bill search administrator',
+        passwordHash: first.user.passwordHash,
+      },
+    });
+    administratorId = administratorUser.id;
+    await db.userPermissionOverride.create({
+      data: {
+        userId: administratorId,
+        permissionId: permissionIds[2],
+        effect: 'GRANT',
+      },
+    });
+    administrator = request.agent(app.getHttpServer());
+    await administrator
+      .post('/api/v1/auth/login')
+      .send({ email: administratorEmail, password })
       .expect(201);
 
     const billedAt = new Date('2024-12-01T12:00:00Z');
@@ -287,6 +318,45 @@ describe('settled bill search with PostgreSQL', () => {
         });
       }
     }
+  });
+
+  it('requires a live branch assignment even for an explicitly granted administrator', async () => {
+    await administrator
+      .get(`${endpoint}/presets`)
+      .query({ branchId })
+      .expect(404);
+    await administrator
+      .get(endpoint)
+      .query({ ...range, branchId })
+      .expect(404);
+    await administrator
+      .get(`${endpoint}/${billId}`)
+      .query({ branchId })
+      .expect(404);
+
+    await db.userBranch.create({ data: { userId: administratorId, branchId } });
+    try {
+      await administrator
+        .get(`${endpoint}/presets`)
+        .query({ branchId })
+        .expect(200);
+      await administrator
+        .get(endpoint)
+        .query({ ...range, branchId })
+        .expect(200);
+      await administrator
+        .get(`${endpoint}/${billId}`)
+        .query({ branchId })
+        .expect(200);
+    } finally {
+      await db.userBranch.delete({
+        where: { userId_branchId: { userId: administratorId, branchId } },
+      });
+    }
+    await administrator
+      .get(endpoint)
+      .query({ ...range, branchId })
+      .expect(404);
   });
 
   it('uses PAID and billedAt, omits private fields, and pages equal timestamps without repeats', async () => {

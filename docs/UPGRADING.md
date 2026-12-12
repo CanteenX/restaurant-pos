@@ -2,11 +2,62 @@
 
 Release notes for changes that affect existing installs. Newest first.
 
+## Compose upgrade from v1.1.2 to v1.2.0
+
+Verify the pre-upgrade database and upload backup and retain the exact
+v1.1.2 configuration and image digests. Keep the same Compose project name
+and database and upload volumes throughout. Use the Compose procedure in
+this section for this release transition.
+
+Drain POS traffic, stop the old backend and web services, and apply the
+new Compose definition. Once the versioned images are published, run:
+
+```bash
+export APP_VERSION=1.2.0
+docker compose pull postgres db-setup backend web
+docker compose build updater
+docker compose up -d --no-build
+```
+
+Verify that the backend logs show the writer lock and that the web proxy
+serves health and a representative POS workflow before resuming traffic.
+
+To roll back, drain traffic, take another verified backup, and stop the
+v1.2.0 backend and web services. Restore the v1.1.2 Compose definition and
+select the saved 1.1.2 images using the same project and data volumes.
+Start the old services and verify health and records. The new schema
+objects can stay in PostgreSQL. The POS migrations add report schedule
+creator metadata, checkout attempt results, gateway release and resolution
+fields, and QR guest visit tables. The report schedule migration also
+backfills creator metadata. The separately operated Control database has
+its own migrations and deployment instructions.
+
+During rollback, operate a single backend. v1.1.2 restores the checkout
+concurrency and multiple-writer risks addressed by #391. A backup restore
+is a separate recovery procedure and can discard writes made after the backup.
+
+## Single-writer database lock (#391, v1.2.0)
+
+**What changed.** The backend now holds a PostgreSQL advisory lock (`nventra.writer`, key `5336643887624466808`) on its own database connection for as long as it runs. Only one backend can write to a database: a second backend against the same database waits up to 60 s for the lock, logs which PostgreSQL pid holds it, then refuses to start (`Refusing to start: could not take the single-writer database lock …`, exit code 1) without serving or writing anything. If a running backend loses its lock connection (database restart, network drop, `pg_terminate_backend`), `/api/health` turns 503 and it exits at once so Docker restarts it; the restarted process must take the lock again before it serves.
+
+**What you need to do.**
+- Stock Compose, CasaOS and Debian installs: nothing. The in-app updater and `docker compose up -d` stop the old backend before starting the new one.
+- Never run two backends against one database (for example a second Compose project, or a manually started `node dist/src/main.js`, pointed at the same `DATABASE_URL`). From this version the second one will not start.
+- An external database must be reached directly. A transaction pooler (PgBouncer in transaction mode, Neon `-pooler` URLs) cannot hold a session lock; the backend refuses a pooler URL (`pgbouncer=true`, a `-pooler` host) and detects a shared pooled session, and refuses to start. **Use a direct connection: connection poolers are unsupported**, including ones the backend cannot recognise from the URL. Behind such a pooler, another client running `RESET ALL` on the shared server session can clear the writer lock's session token, so a second backend could briefly hold the lock too, until the first one's next heartbeat (about 5-14 s) stops it.
+- Settings: `NVENTRA_WRITER_LOCK_TIMEOUT_MS` (default `60000`, maximum `600000`) is the wait for the previous backend to stop. `NVENTRA_WRITER_LOCK=off` disables the lock (a warning is logged); use it only for development or tests.
+- The Render demo must be deployed manually and drain-first; see [DEPLOY-DEMO.md](DEPLOY-DEMO.md).
+
+**If the backend keeps restarting with the lock message.** Another backend is using the database. Find it with `SELECT pid, client_addr, backend_start FROM pg_stat_activity WHERE application_name = 'nventra-writer-lock'`, stop that backend (or its container), and the restarting one takes over within about a minute. Do not terminate the session of a backend that is still running unless you have stopped it: it would exit and restart. After a hard network failure PostgreSQL ends the stale lock session within about 30 s (`idle_session_timeout`).
+
+**In-app update failure.** If the new backend cannot take the lock, the updater sees it exit and rolls back to the previous version. Rolling back to v1.1.x starts the old backend, which takes no lock. A `rollback_failed` status after a v1.2.0-or-later rollback means a second writer still holds the lock; stop it as above, then start the backend.
+
+**Rollback to v1.1.x (accepted risk).** The v1.2.0 migrations are additive: `20261210102100_checkout_attempt_results` adds the `checkout_attempt_results` table, `20261211120000_gateway_payment_release` adds three nullable columns (`releasedAt`, `releasedById`, `releaseReason`) to `gateway_payments`, and `20261211180000_gateway_payment_resolution` adds the enum type `GatewayResolution` and seven nullable columns (`resolution`, `resolvedAt`, `resolvedById`, `resolutionReason`, `refundReference`, `capturedAmount`, `overpaidAmount`) to `gateway_payments`. v1.1.x ignores those objects, so rolling back needs no schema reversal. After a rollback the checkout/bill concurrency races fixed in #391 and the multi-writer exposure return until you upgrade again. The owner accepted this on 11 Dec 2026. Keep the pre-upgrade backup as described below.
+
 ## Starting with published POS images
 
 Back up and follow the installation-specific instructions below before an
-upgrade. On a configured stock clone, a POSIX shell can select the published
-release for all commands as follows:
+upgrade. The following stock Compose example selects the published
+v1.1.0 images. For v1.2.0, use the commands in the preceding section.
 
 ```bash
 export APP_VERSION=1.1.0
@@ -373,3 +424,20 @@ setup job runs the identity rename before applying the new roles.
 - To check the upgrade path yourself: `scripts/test-db-identity-upgrade.sh`
   starts a throwaway old-identity Postgres with demo data, upgrades it, and
   checks the data, the healthcheck and the login.
+
+
+## Moving an unversioned install to a published release
+
+The in-app updater refuses to replace containers tagged `latest`, `dev`, or
+any other unversioned tag. It cannot establish that the replacement is newer.
+Before switching manually, identify the running image IDs and the source
+revision used to build them. Review the target release's database compatibility
+and back up and verify both the database and uploads. Test the upgrade using a
+copy of that data in a separate Compose project. If the source revision or a
+supported database path cannot be established, keep the original deployment
+running and validate a migration or export/import path first.
+
+Use the published-image Compose procedure above once compatibility is verified.
+Keep the original images and backup available. If migrations have run, do not
+restart the old application against the changed database unless its
+compatibility is documented. Use the tested recovery procedure instead.

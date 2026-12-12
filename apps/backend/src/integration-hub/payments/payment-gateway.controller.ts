@@ -14,14 +14,23 @@ import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import {
   createGatewayPaymentSchema,
+  recordGatewayPaymentSchema,
+  refundedGatewayPaymentSchema,
+  releaseGatewayPaymentSchema,
   type CreateGatewayPaymentDto,
+  type RecordGatewayPaymentDto,
+  type RefundedGatewayPaymentDto,
+  type ReleaseGatewayPaymentDto,
   type SessionUser,
 } from '@nventra/types';
 import type { Request } from 'express';
+import { z } from 'zod';
 import { Auth } from '../../common/decorators/auth.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { RequiredBranchIdPipe } from '../../common/pipes/required-branch-id.pipe';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { BranchAccessService } from '../../common/services/branch-access.service';
+import { GatewayResolutionService } from './gateway-resolution.service';
 import { PaymentGatewayService } from './payment-gateway.service';
 
 // Taking an online payment is taking payment on a bill: the same
@@ -31,6 +40,7 @@ import { PaymentGatewayService } from './payment-gateway.service';
 export class PaymentGatewayController {
   constructor(
     private readonly svc: PaymentGatewayService,
+    private readonly resolution: GatewayResolutionService,
     private readonly branchAccess: BranchAccessService,
   ) {}
 
@@ -70,6 +80,93 @@ export class PaymentGatewayController {
   @Get('attempts/:id')
   get(@CurrentUser() user: SessionUser, @Param('id') id: string) {
     return this.svc.get(user.restaurantId, id);
+  }
+
+  @Auth('bills.print', 'settings.manage')
+  @Post('attempts/:id/reconcile-create')
+  async reconcileCreate(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
+    @Param('id') id: string,
+    @Body(
+      new ZodValidationPipe(
+        z
+          .object({
+            externalId: z.string().min(1).max(80),
+          })
+          .strict(),
+      ),
+    )
+    body: { externalId: string },
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.svc.reconcileCreate(user, branchId, id, body.externalId);
+  }
+
+  /**
+   * Releases a stuck reservation (a create that timed out, or an attempt
+   * flagged for reconciliation) so the bill can be paid another way. Never
+   * records money. Staff must check the provider dashboard first; captured
+   * payments are refused. Explicit-grant permission only.
+   */
+  @Auth('payments.gateway.release')
+  @Post('attempts/:id/release')
+  async release(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(releaseGatewayPaymentSchema))
+    body: ReleaseGatewayPaymentDto,
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.svc.releaseAttempt(user, branchId, id, body);
+  }
+
+  /** Captured payments on the bill that a manager must record or refund. */
+  @Auth('bills.print')
+  @Get('orders/:orderId/attempts/unresolved')
+  async unresolved(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
+    @Param('orderId') orderId: string,
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.resolution.unresolved(user, branchId, orderId);
+  }
+
+  /**
+   * Records a captured payment that could not be settled automatically on
+   * the bill, for the amount the provider confirms (up to the balance; any
+   * excess is kept as owed to the guest). Explicit-grant permission only.
+   */
+  @Auth('payments.gateway.release')
+  @Post('attempts/:id/record')
+  async record(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(recordGatewayPaymentSchema))
+    body: RecordGatewayPaymentDto,
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.resolution.record(user, branchId, id, body);
+  }
+
+  /**
+   * Marks a captured payment refunded after staff refunded it in the provider
+   * dashboard: frees the bill, records nothing. Explicit-grant permission only.
+   */
+  @Auth('payments.gateway.release')
+  @Post('attempts/:id/refunded')
+  async refunded(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId', RequiredBranchIdPipe) branchId: string,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(refundedGatewayPaymentSchema))
+    body: RefundedGatewayPaymentDto,
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.resolution.refunded(user, branchId, id, body);
   }
 
   @Auth('bills.print')

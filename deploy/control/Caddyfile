@@ -1,0 +1,32 @@
+# Optional TLS front door for the Control web UI (compose profile "tls").
+# The web container proxies /api/control/v1 to the API itself, so one upstream
+# is enough. Caddy sets X-Forwarded-For to the real client; the API trusts it
+# only from Caddy's pinned address (CONTROL_TRUSTED_PROXIES). CONTROL_ORIGIN must equal the origin users type, e.g.
+# https://control.example.com (no trailing slash, no path).
+#
+# CONTROL_CADDY_TLS is "tls internal" for local proof (a private CA, browsers
+# will warn) or empty for a public hostname (Caddy then obtains a free
+# Let's Encrypt certificate; needs ports 80/443 reachable from the internet).
+# CONTROL_CADDY_HSTS is empty by default; for a public hostname set it to
+#   header Strict-Transport-Security max-age=31536000
+# (not on localhost: it would pin every localhost port in the browser).
+{$CONTROL_HOSTNAME:localhost} {
+	{$CONTROL_CADDY_TLS}
+	{$CONTROL_CADDY_HSTS}
+	encode zstd gzip
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+	# The API goes straight to control-api, not through control-web, because
+	# control-web forwards a client's own X-Forwarded-For untouched. Caddy
+	# overwrites that header with the real client, and the API trusts only
+	# Caddy's pinned address (CONTROL_TRUSTED_PROXIES).
+	handle /api/control/* {
+		reverse_proxy control-api:4002
+	}
+	handle {
+		reverse_proxy control-web:3002
+	}
+}

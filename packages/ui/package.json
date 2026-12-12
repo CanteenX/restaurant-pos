@@ -1,0 +1,25 @@
+{
+  "name": "@nventra/ui",
+  "private": true,
+  "version": "0.0.1",
+  "exports": {
+    "./theme.css": "./theme.css",
+    "./components/*": "./components/*.tsx"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.7.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.469.0",
+    "sonner": "^1.7.4",
+    "tailwind-merge": "^2.6.1"
+  },
+  "peerDependencies": {
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.4"
+  }
+}

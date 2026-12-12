@@ -1,8 +1,8 @@
 "use client";
 
 import { MessageCircle, Phone, User } from "lucide-react";
-import { buttonVariants } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { buttonVariants } from "@nventra/ui/components/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui-adapters/dialog";
 import { cn } from "@/lib/utils";
 
 export function ContactDetailsDialog({

@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-member-access -- supertest bodies are untyped by design */
 // Password reset by email (#224): request, reset, sessions revoked, expired
 // and reused tokens rejected, enumeration-safe answers, per-IP limit, 2FA
@@ -90,6 +91,7 @@ describe('Password reset (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api');
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     resets = app.get(PasswordResetService);
 

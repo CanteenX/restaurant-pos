@@ -10,7 +10,10 @@ const CASHIER = { email: "cashier@demo.local", password: DEMO_OWNER.password };
 
 /** A fresh browser context signed in as the demo cashier (one "device"). */
 async function cashierDevice(browser: Browser): Promise<{ context: BrowserContext; page: Page }> {
-  const context = await browser.newContext({ storageState: LOGGED_OUT });
+  const context = await browser.newContext({
+    storageState: LOGGED_OUT,
+    viewport: { width: 375, height: 812 },
+  });
   const page = await context.newPage();
   // Earlier specs may have used up this minute's login budget: wait it out.
   let res = await page.request.post("/api/v1/auth/login", { data: CASHIER });
@@ -20,7 +23,9 @@ async function cashierDevice(browser: Browser): Promise<{ context: BrowserContex
   }
   expect(res.ok(), `cashier login: ${res.status()}`).toBe(true);
   await page.goto("/pos");
-  await expect(page.getByRole("button", { name: "Demo Cashier" })).toBeVisible();
+  const accountMenu = page.getByRole("button", { name: "Account menu for Demo Cashier", exact: true });
+  await expect(accountMenu).toBeVisible();
+  await expect(accountMenu.getByText("DC", { exact: true })).toBeVisible();
   return { context, page };
 }
 
@@ -34,7 +39,7 @@ test("log out of all devices signs out a second browser context", async ({ brows
   const b = await cashierDevice(browser);
   try {
     a.page.once("dialog", (d) => void d.accept());
-    await a.page.getByRole("button", { name: "Demo Cashier" }).click();
+    await a.page.getByRole("button", { name: "Account menu for Demo Cashier", exact: true }).click();
     await a.page.getByRole("menuitem", { name: "Log out of all devices" }).click();
     await expect(a.page).toHaveURL(/\/login/);
 
@@ -54,6 +59,7 @@ test("an admin can sign a staff member out on every device", async ({ browser, p
   test.setTimeout(120_000);
   const staff = await cashierDevice(browser);
   try {
+    await page.setViewportSize({ width: 375, height: 812 });
     await page.goto("/settings/staff");
     const row = page.getByRole("row").filter({ hasText: "Demo Cashier" });
     page.once("dialog", (d) => void d.accept());

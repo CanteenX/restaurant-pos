@@ -181,7 +181,7 @@ export async function portalTicketCases(t: TestContext, db: PrismaClient, root: 
     const open = (cookie: string, requestKey: string) => req('/portal/tickets', cookie, { ...draft, requestKey });
     const keys = Array.from({ length: 10 }, () => randomUUID());
     for (const key of keys) assert.equal((await open(busy.cookie, key)).status, 201);
-    const audits = () => db.auditEvent.count({ where: { actorId: busy.accountId } });
+    const audits = () => db.auditEvent.count({ where: { actorId: busy.accountId, action: 'portal.ticket.open' } });
     assert.equal(await audits(), 10);
     assert.equal((await open(busy.cookie, keys[0])).status, 201);
     const limited = await open(busy.cookie, randomUUID());

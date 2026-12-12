@@ -1,7 +1,7 @@
 "use client";
 
 import type { IngredientUnit } from "@nventra/types";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@nventra/ui/components/select";
 import { useIngredientConversions } from "@/hooks/use-inventory";
 import { useI18n } from "@/lib/i18n/context";
 import { convertPreview, enterableUnits, type PackSize } from "@/lib/unit-preview";

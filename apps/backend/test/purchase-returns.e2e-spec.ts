@@ -12,6 +12,7 @@ import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
+import { listenOnLoopback } from './loopback-server';
 import { PrismaService } from './../src/prisma/prisma.service';
 
 const tag = randomUUID().slice(0, 6);
@@ -94,6 +95,7 @@ describe('Purchase returns (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
 
     const a = await registerRestaurant('a');

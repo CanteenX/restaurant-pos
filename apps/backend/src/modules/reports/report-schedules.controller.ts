@@ -64,7 +64,7 @@ export class ReportSchedulesController {
   ) {
     assertCanViewReport(u.permissions, body.reportKey);
     await this.branchAccess.assertAccess(u.restaurantId, branchId);
-    return this.schedules.create(branchId, body);
+    return this.schedules.create(branchId, u.id, body);
   }
 
   @Auth('reports.access', 'data.export')
@@ -77,11 +77,7 @@ export class ReportSchedulesController {
     @Body() body: z.infer<typeof activeSchema>,
   ) {
     await this.branchAccess.assertAccess(u.restaurantId, branchId);
-    assertCanViewReport(
-      u.permissions,
-      (await this.schedules.get(branchId, id)).reportKey,
-    );
-    return this.schedules.setActive(branchId, id, body.isActive);
+    return this.schedules.setActive(branchId, id, u.permissions, body.isActive);
   }
 
   @Auth('reports.access', 'data.export')
@@ -92,11 +88,7 @@ export class ReportSchedulesController {
     @Param('id') id: string,
   ) {
     await this.branchAccess.assertAccess(u.restaurantId, branchId);
-    assertCanViewReport(
-      u.permissions,
-      (await this.schedules.get(branchId, id)).reportKey,
-    );
-    return this.schedules.sendNow(branchId, id);
+    return this.schedules.sendNow(branchId, id, u.permissions);
   }
 
   @Auth('reports.access', 'data.export')
@@ -108,10 +100,6 @@ export class ReportSchedulesController {
     @Param('id') id: string,
   ) {
     await this.branchAccess.assertAccess(u.restaurantId, branchId);
-    assertCanViewReport(
-      u.permissions,
-      (await this.schedules.get(branchId, id)).reportKey,
-    );
-    return this.schedules.remove(branchId, id);
+    return this.schedules.remove(branchId, id, u.permissions);
   }
 }

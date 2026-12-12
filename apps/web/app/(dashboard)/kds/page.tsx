@@ -8,7 +8,7 @@ import { IncomingOrderCard } from "@/components/kds/incoming-order-card";
 import { LiveStatus } from "@/components/kds/live-status";
 import { TicketCard } from "@/components/kds/ticket-card";
 import { QueryError } from "@/components/ui/query-error";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
 import { useBranch } from "@/hooks/use-branch";
 import { useKdsSound } from "@/hooks/use-kds-sound";
@@ -138,7 +138,7 @@ export default function KdsPage() {
                   <TicketCard key={ticket.id} ticket={ticket} branchId={branchId} />
                 ))}
                 {canFetch && !tickets.isLoading && byStatus(col.status).length === 0 && (
-                  <p className="py-6 text-center text-xs text-muted-foreground">{t("kds.noTickets")}</p>
+                  <p className="py-6 text-center text-xs text-foreground/70 dark:text-muted-foreground">{t("kds.noTickets")}</p>
                 )}
               </div>
             </div>

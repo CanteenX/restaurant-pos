@@ -2,10 +2,10 @@
 
 import { Check, MessageCircle, Phone, Users, X } from "lucide-react";
 import { toast } from "@/lib/toast";
-import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Badge } from "@nventra/ui/components/badge";
+import { Button, buttonVariants } from "@nventra/ui/components/button";
 import { ChannelBadge } from "@/components/orders/channel-badges";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui-adapters/dialog";
 import { useUpdateReservationStatus, type Reservation } from "@/hooks/use-reservations";
 import { useI18n } from "@/lib/i18n/context";
 import { formatDeposit } from "@/lib/reservation-deposit";

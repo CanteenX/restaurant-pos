@@ -1,9 +1,9 @@
 "use client";
 
-import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { Card } from "@nventra/ui/components/card";
+import { Badge } from "@nventra/ui/components/badge";
 import { QueryError } from "@/components/ui/query-error";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@nventra/ui/components/skeleton";
 import { IssueGiftCardDialog } from "@/components/gift-cards/issue-gift-card-dialog";
 import { useBranch } from "@/hooks/use-branch";
 import { useGiftCards } from "@/hooks/use-gift-cards";

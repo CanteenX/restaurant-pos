@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import { StatusNote, useNoteToast } from "@/components/ui/status-note";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
+import { Input } from "@nventra/ui/components/input";
 import { useExpenseDecision, usePendingExpenses } from "@/hooks/use-accounting";
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
 import { useSettings, useUpdateRestaurantSettings } from "@/hooks/use-settings";

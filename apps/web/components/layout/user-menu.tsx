@@ -13,7 +13,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+} from "@nventra/ui/components/dropdown-menu";
 import { DeleteAccountDialog } from "@/components/layout/delete-account-dialog";
 import { useLogout, useRevokeMySessions } from "@/hooks/use-auth";
 import { ApiError } from "@/lib/api";
@@ -54,7 +54,10 @@ export function UserMenu({ user }: { user?: SessionUser }) {
       </button>
 
       <DropdownMenu>
-        <DropdownMenuTrigger className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-secondary">
+        <DropdownMenuTrigger
+          aria-label={user?.name ? t("account.menuFor", { name: user.name }) : t("account.menu")}
+          className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-secondary"
+        >
           <Avatar className="h-8 w-8">
             <AvatarFallback className="bg-primary text-xs font-medium text-primary-foreground">
               {initials(user?.name)}
@@ -109,7 +112,7 @@ export function UserMenu({ user }: { user?: SessionUser }) {
               Change server
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem onClick={() => setDeleting(true)} className="text-destructive">
+          <DropdownMenuItem onClick={() => setDeleting(true)} className="text-red-700 dark:text-red-300">
             <Trash2 className="h-4 w-4" />
             Delete my account
           </DropdownMenuItem>

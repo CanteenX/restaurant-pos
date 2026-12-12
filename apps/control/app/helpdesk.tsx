@@ -5,6 +5,17 @@ import { controlPermissionSatisfied } from '@nventra/types/dist/permissions';
 import { ApiError, call, pagePath, useRequestScope, type Page, type Session } from './api';
 import { TicketDetails, label, statuses, type Ticket, type TicketTriage } from './ticket-details';
 import { BusinessOutletChoice } from './ticket-routing';
+import { ticketPriorityTone, ticketStatusTone } from './business-tones';
+import { PageHeader } from '@/components/page-header';
+import { EmptyState } from '@/components/empty-state';
+import { FormField } from '@/components/form-field';
+import { SectionCard } from '@/components/section-card';
+import { StatusBadge } from '@/components/status-badge';
+import { TablePager, TableRegion, TableSkeleton, TableToolbar } from '@/components/data-table';
+import { ControlButton as Button } from '@nventra/ui/components/button';
+import { ControlInput as Input } from '@nventra/ui/components/input';
+import { NativeSelect } from '@nventra/ui/components/native-select';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@nventra/ui/components/table';
 
 const deniedMessage = 'Your current permissions do not allow this action.';
 
@@ -23,26 +34,26 @@ export function Helpdesk({ session, onExpired }: { session: Session; onExpired: 
   }
   const path = query.size ? 'tickets?' + query : 'tickets';
   if (queueDenied) return <>
-    <h1>Helpdesk</h1>
-    <p role="alert">{deniedMessage}</p>
-    <button type="button" onClick={() => setQueueDenied(false)}>Retry ticket queue</button>
+    <PageHeader title="Helpdesk" />
+    <p role="alert" className="mb-3 text-sm text-destructive-foreground">{deniedMessage}</p>
+    <Button variant="outline" onClick={() => setQueueDenied(false)}>Retry ticket queue</Button>
   </>;
   return <>
-    <h1>Helpdesk</h1>
-    <div className="ticket-filters">
-      <label>Filter by status
-        <select value={filter} onChange={(event) => setFilter(event.currentTarget.value)}>
+    <PageHeader title="Helpdesk" />
+    <TableToolbar className="items-start">
+      <FormField label="Filter by status">
+        <NativeSelect value={filter} onChange={(event) => setFilter(event.currentTarget.value)}>
           <option value="">All statuses</option>
           {statuses.map((status) => <option key={status} value={status}>{label(status)}</option>)}
-        </select>
-      </label>
+        </NativeSelect>
+      </FormField>
       {directory && <BusinessOutletChoice scope={scope} change={setScope} filter />}
-      <label><span id="ticket-order-label">Ticket order</span><select aria-labelledby="ticket-order-label"
+      <FormField label="Ticket order"><NativeSelect
         value={sort} onChange={(event) => setSort(event.currentTarget.value)}>
         <option value="">All tickets</option>
         <option value="oldest-unanswered">Oldest unanswered</option>
-      </select></label>
-    </div>
+      </NativeSelect></FormField>
+    </TableToolbar>
     <TicketQueue key={path} path={path} filter={filter} scope={scope} directory={directory}
       manage={manage} reply={reply} onExpired={onExpired} onDenied={denyQueue} />
   </>;
@@ -53,6 +64,7 @@ function TicketQueue({ path, filter, scope, directory, manage, reply, onExpired,
   manage: boolean; reply: boolean; onExpired: () => void; onDenied: () => void;
 }) {
   const [page, setPage] = useState<Page<Ticket>>();
+  const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -102,26 +114,56 @@ function TicketQueue({ path, filter, scope, directory, manage, reply, onExpired,
     if (!withinFilter(triage)) setSelected(undefined);
   }
 
+  const term = search.trim().toLowerCase();
+  const tickets = page?.items.filter((ticket) => ticket.subject.toLowerCase().includes(term));
+
   return <>
-    {error && <p role="alert">{error}</p>}
-    <div className="workspace helpdesk-workspace">
-      <section className="directory" aria-label="Ticket queue">
-        <h2>Ticket queue</h2>
-        {!page && !error && <p role="status">Loading tickets…</p>}
-        {page && !page.items.length && <p>No tickets found.</p>}
-        <ul>{page?.items.map((ticket) => <li key={ticket.id}>
-          <button aria-pressed={selected === ticket.id} onClick={() => { setSelected(ticket.id); setError(''); }}>
-            {ticket.subject}<small>{label(ticket.status)} · {label(ticket.priority)}</small>
-            {ticket.unansweredSince && <small>Waiting since <time dateTime={ticket.unansweredSince}>
-              {new Date(ticket.unansweredSince).toLocaleDateString()}
-            </time></small>}
-          </button>
-        </li>)}</ul>
-        {page?.nextCursor && <button disabled={loading} onClick={more}>More tickets</button>}
-      </section>
+    {error && <p role="alert" className="mb-3 text-sm text-destructive-foreground">{error}</p>}
+    <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <SectionCard title="Ticket queue" aria-label="Ticket queue">
+        <TableToolbar>
+          <FormField label="Search loaded tickets" className="w-full">
+            <Input type="search" value={search} onChange={(event) => setSearch(event.currentTarget.value)} />
+          </FormField>
+        </TableToolbar>
+        {!page && !error && <>
+          <p role="status" className="sr-only">Loading tickets…</p>
+          <TableSkeleton columns={2} />
+        </>}
+        {tickets?.length === 0 && <EmptyState title="No tickets found."
+          description={term ? 'Try another subject or load more tickets if available.' : undefined} />}
+        {!!tickets?.length && <TableRegion label="Tickets">
+          <Table>
+            <TableHeader><TableRow>
+              <TableHead scope="col">Ticket</TableHead>
+              <TableHead scope="col">Waiting since</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>{tickets.map((ticket) => <TableRow key={ticket.id}
+              data-state={selected === ticket.id ? 'selected' : undefined}>
+              <TableCell className="w-full min-w-0 whitespace-normal">
+                <Button variant="ghost" aria-pressed={selected === ticket.id}
+                  className="h-auto w-full flex-col items-start gap-1 whitespace-normal text-left"
+                  onClick={() => { setSelected(ticket.id); setError(''); }}>
+                  <span className="[overflow-wrap:anywhere]">{ticket.subject}</span>
+                  <span className="flex flex-wrap gap-1">
+                    <StatusBadge tone={ticketStatusTone(ticket.status)}>{label(ticket.status)}</StatusBadge>
+                    <StatusBadge tone={ticketPriorityTone(ticket.priority)}>{label(ticket.priority)}</StatusBadge>
+                  </span>
+                </Button>
+              </TableCell>
+              <TableCell className="text-muted-foreground">
+                {ticket.unansweredSince ? <time dateTime={ticket.unansweredSince}>
+                  {new Date(ticket.unansweredSince).toLocaleDateString()}
+                </time> : <><span aria-hidden="true">—</span><span className="sr-only">No waiting date</span></>}
+              </TableCell>
+            </TableRow>)}</TableBody>
+          </Table>
+        </TableRegion>}
+        <TablePager onNext={page?.nextCursor ? more : undefined} nextLabel="More tickets" disabled={loading} />
+      </SectionCard>
       {selected ? <TicketDetails key={selected} id={selected} manage={manage} directory={directory} reply={reply} report={report}
         clearError={() => setError('')} onTriageChange={triageChanged} /> :
-        <section className="detail"><p>Choose a ticket to view its conversation.</p></section>}
+        <EmptyState title="Choose a ticket to view its conversation." />}
     </div>
   </>;
 }

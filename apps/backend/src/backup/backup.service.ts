@@ -17,6 +17,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import type { Backup } from '@prisma/client';
 import type {
   RestoreBackupDto,
   SessionUser,
@@ -94,8 +95,10 @@ export class BackupService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  private async getConfig(): Promise<EffectiveConfig | null> {
-    const row = await this.prisma.backupConfig.findUnique({
+  private async getConfig(
+    db: Pick<PrismaService, 'backupConfig'> = this.prisma,
+  ): Promise<EffectiveConfig | null> {
+    const row = await db.backupConfig.findUnique({
       where: { id: CONFIG_ID },
     });
     if (row) {
@@ -639,6 +642,61 @@ export class BackupService {
     }
   }
 
+  private async reconcileRestoredRecord(
+    record: Backup,
+    source: EffectiveConfig,
+    completed: boolean,
+  ): Promise<void> {
+    try {
+      await this.prisma.$transaction(
+        async (db) => {
+          const live = completed ? await this.getConfig(db) : null;
+          const sameStorage =
+            live?.endpoint === source.endpoint &&
+            live.bucket === source.bucket &&
+            live.region === source.region &&
+            live.accessKeyId === source.accessKeyId &&
+            live.secretAccessKey === source.secretAccessKey;
+          // Only the incomplete record captured in its own snapshot is eligible.
+          // Compare-and-set preserves independently updated records or a missing row.
+          await db.backup.updateMany({
+            where: {
+              id: record.id,
+              createdAt: record.createdAt,
+              status: 'PENDING',
+              s3KeyDb: null,
+              s3KeyUploads: null,
+              sha256: null,
+              verifiedAt: null,
+            },
+            data: sameStorage
+              ? {
+                  status: 'VERIFIED',
+                  s3KeyDb: record.s3KeyDb,
+                  s3KeyUploads: record.s3KeyUploads,
+                  sizeBytes: record.sizeBytes,
+                  sha256: record.sha256,
+                  verifiedAt: record.verifiedAt,
+                  failureReason: null,
+                }
+              : {
+                  status: 'FAILED',
+                  failureReason: completed
+                    ? 'Backup storage configuration changed during restore; take a fresh backup.'
+                    : 'Database restored but restore did not complete; verify uploads and take a fresh backup.',
+                },
+          });
+        },
+        { isolationLevel: 'Serializable' },
+      );
+    } catch {
+      // Catalogue reconciliation cannot undo a committed database restore.
+      this.logger.warn(
+        `Could not reconcile the catalogue record for restored backup ${record.id}`,
+      );
+    }
+  }
+
   private async runRestore(
     user: SessionUser,
     id: string,
@@ -685,6 +743,8 @@ export class BackupService {
     const uploadsArchivePath = path.join(workDir, 'uploads.tar.gz');
     const uploadRoot = uploadsDir();
 
+    let databaseRestored = false;
+    let uploadsRestored = false;
     try {
       // Every object is downloaded and checksum-verified BEFORE anything
       // destructive runs; a mismatch throws here and pg_restore never runs.
@@ -713,6 +773,7 @@ export class BackupService {
       // tampered earlier restore cannot leave it with a password it chose.
       await new RestoreRoleService(this.prisma).ensure();
       await restoreDatabase(dbDumpPath);
+      databaseRestored = true;
 
       if (extractedRoot) {
         // Swapped in LAST, from the already-validated tree; the old uploads
@@ -725,6 +786,9 @@ export class BackupService {
           path.join(os.tmpdir(), `nventra-uploads-aside-${Date.now()}`),
         );
       }
+
+      uploadsRestored = true;
+      await this.reconcileRestoredRecord(record, config, true);
 
       const completedAt = new Date().toISOString();
       await this.audit.record({
@@ -744,6 +808,9 @@ export class BackupService {
 
       return { ok: true, restoredFrom: record.id };
     } catch (err) {
+      if (databaseRestored && !uploadsRestored) {
+        await this.reconcileRestoredRecord(record, config, false);
+      }
       const failureReason = (err as Error).message;
       if (err instanceof UploadsRollbackError) {
         this.logger.error(failureReason);

@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call -- supertest bodies are untyped by design */
 // Email templates (#220): CRUD, reset, preview, send-test, branding, auth and
 // tenant isolation, plus the migrated senders. Runs against any migrated
@@ -43,6 +44,7 @@ describe('Email templates (e2e)', () => {
   const restaurantIds: string[] = [];
   const branchIds: string[] = [];
   let adminA: ReturnType<typeof request.agent>;
+  let adminBId: string;
   let adminB: ReturnType<typeof request.agent>;
   let staffA: ReturnType<typeof request.agent>;
 
@@ -141,10 +143,21 @@ describe('Email templates (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api');
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
 
     const a = await makeRestaurant('Alpha', ['settings.emailTemplates']);
-    const b = await makeRestaurant('Beta', ['settings.emailTemplates']);
+    const b = await makeRestaurant('Beta', [
+      'settings.emailTemplates',
+      'reports.access',
+      'data.export',
+      'dashboard.sales.view',
+    ]);
+    adminBId = (
+      await prisma.user.findFirstOrThrow({
+        where: { restaurantId: b.restaurant.id, email: b.admin },
+      })
+    ).id;
     adminA = await login(a.admin);
     adminB = await login(b.admin);
     staffA = await login(a.staff);
@@ -449,6 +462,7 @@ describe('Email templates (e2e)', () => {
       const schedule = await prisma.reportSchedule.create({
         data: {
           branchId,
+          creatorId: adminBId,
           reportKey: 'sales-daily',
           frequency: 'DAILY',
           format: 'csv',
@@ -474,6 +488,7 @@ describe('Email templates (e2e)', () => {
       const schedule = await prisma.reportSchedule.create({
         data: {
           branchId,
+          creatorId: adminBId,
           reportKey: 'sales-daily',
           frequency: 'DAILY',
           format: 'csv',
@@ -488,9 +503,11 @@ describe('Email templates (e2e)', () => {
         skipped: true,
       });
       // The "Send now" button explains why nothing went out.
-      await expect(schedules.sendNow(branchId, schedule.id)).rejects.toThrow(
-        /turned off/,
-      );
+      const refused = await adminB
+        .post(`/api/v1/report-schedules/${schedule.id}/send`)
+        .query({ branchId })
+        .expect(400);
+      expect(refused.text).toMatch(/turned off/);
       const after = await prisma.reportSchedule.findUniqueOrThrow({
         where: { id: schedule.id },
       });

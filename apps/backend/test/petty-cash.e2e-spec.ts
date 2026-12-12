@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call -- supertest bodies are untyped by design */
 // Petty cash float (#72) against a REAL, migrated + seeded Postgres. Opt-in:
 //   PETTY_CASH_E2E=1 DATABASE_URL=... JWT_SECRET=x pnpm test:e2e -- petty-cash
@@ -50,6 +51,7 @@ run('Petty cash ledger (e2e)', () => {
     app.use(cookieParser());
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
 
     owner = request.agent(app.getHttpServer());
     await owner

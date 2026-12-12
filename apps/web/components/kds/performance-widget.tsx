@@ -1,7 +1,7 @@
 "use client";
 
 import { Gauge } from "lucide-react";
-import { Card } from "@/components/ui/card";
+import { Card } from "@nventra/ui/components/card";
 import { useKitchenPerformance } from "@/hooks/use-kds";
 import { useI18n } from "@/lib/i18n/context";
 

@@ -1,16 +1,16 @@
 "use client";
 
 import { Minus, Plus, ShoppingCart, Trash2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
-import { Input } from "@/components/ui/input";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+} from "@nventra/ui/components/select";
+import { Input } from "@nventra/ui/components/input";
+import { Tabs, TabsList, TabsTrigger } from "@nventra/ui/components/tabs";
 import type { CartLine } from "@/components/pos/cart-line";
 import { SavedAddressPicker } from "@/components/pos/saved-address-picker";
 import type { RestaurantTable } from "@/hooks/use-tables";
@@ -85,7 +85,7 @@ export function CartPanel({
   return (
     <div className="flex h-full flex-col gap-4">
       <Tabs value={orderType} onValueChange={(v) => onOrderTypeChange(v as PosOrderType)}>
-        <TabsList className="w-full">
+        <TabsList className="w-full [&_[data-slot=tabs-trigger]:not([data-active]):not(:hover)]:text-foreground/70 dark:[&_[data-slot=tabs-trigger]:not([data-active]):not(:hover)]:text-muted-foreground">
           <TabsTrigger value="DINE_IN" className="flex-1">
             {t("pos.orderType.dineIn")}
           </TabsTrigger>
@@ -100,7 +100,7 @@ export function CartPanel({
 
       {orderType === "DINE_IN" && (
         <Select value={tableId} onValueChange={(v) => onTableChange(v ?? "")}>
-          <SelectTrigger className="w-full">
+          <SelectTrigger className="w-full" aria-label={t("pos.selectTable")}>
             <SelectValue placeholder={t("pos.selectTable")}>
               {(value: string | null) => {
                 const tbl = tables.find((table) => table.id === value);
@@ -227,6 +227,7 @@ export function CartPanel({
                     variant="outline"
                     size="icon"
                     className="h-7 w-7"
+                    aria-label={t("pos.cart.decrease", { name: line.name })}
                     onClick={() => onDecrement(line.key)}
                   >
                     <Minus className="h-3 w-3" />
@@ -236,6 +237,7 @@ export function CartPanel({
                     variant="outline"
                     size="icon"
                     className="h-7 w-7"
+                    aria-label={t("pos.cart.increase", { name: line.name })}
                     onClick={() => onIncrement(line.key)}
                   >
                     <Plus className="h-3 w-3" />
@@ -244,6 +246,7 @@ export function CartPanel({
                     variant="ghost"
                     size="icon"
                     className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                    aria-label={t("pos.cart.remove", { name: line.name })}
                     onClick={() => onRemove(line.key)}
                   >
                     <Trash2 className="h-3.5 w-3.5" />

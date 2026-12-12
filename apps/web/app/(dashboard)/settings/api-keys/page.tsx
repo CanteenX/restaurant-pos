@@ -6,11 +6,11 @@ import { CreateIntegrationKeyDialog } from "@/components/settings/create-integra
 import { CreateStaffKeyDialog } from "@/components/settings/create-staff-key-dialog";
 import { NewApiKeyDialog } from "@/components/settings/new-api-key-dialog";
 import { SettingsTabs } from "@/components/settings/settings-tabs";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Badge } from "@nventra/ui/components/badge";
+import { Button } from "@nventra/ui/components/button";
+import { Card } from "@nventra/ui/components/card";
+import { Skeleton } from "@nventra/ui/components/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@nventra/ui/components/table";
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
 import {
   useIntegrationApiKeys,

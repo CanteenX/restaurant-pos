@@ -1,7 +1,7 @@
 "use client";
 
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@nventra/ui/components/input";
+import { Textarea } from "@nventra/ui/components/textarea";
 import { useI18n, type TranslationKey } from "@/lib/i18n/context";
 import type { DraftError, DraftField } from "@/lib/email-template-form";
 

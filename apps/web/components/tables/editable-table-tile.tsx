@@ -3,7 +3,7 @@
 import { Pencil, Trash2, Users } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "@/lib/toast";
-import { Button } from "@/components/ui/button";
+import { Button } from "@nventra/ui/components/button";
 import {
   useDeleteTable,
   useUpdateTableLayout,

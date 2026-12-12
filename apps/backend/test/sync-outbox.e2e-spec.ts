@@ -1,3 +1,4 @@
+import { listenOnLoopback } from './loopback-server';
 // Multi-branch sync 2/4 (#81): change capture and the durable outbox against
 // a real, migrated Postgres. Self-contained (registers its own restaurant).
 //   DATABASE_URL=... JWT_SECRET=x pnpm test:e2e -- sync-outbox
@@ -95,6 +96,7 @@ describe('Sync outbox (e2e)', () => {
     app = mod.createNestApplication();
     app.setGlobalPrefix('api', { exclude: [] });
     await app.init();
+    await listenOnLoopback(app);
     prisma = app.get(PrismaService);
     sync = app.get(SyncService);
 

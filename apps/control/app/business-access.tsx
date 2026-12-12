@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, call, useRequestScope } from './api';
 import { useOperationList } from './business-billing';
+import { SectionCard } from '@/components/section-card';
+import { FormField } from '@/components/form-field';
+import { EmptyState } from '@/components/empty-state';
+import { StatusBadge } from '@/components/status-badge';
+import { ControlButton as Button } from '@nventra/ui/components/button';
+import { ControlInput as Input } from '@nventra/ui/components/input';
+import { accountTone, hostedTone, ticketPriorityTone, ticketStatusTone } from './business-tones';
+import { FormActions, ListSkeleton, LoadError, Notice, inlinePanel, legendClass, plainList, rowCard, sectionSpacing } from './business-ui';
 
 type Failure = (error: unknown) => void;
 type Hosted = { status: 'active' | 'suspended'; version: string; reason?: string };
@@ -17,6 +25,7 @@ export function HostedAccess({ id, name, manage, onError }: AccessProps & { name
   const [confirmation, setConfirmation] = useState('');
   const [busy, setBusy] = useState(false);
   const [stale, setStale] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const attempt = useRef<{ body: string; key: string } | undefined>(undefined);
   const pending = useRef(false);
   const requests = useRequestScope();
@@ -24,10 +33,13 @@ export function HostedAccess({ id, name, manage, onError }: AccessProps & { name
   useEffect(() => {
     const controller = new AbortController();
     void call<Hosted>(path, undefined, controller.signal).then((value) => {
-      if (!controller.signal.aborted) setAccess(value);
+      if (controller.signal.aborted) return;
+      setAccess(value);
+      setLoadFailed(false);
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
       setAccess(undefined);
+      setLoadFailed(true);
       onError(error);
     });
     return () => controller.abort();
@@ -85,29 +97,33 @@ export function HostedAccess({ id, name, manage, onError }: AccessProps & { name
   }
 
   const active = access?.status === 'active';
-  return <section aria-label="Hosted access">
-    <h3>Hosted access</h3>
-    {stale && <p role="alert">Access changed in another session. Review the current status before trying again.</p>}
+  return <SectionCard aria-label="Hosted access" title="Hosted access" headingLevel={3} aria-busy={!access && !loadFailed}
+    className={sectionSpacing}
+    actions={access && <StatusBadge tone={hostedTone(access.status)}>{active ? 'Active' : 'Suspended'}</StatusBadge>}>
+    {stale && <Notice role="alert" tone="warning" className="mb-3">Access changed in another session. Review the current status before trying again.</Notice>}
+    {!access && !loadFailed && <ListSkeleton rows={1} />}
+    {loadFailed && !access && <LoadError what="hosted access" />}
     {access && <>
-      <p>{active ? 'Active' : 'Suspended'}</p>
-      {access.reason && <p>{access.reason}</p>}
-      {manage && !editing && <button type="button" onClick={() => { setStale(false); setEditing(true); }}>
+      {access.reason && <p className="m-0 mb-3 text-sm text-muted-foreground">{access.reason}</p>}
+      {manage && !editing && <Button variant={active ? 'outline' : 'default'} onClick={() => { setStale(false); setEditing(true); }}>
         {active ? 'Suspend hosted access' : 'Restore hosted access'}
-      </button>}
-      {manage && editing && <form onSubmit={change}><fieldset disabled={busy}>
-        <legend>{active ? 'Suspend' : 'Restore'} hosted services for {name}</legend>
-        <p>Restaurant billing on the installed POS continues independently.</p>
-        <label>Reason<input maxLength={240} required value={reason} onChange={(event) => setReason(event.target.value)} /></label>
-        <label>Confirm business name<input required value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></label>
-        <div className="actions">
-          <button className="primary" disabled={!reason.trim() || confirmation.trim() !== name}>
+      </Button>}
+      {manage && editing && <form onSubmit={change} className={inlinePanel + ' m-0'}><fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0">
+        <legend className={legendClass}>{active ? 'Suspend' : 'Restore'} hosted services for {name}</legend>
+        <p className="m-0 text-sm text-muted-foreground">Restaurant billing on the installed POS continues independently.</p>
+        <FormField label="Reason"><Input maxLength={240} required value={reason} onChange={(event) => setReason(event.target.value)} /></FormField>
+        <FormField label="Confirm business name" hint="Type the business name exactly to confirm.">
+          <Input required value={confirmation} onChange={(event) => setConfirmation(event.target.value)} />
+        </FormField>
+        <FormActions>
+          <Button type="submit" variant={active ? 'destructive-solid' : 'default'} disabled={!reason.trim() || confirmation.trim() !== name}>
             {active ? 'Confirm suspension' : 'Confirm restoration'}
-          </button>
-          <button type="button" onClick={close}>Cancel</button>
-        </div>
+          </Button>
+          <Button type="button" variant="outline" onClick={close}>Cancel</Button>
+        </FormActions>
       </fieldset></form>}
     </>}
-  </section>;
+  </SectionCard>;
 }
 
 export function PortalContacts({ id, canCreate, manage, onError }: AccessProps & { canCreate: boolean }) {
@@ -119,7 +135,7 @@ export function PortalContacts({ id, canCreate, manage, onError }: AccessProps &
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const requests = useRequestScope();
-  const { page, more, loading } = useOperationList<Account>(path, refresh, onError);
+  const { page, more, loading, failed } = useOperationList<Account>(path, refresh, onError);
 
   async function run(body: { email: string } | { account: Account; kind: 'reissue' | 'revoke' }) {
     if (!('email' in body ? canCreate : manage)) return;
@@ -156,50 +172,67 @@ export function PortalContacts({ id, canCreate, manage, onError }: AccessProps &
     void run({ email: String(form.get('email')).trim() });
   }
 
-  return <section aria-label="Customer contacts">
-    <h3>Customer contacts</h3>
-    {page?.items.length === 0 && <p>No portal accounts yet.</p>}
-    {!!page?.items.length && <ul>{page.items.map((account) => <li key={account.id}>
-      <span>{account.email}</span> · {account.status}
-      {manage && <div className="actions">
-        <button type="button" disabled={busy} onClick={() => { setAdding(false); setAction({ account, kind: 'reissue' }); }}>Reissue activation</button>
-        {account.status !== 'revoked' && <button type="button" disabled={busy}
-          onClick={() => { setAdding(false); setAction({ account, kind: 'revoke' }); }}>Revoke access</button>}
+  const showAdd = canCreate && !adding && !(manage && action);
+  return <SectionCard aria-label="Customer contacts" title="Customer contacts" headingLevel={3} aria-busy={!page && !failed}
+    className={sectionSpacing} actions={showAdd && <Button size="sm" onClick={() => setAdding(true)}>Add contact</Button>}>
+    {!page && !failed && <ListSkeleton rows={2} />}
+    {failed && <LoadError what="customer contacts" />}
+    {page?.items.length === 0 && <EmptyState title="No portal accounts yet."
+      description={canCreate ? 'Add a contact so this business can sign in to the customer portal.' : 'Contacts with customer portal access appear here.'} />}
+    {!!page?.items.length && <ul className={plainList}>{page.items.map((account) => <li key={account.id} className={rowCard}>
+      <span className="flex min-w-0 flex-wrap items-center gap-2">
+        <span className="min-w-0 break-all text-sm font-medium">{account.email}</span>
+        <StatusBadge tone={accountTone(account.status)} className="capitalize">{account.status}</StatusBadge>
+      </span>
+      {manage && <div className="flex flex-wrap gap-2">
+        <Button variant="outline" size="sm" disabled={busy} onClick={() => { setAdding(false); setAction({ account, kind: 'reissue' }); }}>Reissue activation</Button>
+        {account.status !== 'revoked' && <Button variant="destructive" size="sm" disabled={busy}
+          onClick={() => { setAdding(false); setAction({ account, kind: 'revoke' }); }}>Revoke access</Button>}
       </div>}
     </li>)}</ul>}
-    {page?.nextCursor && <button type="button" disabled={loading} onClick={more}>More contacts</button>}
-    {canCreate && !adding && !(manage && action) && <button type="button" onClick={() => setAdding(true)}>Add contact</button>}
-    {canCreate && adding && <form onSubmit={create}><fieldset disabled={busy}>
-      <label>Contact email<input name="email" type="email" maxLength={254} required /></label>
-      <div className="actions"><button className="primary">Create portal account</button>
-        <button type="button" onClick={() => setAdding(false)}>Cancel</button></div>
+    {page?.nextCursor && <Button variant="outline" size="sm" className="mt-3" disabled={loading} onClick={more}>More contacts</Button>}
+    {canCreate && adding && <form onSubmit={create} className={inlinePanel + ' m-0 mt-4'}><fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0">
+      <legend className={legendClass}>New contact</legend>
+      <FormField label="Contact email" hint="An activation code appears after the account is created; pass it to the contact.">
+        <Input name="email" type="email" maxLength={254} required />
+      </FormField>
+      <FormActions>
+        <Button type="submit">Create portal account</Button>
+        <Button type="button" variant="outline" onClick={() => setAdding(false)}>Cancel</Button>
+      </FormActions>
     </fieldset></form>}
-    {manage && action && <aside>
-      <p>{action.kind === 'reissue' ? 'Reissuing activation signs this contact out.' : 'This contact will lose portal access.'} {action.account.email}</p>
-      <div className="actions">
-        <button className="primary" type="button" disabled={busy} onClick={() => void run(action)}>Confirm {action.kind}</button>
-        <button type="button" disabled={busy} onClick={() => setAction(undefined)}>Cancel</button>
-      </div>
+    {manage && action && <aside className="mt-4 grid gap-3 rounded-lg border border-warning/30 bg-warning/10 p-4">
+      <p className="m-0 text-sm">{action.kind === 'reissue' ? 'Reissuing activation signs this contact out.' : 'This contact will lose portal access.'} <span className="font-medium break-all">{action.account.email}</span></p>
+      <FormActions>
+        <Button variant={action.kind === 'revoke' ? 'destructive-solid' : 'default'} disabled={busy} onClick={() => void run(action)}>Confirm {action.kind}</Button>
+        <Button variant="outline" disabled={busy} onClick={() => setAction(undefined)}>Cancel</Button>
+      </FormActions>
     </aside>}
-    {page && activation && (activation.source === 'create' ? canCreate : manage) && <aside aria-label="New activation">
-      <p><strong>Activation code</strong> for {activation.receipt.account.email}</p>
-      <p><code>{activation.receipt.activationCode}</code></p>
-      <p>Expires at {new Date(activation.receipt.expiresAt).toLocaleTimeString()}</p>
-      <button type="button" onClick={() => setActivation(undefined)}>Close activation code</button>
+    {page && activation && (activation.source === 'create' ? canCreate : manage) && <aside aria-label="New activation" className="mt-4 grid gap-2 rounded-lg border border-success/25 bg-success/10 p-4">
+      <p className="m-0 text-sm"><strong>Activation code</strong> for {activation.receipt.account.email}</p>
+      <p className="m-0"><code className="inline-block rounded-md border border-border bg-background px-3 py-2 font-mono text-base font-semibold tracking-wider select-all">{activation.receipt.activationCode}</code></p>
+      <p className="m-0 text-xs text-muted-foreground">Expires at {new Date(activation.receipt.expiresAt).toLocaleTimeString()}</p>
+      <div><Button variant="outline" size="sm" onClick={() => setActivation(undefined)}>Close activation code</Button></div>
     </aside>}
-  </section>;
+  </SectionCard>;
 }
 
 type Ticket = { id: string; subject: string; status: string; priority: string };
 
 export function BusinessTicketHistory({ id, onError }: { id: string; onError: Failure }) {
-  const { page, more, loading } = useOperationList<Ticket>('tickets?businessId=' + encodeURIComponent(id), 0, onError);
-  return <section aria-label="Business support tickets">
-    <h3>Business support tickets</h3>
-    {page?.items.length === 0 && <p>No tickets linked to this business.</p>}
-    {!!page?.items.length && <ul>{page.items.map((ticket) => <li key={ticket.id}>
-      <strong>{ticket.subject}</strong> · {ticket.status} · {ticket.priority}
+  const { page, more, loading, failed } = useOperationList<Ticket>('tickets?businessId=' + encodeURIComponent(id), 0, onError);
+  return <SectionCard aria-label="Business support tickets" title="Business support tickets" headingLevel={3}
+    aria-busy={!page && !failed} className={sectionSpacing}>
+    {!page && !failed && <ListSkeleton rows={2} />}
+    {failed && <LoadError what="support tickets" />}
+    {page?.items.length === 0 && <EmptyState title="No tickets linked to this business." description="Support tickets raised for this business will show up here." />}
+    {!!page?.items.length && <ul className={plainList}>{page.items.map((ticket) => <li key={ticket.id} className={rowCard}>
+      <strong className="min-w-0 break-words text-sm font-medium">{ticket.subject}</strong>
+      <span className="flex items-center gap-2">
+        <StatusBadge tone={ticketStatusTone(ticket.status)} className="capitalize">{ticket.status}</StatusBadge>
+        <StatusBadge tone={ticketPriorityTone(ticket.priority)} className="capitalize">{ticket.priority}</StatusBadge>
+      </span>
     </li>)}</ul>}
-    {page?.nextCursor && <button type="button" disabled={loading} onClick={more}>More business tickets</button>}
-  </section>;
+    {page?.nextCursor && <Button variant="outline" size="sm" className="mt-3" disabled={loading} onClick={more}>More business tickets</Button>}
+  </SectionCard>;
 }
