@@ -91,7 +91,7 @@ export function PrinterDiagnosticsCard() {
         <div className="flex flex-col gap-3 rounded-lg border border-border p-3">
           <div className="flex flex-col gap-1.5">
             <Label>{t("settings.printerDiag.connection")}</Label>
-            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("settings.printerDiag.connectionAria")}>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2" role="radiogroup" aria-label={t("settings.printerDiag.connectionAria")}>
               {(["USB", "NETWORK"] as const).map((c) => (
                 <Button
                   key={c}
@@ -100,6 +100,7 @@ export function PrinterDiagnosticsCard() {
                   aria-checked={branch.printerConnection === c}
                   variant={branch.printerConnection === c ? "default" : "outline"}
                   size="sm"
+                  className="h-auto min-h-7 whitespace-normal py-1.5"
                   disabled={updateBranch.isPending}
                   onClick={() => save({ printerConnection: c })}
                 >
@@ -163,7 +164,7 @@ export function PrinterDiagnosticsCard() {
           )}
           <div className="flex flex-col gap-1.5">
             <Label>{t("settings.printerDiag.paperWidth")}</Label>
-            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("settings.printerDiag.paperWidth")}>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2" role="radiogroup" aria-label={t("settings.printerDiag.paperWidth")}>
               {([58, 80] as const).map((mm) => (
                 <Button
                   key={mm}
@@ -172,6 +173,7 @@ export function PrinterDiagnosticsCard() {
                   aria-checked={branch.printerPaperWidthMm === mm}
                   variant={branch.printerPaperWidthMm === mm ? "default" : "outline"}
                   size="sm"
+                  className="h-auto min-h-7 whitespace-normal py-1.5"
                   disabled={updateBranch.isPending}
                   onClick={() => save({ printerPaperWidthMm: mm, printerColumns: null })}
                 >

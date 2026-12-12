@@ -38,6 +38,7 @@ async function seed() {
   const controlsId = randomUUID();
   const teamAdminId = randomUUID();
   const accessibilityAdminId = randomUUID();
+  const layoutAdminId = randomUUID();
   const adminRole = await db.staffRole.findUniqueOrThrow({ where: { key: 'admin' } });
   await db.staff.createMany({ data: [
     { id: teamAdminId, email: 'team-admin@example.test', passwordHash: controlsPasswordHash, name: 'Team owner',
@@ -46,6 +47,10 @@ async function seed() {
     { id: accessibilityAdminId, email: 'accessibility-admin@example.test', passwordHash: controlsPasswordHash,
       roleId: adminRole.id, grants: adminRole.grants,
       encryptedSeed: sealSecret(controlsTotpSeed, process.env.CONTROL_AUTH_KEY + accessibilityAdminId) },
+    { id: layoutAdminId, email: 'layout-admin-with-an-intentionally-long-email@example.test',
+      name: 'Ananya Venkataraman Subramanian Narayanaswamy', passwordHash: controlsPasswordHash,
+      roleId: adminRole.id, grants: adminRole.grants,
+      encryptedSeed: sealSecret(controlsTotpSeed, process.env.CONTROL_AUTH_KEY + layoutAdminId) },
     { id: controlsId, email: 'client-controls@example.test', passwordHash: controlsPasswordHash,
       grants: ['cc.business.read', 'cc.hosted.read', 'cc.hosted.manage', 'cc.portal.read', 'cc.portal.create', 'cc.portal.manage', 'cc.ticket.read'],
       encryptedSeed: sealSecret(controlsTotpSeed, process.env.CONTROL_AUTH_KEY + controlsId) },

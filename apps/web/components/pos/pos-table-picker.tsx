@@ -7,6 +7,7 @@ import { ElapsedTimer } from "@/components/tables/elapsed-timer";
 import { TableShapeIcon } from "@/components/tables/table-shape-icon";
 import { ResponsiveTabs } from "@/components/ui/nav-picker";
 import { QueryError } from "@/components/ui/query-error";
+import { WordClampedText } from "@/components/ui/word-clamped-text";
 import { Skeleton } from "@nventra/ui/components/skeleton";
 import type { Floor, RestaurantTable } from "@/hooks/use-tables";
 import { useI18n, type TranslationKey } from "@/lib/i18n/context";
@@ -58,9 +59,9 @@ export function PosTablePicker({
   }
   if (isLoading && floors.length === 0) {
     return (
-      <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-5" aria-busy="true">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,9.5rem),1fr))] gap-3 lg:gap-4" aria-busy="true">
         {Array.from({ length: 10 }).map((_, i) => (
-          <Skeleton key={i} className="h-28 rounded-2xl" />
+          <Skeleton key={i} className="h-28 rounded-xl lg:h-36" />
         ))}
       </div>
     );
@@ -88,7 +89,7 @@ export function PosTablePicker({
         />
       )}
 
-      <div className="grid flex-1 auto-rows-min grid-cols-3 items-start gap-3 overflow-y-auto pb-2 sm:grid-cols-4 lg:grid-cols-5 lg:gap-4 xl:grid-cols-6 2xl:grid-cols-7">
+      <div className="grid flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(min(100%,9.5rem),1fr))] gap-3 overflow-y-auto pb-2 lg:gap-4">
         {activeFloor?.tables.map((table) => {
           const clickable = table.status !== "CLEANING" && table.status !== "OUT_OF_SERVICE";
           return (
@@ -99,14 +100,16 @@ export function PosTablePicker({
               title={t(STATUS_LABEL[table.status])}
               onClick={() => onSelect(table)}
               className={cn(
-                "flex h-28 flex-col items-center justify-center gap-1 rounded-2xl border-2 p-3 text-xs font-medium shadow-sm transition-transform lg:h-36 lg:gap-1.5",
+                "flex min-h-28 min-w-0 flex-col items-center justify-center gap-1 rounded-xl border-2 p-3 text-xs font-medium shadow-sm transition-transform lg:min-h-36 lg:gap-1.5",
                 clickable && "cursor-pointer hover:scale-[1.03] hover:shadow-md",
                 !clickable && "cursor-not-allowed",
                 STATUS_STYLES[table.status],
               )}
             >
               <TableShapeIcon shape={table.shape} capacity={table.capacity} className="h-6 w-6 lg:h-8 lg:w-8" />
-              <span className="text-sm font-semibold lg:text-lg">{table.name ?? `T${table.number}`}</span>
+              <WordClampedText className="max-w-full text-sm font-semibold lg:text-lg">
+                {table.name ?? `T${table.number}`}
+              </WordClampedText>
               <span className="flex items-center gap-1 text-[11px] opacity-80">
                 <Users className="h-3 w-3" />
                 {table.capacity}

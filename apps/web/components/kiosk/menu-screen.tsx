@@ -7,6 +7,7 @@ import { useI18n } from "@/lib/i18n/context";
 import type { KioskMenu, KioskMenuItem } from "@/lib/kiosk-api";
 import { basketCount, basketTotal, toInclusiveUnitPrice, type BasketLine } from "@/lib/kiosk-basket";
 import { cn } from "@/lib/utils";
+import { WordClampedText } from "@/components/ui/word-clamped-text";
 import { BasketLines } from "./basket-lines";
 import { Banner, KButton, TOUCH } from "./kiosk-ui";
 import { ModifierSheet, type ModifierChoice } from "./modifier-sheet";
@@ -148,21 +149,21 @@ export function MenuScreen({
                 {t("kiosk.menu.searchNone", { query })}
               </p>
             ) : (
-              <ul className="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-3">
+              <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-3">
                 {visible.map((item) => {
                   const qty = qtyOf(item.id);
                   return (
-                    <li key={item.id} className="flex flex-col overflow-hidden rounded-2xl border-2 border-border bg-card">
+                    <li key={item.id} className="flex flex-col min-w-0 overflow-hidden rounded-xl border-2 border-border bg-card">
                       {item.imageUrl && (
                         <UploadImage src={item.imageUrl} width={320} height={128} sizes="(max-width: 768px) 50vw, 320px" className="h-32 w-full object-cover" />
                       )}
                       <div className="flex flex-1 flex-col gap-1 p-4">
-                        <h3 className="text-[1.3rem] font-bold leading-tight">{item.name}</h3>
+                        <h3 className="text-[1.3rem] font-bold leading-tight"><WordClampedText>{item.name}</WordClampedText></h3>
                         {item.description && (
                           <p className="line-clamp-2 text-[0.95rem] leading-snug text-muted-foreground">{item.description}</p>
                         )}
-                        <div className="mt-auto flex items-center justify-between gap-3 pt-3">
-                          <span className="text-[1.35rem] font-bold tabular-nums">{fmt(unit(item))}</span>
+                        <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-3">
+                          <span className="whitespace-nowrap text-[1.35rem] font-bold tabular-nums">{fmt(unit(item))}</span>
                           <KButton onClick={() => add(item)} aria-label={`${t("kiosk.menu.add")} ${item.name}`}>
                             <Plus className="h-5 w-5" aria-hidden />
                             {t("kiosk.menu.add")}

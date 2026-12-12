@@ -33,8 +33,8 @@ export function KioskHeader({
   changeLabel: string;
 }) {
   return (
-    <header className="flex shrink-0 items-center gap-4 border-b border-border bg-card px-4 py-2">
-      <p className="min-w-0 flex-1 truncate text-[1.4rem] font-bold">{name}</p>
+    <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-card px-4 py-2">
+      <p className="min-w-0 flex-[1_1_8rem] truncate text-[1.4rem] font-bold">{name}</p>
       {serviceLabel && (
         <div className="flex items-center gap-2">
           <span className="rounded-full bg-secondary px-4 py-2 text-[1.05rem] font-semibold">{serviceLabel}</span>
@@ -49,7 +49,7 @@ export function KioskHeader({
           )}
         </div>
       )}
-      <div role="group" aria-label={languageLabel} className="flex items-center gap-1">
+      <div role="group" aria-label={languageLabel} className="flex shrink-0 items-center gap-1">
         <Globe className="mr-1 h-5 w-5 text-muted-foreground" aria-hidden />
         {locales.map((l) => (
           <button
@@ -72,7 +72,7 @@ export function KioskHeader({
         type="button"
         onClick={onCancel}
         className={cn(
-          "inline-flex touch-manipulation items-center gap-2 rounded-xl border-2 border-border px-4 text-[1.05rem] font-semibold hover:bg-secondary focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring/40",
+          "inline-flex shrink-0 touch-manipulation items-center gap-2 rounded-xl border-2 border-border px-4 text-[1.05rem] font-semibold hover:bg-secondary focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring/40",
           TOUCH,
         )}
       >

@@ -2,6 +2,19 @@
 
 Release notes for changes that affect existing installs. Newest first.
 
+## Upgrade to v1.2.1
+
+v1.2.1 is a web-only layout fix on top of v1.2.0, with no database
+migrations and no backend changes. Back up first as usual.
+
+- From v1.2.0: set `APP_VERSION=1.2.1`, then run
+  `docker compose pull backend web` and `docker compose up -d --no-build`.
+- From v1.1.2: follow the v1.1.2 to v1.2.0 procedure below, using
+  `APP_VERSION=1.2.1`. Everything there (single backend, the writer lock,
+  rollback) applies unchanged.
+- CasaOS: the app manifest now pins 1.2.1 images. The v1.2.0 manifest still
+  pinned 1.1.2, so CasaOS installs move straight from 1.1.2 to 1.2.1.
+
 ## Compose upgrade from v1.1.2 to v1.2.0
 
 Verify the pre-upgrade database and upload backup and retain the exact
