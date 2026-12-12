@@ -43,7 +43,7 @@ export function PrinterDiagnosticsCard() {
             {t("settings.printerDiag.intro")}
           </p>
         </div>
-        <Button variant="ghost" size="icon" onClick={() => refetch()} disabled={isFetching}>
+        <Button variant="ghost" size="icon" aria-label={t("settings.printerDiag.refresh")} onClick={() => refetch()} disabled={isFetching}>
           <RefreshCw className={isFetching ? "h-4 w-4 animate-spin" : "h-4 w-4"} />
         </Button>
       </div>

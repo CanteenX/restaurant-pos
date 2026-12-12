@@ -81,9 +81,9 @@ export function TicketCard({ ticket, branchId }: { ticket: KotTicket; branchId: 
   return (
     <Card
       className={cn(
-        "flex shrink-0 flex-col gap-3 p-4",
+        "relative flex shrink-0 flex-col gap-3 p-4",
         (isLate || ticket.isPriority) && "border-warning/50 ring-1 ring-warning/30",
-        isFresh && "border-primary ring-2 ring-primary/40 motion-safe:animate-pulse",
+        isFresh && "border-primary after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-2 after:ring-primary/40 motion-safe:after:animate-pulse",
       )}
     >
       <StatusNote note={note} onClear={clearNote} />
@@ -116,7 +116,7 @@ export function TicketCard({ ticket, branchId }: { ticket: KotTicket; branchId: 
       <button
         type="button"
         onClick={() => setDetailsOpen(true)}
-        className="flex items-center justify-between rounded-md text-left transition hover:opacity-80"
+        className="flex items-center justify-between rounded-md text-left transition-colors hover:bg-secondary/25"
         title={t("kds.ticket.viewCustomer")}
       >
         <div>
@@ -136,7 +136,9 @@ export function TicketCard({ ticket, branchId }: { ticket: KotTicket; branchId: 
         <div
           className={cn(
             "flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium tabular-nums",
-            isLate ? "bg-warning/15 text-warning" : "bg-secondary text-muted-foreground",
+            isLate
+              ? "bg-warning/15 text-amber-800 dark:text-warning"
+              : "bg-secondary text-foreground/70 dark:text-muted-foreground",
           )}
         >
           <Timer className="h-3 w-3" />
@@ -196,7 +198,7 @@ export function TicketCard({ ticket, branchId }: { ticket: KotTicket; branchId: 
         {canReject && (
           <Button
             variant="destructive"
-            className="h-12 min-w-0 flex-1 px-4"
+            className="h-12 min-w-0 flex-1 px-4 text-red-700 dark:text-red-300"
             onClick={() => setRejectOpen(true)}
             aria-label={t("kds.reject.ariaLabel", { number: ticket.order.orderNumber })}
           >

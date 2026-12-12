@@ -112,7 +112,7 @@ export function UserMenu({ user }: { user?: SessionUser }) {
               Change server
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem onClick={() => setDeleting(true)} className="text-destructive">
+          <DropdownMenuItem onClick={() => setDeleting(true)} className="text-red-700 dark:text-red-300">
             <Trash2 className="h-4 w-4" />
             Delete my account
           </DropdownMenuItem>
