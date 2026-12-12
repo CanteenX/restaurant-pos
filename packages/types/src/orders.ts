@@ -155,6 +155,7 @@ const billAdjustmentFields = {
 
 export const billPreviewSchema = z.object({
   ...billAdjustmentFields,
+  customerId: z.string().min(1).max(64).optional(),
 });
 export type BillPreviewDto = z.infer<typeof billPreviewSchema>;
 

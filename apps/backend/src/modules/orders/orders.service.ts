@@ -1520,7 +1520,15 @@ export class OrdersService {
         balanceDue: 0,
       };
     }
-    const customerId = order.customerId;
+    let customerId = order.customerId;
+    if (!customerId && adj.customerId && order.payments.length === 0) {
+      const customer = await db.customer.findFirst({
+        where: { id: adj.customerId, branchId },
+        select: { id: true },
+      });
+      if (!customer) throw new BadRequestException('Customer not found');
+      customerId = customer.id;
+    }
     const { bill, locked, paid, auto, pointsToRedeem } = await this.resolveBill(
       branchId,
       order,
