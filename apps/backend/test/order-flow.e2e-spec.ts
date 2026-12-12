@@ -727,6 +727,102 @@ run('Order flow: accept, kitchen, bill, payment, roles (e2e)', () => {
       order = await newDineIn(tables.H);
     });
 
+    it('previews and settles loyalty for a customer selected at checkout', async () => {
+      const customer = await prisma.customer.create({
+        data: {
+          branchId: BRANCH,
+          name: 'Checkout preview fixture',
+          loyaltyPoints: 50,
+        },
+      });
+      const walkIn = await orders.createOrder(BRANCH, ownerId, {
+        type: 'TAKEAWAY',
+        items: [{ menuItemId, quantity: 2, modifierIds: [] }],
+      });
+      const adjustments = { customerId: customer.id, loyaltyPointsToRedeem: 3 };
+      const { body: preview } = await cashier
+        .post(`/orders/${walkIn.id}/bill-preview${q}`, adjustments)
+        .expect(201);
+      expect(preview).toMatchObject({
+        loyaltyPointsRedeemed: 3,
+        loyaltyDiscountAmount: 3,
+        totalDue: 197,
+      });
+      expect(
+        (await prisma.order.findUniqueOrThrow({ where: { id: walkIn.id } }))
+          .customerId,
+      ).toBeNull();
+      expect(
+        (
+          await prisma.customer.findUniqueOrThrow({
+            where: { id: customer.id },
+          })
+        ).loyaltyPoints,
+      ).toBe(50);
+      const { body: paid } = await cashier
+        .post(`/orders/${walkIn.id}/checkout${q}`, {
+          ...adjustments,
+          payments: [{ method: 'CARD', amount: preview.totalDue }],
+        })
+        .expect(201);
+      expect(paid).toMatchObject({
+        customerId: customer.id,
+        loyaltyPointsRedeemed: 3,
+        settlement: { amountDue: 197, balanceDue: 0, fullyPaid: true },
+      });
+      const redemption = await prisma.pointsLedger.findFirstOrThrow({
+        where: {
+          orderId: walkIn.id,
+          customerId: customer.id,
+          reason: 'REDEEM',
+        },
+      });
+      expect(redemption.delta).toBe(-3);
+    });
+
+    it('rejects a foreign customer on a walk-in and preserves an attached customer', async () => {
+      const { restaurantId } = await prisma.branch.findUniqueOrThrow({
+        where: { id: BRANCH },
+      });
+      const otherBranch = await prisma.branch.create({
+        data: { name: 'Checkout preview foreign branch', restaurantId },
+      });
+      try {
+        const foreign = await prisma.customer.create({
+          data: { branchId: otherBranch.id, loyaltyPoints: 50 },
+        });
+        const customer = await prisma.customer.create({
+          data: { branchId: BRANCH, loyaltyPoints: 50 },
+        });
+        const walkIn = await orders.createOrder(BRANCH, ownerId, {
+          type: 'TAKEAWAY',
+          items: [{ menuItemId, quantity: 2, modifierIds: [] }],
+        });
+        await cashier
+          .post(`/orders/${walkIn.id}/bill-preview${q}`, {
+            customerId: foreign.id,
+          })
+          .expect(400);
+        await prisma.order.update({
+          where: { id: walkIn.id },
+          data: { customerId: customer.id },
+        });
+        const { body } = await cashier
+          .post(`/orders/${walkIn.id}/bill-preview${q}`, {
+            customerId: foreign.id,
+            loyaltyPointsToRedeem: 3,
+          })
+          .expect(201);
+        expect(body).toMatchObject({ loyaltyPointsRedeemed: 3, totalDue: 197 });
+        expect(
+          (await prisma.order.findUniqueOrThrow({ where: { id: walkIn.id } }))
+            .customerId,
+        ).toBe(customer.id);
+      } finally {
+        await prisma.branch.delete({ where: { id: otherBranch.id } });
+      }
+    });
+
     it('prices the bill on the server with the discount as both percent and amount', async () => {
       const res = await cashier
         .post(`/orders/${order.id}/bill-preview${q}`, { discountPercent: 10 })

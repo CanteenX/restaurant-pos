@@ -182,12 +182,12 @@ export function CheckoutPanel({
   const billQuery = useBillPreview(
     branchId,
     order.id,
-    hasPayments ? {} : settled,
+    hasPayments ? {} : { ...settled, customerId: customer?.id },
     order.status === "OPEN",
   );
   const bill: BillPreview | undefined = billQuery.data;
   const locked = (bill?.locked ?? false) || hasPayments;
-  const repricing = adjustments !== settled;
+  const repricing = adjustments !== settled || billQuery.isPlaceholderData;
 
   // A coupon is checked when applied, so the bill above only ever sees a valid
   // code (or none) and never drops the happy-hour discount on an error.
