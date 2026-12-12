@@ -236,7 +236,7 @@ function TicketConversation({ id, onError }: { id: string; onError: Failure }) {
     <ol className="m-0 grid list-none gap-3 p-0">{ticket.messages.items.map((message) => <li key={message.id}
       className="rounded-lg bg-muted px-4 py-3 text-sm">
       <strong>{message.direction === 'outbound' ? 'Nventra support' : 'Customer'}</strong>
-      <p className="mt-1 mb-0 whitespace-pre-wrap">{message.text}</p>
+      <p className="mt-1 mb-0 whitespace-break-spaces">{message.text}</p>
     </li>)}</ol>
     {ticket.messages.nextCursor && <Button type="button" variant="outline" disabled={loading} {...{ [RETRY_CONTROL]: failed === 'more' ? '' : undefined }} onClick={more}>{failed === 'more' ? 'Retry more messages' : 'More messages'}</Button>}
   </SectionCard>;
@@ -304,7 +304,7 @@ export function PortalTickets({ onError }: { onError: Failure }) {
       <Button type="button" variant={selected === ticket.id ? 'secondary' : 'ghost'}
         className="h-auto min-h-9 max-w-full justify-start text-left whitespace-normal wrap-anywhere"
         aria-pressed={selected === ticket.id} onClick={() => setSelected(ticket.id)}>{ticket.subject}</Button>
-      <StatusBadge>{ticket.status}</StatusBadge>
+      <StatusBadge className="text-foreground">{ticket.status}</StatusBadge>
     </li>)}</ul>}
     {data?.nextCursor && <Button type="button" variant="outline" disabled={loading} {...{ [RETRY_CONTROL]: failed === 'more' ? '' : undefined }} onClick={more}>{failed === 'more' ? 'Retry more tickets' : 'More tickets'}</Button>}
     {selected && data?.items.some((row) => row.id === selected) && <TicketConversation key={selected} id={selected} onError={onError} />}

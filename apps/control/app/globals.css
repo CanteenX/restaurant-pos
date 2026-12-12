@@ -122,3 +122,29 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Give touch screens the same target floor as the POS while preserving
+   the denser control sizes for pointer-driven workstations. */
+@media (pointer: coarse) {
+  button,
+  a[href],
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  input,
+  select,
+  textarea {
+    min-height: 44px;
+  }
+
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"] {
+    min-width: 44px;
+  }
+
+  [data-slot="password-input"] input {
+    padding-inline-end: 3rem;
+  }
+}

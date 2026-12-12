@@ -194,11 +194,11 @@ export function TicketCard({ ticket, branchId }: { ticket: KotTicket; branchId: 
             {updateStatus.isPending ? t("kds.ticket.updating") : t(STATUS_LABEL[ticket.status])}
           </Button>
         )}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
         {canReject && (
           <Button
             variant="destructive"
-            className="h-12 min-w-0 flex-1 px-4 text-red-700 dark:text-red-300"
+            className="h-auto min-h-12 flex-[1_1_7rem] whitespace-normal px-4 py-2 text-red-700 dark:text-red-300"
             onClick={() => setRejectOpen(true)}
             aria-label={t("kds.reject.ariaLabel", { number: ticket.order.orderNumber })}
           >

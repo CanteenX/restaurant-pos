@@ -232,7 +232,7 @@ export default function MenuPage() {
                     <div className="min-w-0 flex-1">
                       <p className="flex items-center gap-1.5 text-sm font-medium text-foreground">
                         {item.isVeg && <Leaf className="h-3.5 w-3.5 shrink-0 text-success" />}
-                        <span className="min-w-0 break-words">{item.name}</span>
+                        <span className="min-w-0">{item.name}</span>
                       </p>
                       <p className="mt-0.5 text-xs text-muted-foreground">
                         {item.category.name}
@@ -293,7 +293,7 @@ export default function MenuPage() {
                           <div className="h-9 w-9 shrink-0 rounded-md bg-secondary" />
                         )}
                         {item.isVeg && <Leaf className="h-3.5 w-3.5 shrink-0 text-success" />}
-                        <span className="min-w-0 max-w-[28ch] [overflow-wrap:anywhere]" title={item.name}>
+                        <span className="min-w-0 max-w-[28ch] whitespace-normal" title={item.name}>
                           {item.name}
                         </span>
                       </div>
