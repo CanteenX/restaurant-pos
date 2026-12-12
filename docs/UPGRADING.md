@@ -10,8 +10,15 @@ and database and upload volumes throughout. Use the Compose procedure in
 this section for this release transition.
 
 Drain POS traffic, stop the old backend and web services, and apply the
-new Compose definition. Once the versioned images are published, select
-`APP_VERSION=1.2.0` and follow [Starting with published POS images](#starting-with-published-pos-images).
+new Compose definition. Once the versioned images are published, run:
+
+```bash
+export APP_VERSION=1.2.0
+docker compose pull postgres db-setup backend web
+docker compose build updater
+docker compose up -d --no-build
+```
+
 Verify that the backend logs show the writer lock and that the web proxy
 serves health and a representative POS workflow before resuming traffic.
 
@@ -49,11 +56,11 @@ is a separate recovery procedure and can discard writes made after the backup.
 ## Starting with published POS images
 
 Back up and follow the installation-specific instructions below before an
-upgrade. On a configured stock clone, a POSIX shell can select the published
-release for all commands as follows:
+upgrade. The following stock Compose example selects the published
+v1.1.0 images. For v1.2.0, use the commands in the preceding section.
 
 ```bash
-export APP_VERSION=1.2.0
+export APP_VERSION=1.1.0
 docker compose pull postgres db-setup backend web
 docker compose build updater
 docker compose up -d --no-build
