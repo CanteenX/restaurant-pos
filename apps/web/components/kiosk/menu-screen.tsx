@@ -7,6 +7,7 @@ import { useI18n } from "@/lib/i18n/context";
 import type { KioskMenu, KioskMenuItem } from "@/lib/kiosk-api";
 import { basketCount, basketTotal, toInclusiveUnitPrice, type BasketLine } from "@/lib/kiosk-basket";
 import { cn } from "@/lib/utils";
+import { WordClampedText } from "@/components/ui/word-clamped-text";
 import { BasketLines } from "./basket-lines";
 import { Banner, KButton, TOUCH } from "./kiosk-ui";
 import { ModifierSheet, type ModifierChoice } from "./modifier-sheet";
@@ -157,7 +158,7 @@ export function MenuScreen({
                         <UploadImage src={item.imageUrl} width={320} height={128} sizes="(max-width: 768px) 50vw, 320px" className="h-32 w-full object-cover" />
                       )}
                       <div className="flex flex-1 flex-col gap-1 p-4">
-                        <h3 title={item.name} className="line-clamp-2 text-[1.3rem] font-bold leading-tight">{item.name}</h3>
+                        <h3 className="text-[1.3rem] font-bold leading-tight"><WordClampedText>{item.name}</WordClampedText></h3>
                         {item.description && (
                           <p className="line-clamp-2 text-[0.95rem] leading-snug text-muted-foreground">{item.description}</p>
                         )}

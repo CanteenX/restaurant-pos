@@ -10,6 +10,7 @@ import { Button } from "@nventra/ui/components/button";
 import { Input } from "@nventra/ui/components/input";
 import { Label } from "@nventra/ui/components/label";
 import { Skeleton } from "@nventra/ui/components/skeleton";
+import { WordClampedText } from "@/components/ui/word-clamped-text";
 import { useI18n } from "@/lib/i18n/context";
 import { api, ApiError } from "@/lib/api";
 import { playSuccessChime, vibrateSuccess } from "@/lib/celebrate";
@@ -305,7 +306,7 @@ export default function PublicMenuPage({
                             className={`mt-1 h-3.5 w-3.5 shrink-0 ${item.isVeg ? "text-success" : "text-destructive"}`}
                           />
                           <div className="min-w-0">
-                            <p title={item.name} className="line-clamp-2 text-sm font-medium text-foreground">{item.name}</p>
+                            <p className="text-sm font-medium text-foreground"><WordClampedText>{item.name}</WordClampedText></p>
                             {item.description && (
                               <p className="mt-0.5 text-xs text-muted-foreground">
                                 {item.description}

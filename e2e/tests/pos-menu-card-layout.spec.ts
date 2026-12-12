@@ -35,6 +35,7 @@ for (const width of [320, 375, 768, 1024, 1280, 1440, 1920]) {
           height: cardBox.height,
           titleLines: titleStyle.webkitLineClamp,
           wordWrap: titleStyle.overflowWrap,
+          wholeWords: Array.from(title.children, (word) => getComputedStyle(word).display),
           priceFits: priceBox.right <= cardBox.right && priceBox.left >= cardBox.left,
           priceLines: Math.round(price.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(price).lineHeight)),
         };
@@ -43,6 +44,7 @@ for (const width of [320, 375, 768, 1024, 1280, 1440, 1920]) {
       expect.soft(layout.height, "touch target height").toBeGreaterThanOrEqual(48);
       expect.soft(layout.titleLines).toBe("2");
       expect.soft(layout.wordWrap).toBe("normal");
+      expect.soft(layout.wholeWords).toEqual(dish.name.split(/\s+/u).map(() => "inline-block"));
       expect.soft(layout.priceFits, "price text stays inside the card").toBe(true);
       expect.soft(layout.priceLines, "price stays on one line").toBe(1);
     }

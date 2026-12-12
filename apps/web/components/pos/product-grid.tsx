@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Input } from "@nventra/ui/components/input";
 import { QueryError } from "@/components/ui/query-error";
+import { WordClampedText } from "@/components/ui/word-clamped-text";
 import { Skeleton } from "@nventra/ui/components/skeleton";
 import { ResponsiveTabs } from "@/components/ui/nav-picker";
 import { useCategories, useMenuItems, type MenuItem } from "@/hooks/use-menu";
@@ -60,7 +61,7 @@ export function ProductGrid({
                 aria-current={active ? "true" : undefined}
                 onClick={() => setActiveCategoryId(c.id)}
                 className={cn(
-                  "flex min-h-10 items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors",
+                  "flex min-h-10 items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors max-xl:flex-col max-xl:items-start max-xl:gap-0.5 max-xl:px-2",
                   active
                     ? "bg-primary font-semibold text-primary-foreground shadow-sm"
                     : "font-medium text-foreground hover:bg-secondary",
@@ -97,9 +98,9 @@ export function ProductGrid({
             <span
               className={`h-2.5 w-2.5 rounded-full ${item.isVeg ? "bg-success" : "bg-destructive"}`}
             />
-            <span className="line-clamp-2 w-full min-w-0 text-sm font-medium leading-tight text-foreground lg:text-[15px]">
+            <WordClampedText className="w-full min-w-0 text-sm font-medium leading-tight text-foreground lg:text-[15px]">
               {item.name}
-            </span>
+            </WordClampedText>
             <span className="flex w-full flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
               <span className="whitespace-nowrap text-sm font-semibold tabular-nums text-foreground lg:text-base">
                 {formatCurrency(item.price)}

@@ -7,6 +7,7 @@ import { ElapsedTimer } from "@/components/tables/elapsed-timer";
 import { TableShapeIcon } from "@/components/tables/table-shape-icon";
 import { ResponsiveTabs } from "@/components/ui/nav-picker";
 import { QueryError } from "@/components/ui/query-error";
+import { WordClampedText } from "@/components/ui/word-clamped-text";
 import { Skeleton } from "@nventra/ui/components/skeleton";
 import type { Floor, RestaurantTable } from "@/hooks/use-tables";
 import { useI18n, type TranslationKey } from "@/lib/i18n/context";
@@ -106,9 +107,9 @@ export function PosTablePicker({
               )}
             >
               <TableShapeIcon shape={table.shape} capacity={table.capacity} className="h-6 w-6 lg:h-8 lg:w-8" />
-              <span className="line-clamp-2 text-sm font-semibold lg:text-lg" title={table.name ?? `T${table.number}`}>
+              <WordClampedText className="max-w-full text-sm font-semibold lg:text-lg">
                 {table.name ?? `T${table.number}`}
-              </span>
+              </WordClampedText>
               <span className="flex items-center gap-1 text-[11px] opacity-80">
                 <Users className="h-3 w-3" />
                 {table.capacity}
