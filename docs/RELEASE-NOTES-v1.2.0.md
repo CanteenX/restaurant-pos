@@ -1,4 +1,4 @@
-# Nventra POS v1.2.0
+# Release notes: v1.2.0
 
 ## What's new
 
