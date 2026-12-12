@@ -26,7 +26,7 @@ for (const width of [320, 375, 768, 1024, 1280, 1440, 1920]) {
         const cardBox = element.getBoundingClientRect();
         const title = Array.from(element.querySelectorAll("span")).find((span) => span.textContent === name)!;
         const titleStyle = getComputedStyle(title);
-        const price = Array.from(element.querySelectorAll("span")).find((span) => /^₹/.test(span.textContent?.trim() ?? ""))!;
+        const price = Array.from(element.querySelectorAll("span")).find((span) => span.childElementCount === 0 && /^₹/.test(span.textContent?.trim() ?? ""))!;
         const range = document.createRange();
         range.selectNodeContents(price);
         const priceBox = range.getBoundingClientRect();
