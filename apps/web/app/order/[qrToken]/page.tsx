@@ -299,19 +299,19 @@ export default function PublicMenuPage({
                   {category.items.map((item) => {
                     const quantity = quantityOfItem(item.id);
                     return (
-                      <div key={item.id} className="flex items-start justify-between gap-4 py-3">
-                        <div className="flex items-start gap-2">
+                      <div key={item.id} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-3">
+                        <div className="flex min-w-0 flex-[1_1_9.5rem] items-start gap-2">
                           <Leaf
                             className={`mt-1 h-3.5 w-3.5 shrink-0 ${item.isVeg ? "text-success" : "text-destructive"}`}
                           />
-                          <div>
-                            <p className="text-sm font-medium text-foreground">{item.name}</p>
+                          <div className="min-w-0">
+                            <p title={item.name} className="line-clamp-2 text-sm font-medium text-foreground">{item.name}</p>
                             {item.description && (
                               <p className="mt-0.5 text-xs text-muted-foreground">
                                 {item.description}
                               </p>
                             )}
-                            <span className="mt-1 block text-sm font-medium tabular-nums text-foreground">
+                            <span className="mt-1 block whitespace-nowrap text-sm font-medium tabular-nums text-foreground">
                               {formatCurrency(item.price)}
                             </span>
                           </div>

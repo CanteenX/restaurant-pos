@@ -49,7 +49,7 @@ export function ProductGrid({
       {categories && categories.length > 0 && (
         <nav
           aria-label={t("pos.grid.category")}
-          className="hidden w-52 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border pr-3 lg:flex xl:w-60"
+          className="hidden w-24 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border pr-3 lg:flex xl:w-44 2xl:w-60"
         >
           {[{ id: undefined as string | undefined, name: t("pos.grid.all"), count: undefined as number | undefined }, ...categories.map((c) => ({ id: c.id as string | undefined, name: c.name, count: c._count.items as number | undefined }))].map((c) => {
             const active = c.id === activeCategoryId;
@@ -66,7 +66,7 @@ export function ProductGrid({
                     : "font-medium text-foreground hover:bg-secondary",
                 )}
               >
-                <span className="min-w-0 [overflow-wrap:anywhere] leading-tight" title={c.name}>
+                <span className="min-w-0 leading-tight" title={c.name}>
                   {c.name}
                 </span>
                 {c.count !== undefined && (
@@ -83,25 +83,25 @@ export function ProductGrid({
       {isError && !items ? (
         <QueryError error={error} what={t("pos.grid.theMenu")} onRetry={() => void refetch()} retrying={isFetching} />
       ) : (
-      <div className="grid flex-1 auto-rows-min grid-cols-2 gap-3 overflow-y-auto pb-4 sm:grid-cols-3 lg:grid-cols-3 lg:gap-4 xl:grid-cols-4 2xl:grid-cols-5">
+      <div className="grid flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(min(100%,9.5rem),1fr))] gap-3 overflow-y-auto pb-4 lg:gap-4">
         {isLoading &&
-          Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-28 rounded-2xl" />)}
+          Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-24 rounded-xl lg:h-32" />)}
         {filtered?.map((item) => (
           <button
             key={item.id}
             type="button"
             title={item.name}
             onClick={() => onSelect(item)}
-            className="flex min-h-24 min-w-0 flex-col items-start gap-2 rounded-2xl border border-border bg-card p-3 text-left sm:p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97] active:translate-y-0 lg:min-h-32 lg:justify-between lg:p-4 lg:hover:border-primary/50"
+            className="flex min-h-24 min-w-0 flex-col items-start gap-2 rounded-xl border border-border bg-card p-3 text-left sm:p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97] active:translate-y-0 lg:min-h-32 lg:justify-between lg:p-4 lg:hover:border-primary/50"
           >
             <span
               className={`h-2.5 w-2.5 rounded-full ${item.isVeg ? "bg-success" : "bg-destructive"}`}
             />
-            <span className="line-clamp-3 w-full min-w-0 [overflow-wrap:anywhere] text-sm font-medium leading-tight text-foreground lg:text-[15px]">
+            <span className="line-clamp-2 w-full min-w-0 text-sm font-medium leading-tight text-foreground lg:text-[15px]">
               {item.name}
             </span>
-            <span className="flex w-full items-baseline justify-between gap-2">
-              <span className="text-sm font-semibold tabular-nums text-foreground lg:text-base">
+            <span className="flex w-full flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+              <span className="whitespace-nowrap text-sm font-semibold tabular-nums text-foreground lg:text-base">
                 {formatCurrency(item.price)}
               </span>
               {item.halfPrice != null && (
